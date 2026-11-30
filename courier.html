@@ -53,14 +53,14 @@
 <section class="cms-page-hero">
   <div class="container">
     <h1>Courier Dashboard</h1>
-    <p class="mb-0">View database-backed route summaries and paid orders available for assignment. Route execution and delivery history are still browser previews.</p>
+    <p class="mb-0">Manage your database-backed planning route and assign confirmed paid orders.</p>
     
   </div>
 </section>
 <!-- Main content section containing the primary information and actions for this page. -->
 <section class="container-fluid py-5">
   <div class="container">
-    <p class="text-muted small mb-2">The route preview and workflow below use separate browser demonstration data.</p>
+    <p class="text-muted small mb-2">Route planning and order assignment are loaded from the database.</p>
     <div class="row">
       <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="courierActiveRouteCount">—</div><small>Open routes</small></div></div>
       <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="courierRouteOrderCount">—</div><small>Orders on route</small></div></div>
@@ -76,19 +76,19 @@
                - Pending orders can be added only while the route is in preparation.
                - Adding an order associates it with this route and changes it to Initiated.
                - Starting execution locks route membership; a new route is available only after this one ends. -->
-          <div class="cms-panel-title"><div><h4 id="courierRouteTitle">Current route</h4><small id="courierRouteReference">Route #R-88</small></div><span id="courierRouteStatus" class="cms-badge cms-badge-warning">In preparation</span></div>
-          <div id="courierRouteDetails" class="cms-meta-grid">
-            <div><label for="courierRouteVehicle" class="cms-meta-label">Assigned vehicle</label><select id="courierRouteVehicle" class="form-control"></select></div>
-            <div><span class="cms-meta-label">Vehicle type</span><span id="courierRouteVehicleType" class="cms-meta-value">Van</span></div>
-            <div><span class="cms-meta-label">Orders on route</span><span id="courierRouteOrderReferences" class="cms-meta-value">#1042 · #1043</span></div>
-            <div><span class="cms-meta-label">Route rule</span><span id="courierRouteRule" class="cms-meta-value">Orders can still be added</span></div>
+          <div class="cms-panel-title"><div><h4 id="courierRouteTitle">Loading route...</h4><small id="courierRouteReference">Checking database</small></div><span id="courierRouteStatus" class="cms-badge cms-badge-warning d-none"></span></div>
+          <div id="courierRouteDetails" class="cms-meta-grid d-none">
+            <div><label for="courierRouteVehicle" class="cms-meta-label">Assigned vehicle</label><select id="courierRouteVehicle" class="form-control" disabled></select></div>
+            <div><span class="cms-meta-label">Vehicle type</span><span id="courierRouteVehicleType" class="cms-meta-value">—</span></div>
+            <div><span class="cms-meta-label">Orders on route</span><span id="courierRouteOrderReferences" class="cms-meta-value">—</span></div>
+            <div><span class="cms-meta-label">Route rule</span><span id="courierRouteRule" class="cms-meta-value">—</span></div>
           </div>
           <div id="courierRouteCapacityNotice" class="cms-alert cms-alert-info mt-3 mb-0" role="status" aria-live="polite"></div>
-          <p id="courierNoRouteMessage" class="text-muted d-none">There is no active route. Create a route, then add pending orders from the list below.</p>
+          <p id="courierNoRouteMessage" class="text-muted">Loading route from the database...</p>
           <hr>
           <button id="createCourierRoute" type="button" class="btn btn-outline-primary btn-block py-3 d-none">Create new route</button>
-          <button id="startCourierRoute" type="button" class="btn btn-primary btn-block py-3">Start route</button>
-          <a href="courier-route.html" class="btn btn-outline-primary btn-block py-3">View route and deliveries</a>
+          <button id="startCourierRoute" type="button" class="btn btn-primary btn-block py-3 d-none" disabled>Start route</button>
+          <a id="courierViewRouteLink" href="courier-route.html" class="btn btn-outline-primary btn-block py-3">View route and deliveries</a>
           <a href="courier-vehicles.html" class="btn btn-outline-dark btn-block py-3">Manage vehicles</a>
         </div>
       </div>
@@ -108,7 +108,7 @@
     <div class="row">
       <div class="col-lg-6 mb-4">
         <div class="cms-panel p-4 h-100">
-          <div class="cms-panel-title"><div><h4>Route preview orders</h4><small>Browser demonstration data</small></div></div>
+          <div class="cms-panel-title"><div><h4>Route preview orders</h4><small>Orders associated with the real planning route</small></div></div>
           <div id="courierRouteOrders" aria-live="polite"></div>
         </div>
       </div>
@@ -116,6 +116,12 @@
         <div class="cms-panel p-4 h-100">
           <div class="cms-panel-title"><div><h4>Available paid orders</h4><small>Only confirmed payments without an assigned route</small></div></div>
           <div id="courierAvailableOrdersNotice" class="cms-alert cms-alert-info" role="status" aria-live="polite">Checking route availability...</div>
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <small><strong id="courierSelectedOrderCount">0</strong> selected</small>
+            <small id="courierSelectedOrderTotals">No orders selected</small>
+          </div>
+          <div id="courierPoolCapacityWarning" class="cms-alert cms-alert-info mb-3" role="status" aria-live="polite">Select one or more paid orders.</div>
+          <button id="assignSelectedCourierOrders" type="button" class="btn btn-primary btn-block mb-3" disabled>Assign selected orders to route</button>
           <div id="courierAvailableOrders" aria-live="polite"><p class="text-muted mb-0">Loading confirmed, unassigned orders...</p></div>
         </div>
       </div>
@@ -177,6 +183,6 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js?dashboard-backend=20261119-v2"></script>
+<script src="js/cms.js?pooling=20261130-v4"></script>
 </body>
 </html>

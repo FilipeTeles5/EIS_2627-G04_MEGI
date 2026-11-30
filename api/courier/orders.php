@@ -4,10 +4,14 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/bootstrap.php';
 
 use Movio\BLL\CourierVehicleService;
+use Movio\BLL\RoutePoolService;
 use Movio\DAL\CourierVehicleRepository;
+use Movio\DAL\RoutePoolRepository;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierVehicleRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierVehicleService.php';
+require_once dirname(__DIR__, 2) . '/src/DAL/RoutePoolRepository.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
 
 // List paid orders eligible for Couriers and assign a selected order transactionally.
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
@@ -176,6 +180,54 @@ try {
             }
         }
 
+        $routeDetails = null;
+        $routeOrders = [];
+        if ($currentRoute !== null) {
+            $routeOrderStatement = $pdo->prepare(
+                'SELECT assigned.order_id, assigned.status, assigned.created_at,
+                        COALESCE(SUM(product.weight_kg), 0) AS order_weight_kg,
+                        COALESCE(SUM(product.volume_m3), 0) AS order_volume_m3
+                 FROM orders AS assigned
+                 LEFT JOIN products AS product ON product.order_id = assigned.order_id
+                 WHERE assigned.route_id = :route_id
+                 GROUP BY assigned.order_id, assigned.status, assigned.created_at
+                 ORDER BY assigned.order_id'
+            );
+            $routeOrderStatement->execute(['route_id' => (int) $currentRoute['route_id']]);
+            $routeOrders = array_map(static fn(array $routeOrder): array => [
+                'order_id' => (int) $routeOrder['order_id'],
+                'status' => $routeOrder['status'],
+                'created_at' => $routeOrder['created_at'],
+                'weight_kg' => $routeOrder['order_weight_kg'],
+                'volume_m3' => $routeOrder['order_volume_m3'],
+            ], $routeOrderStatement->fetchAll());
+
+            $routeCapacityStatement = $pdo->prepare(
+                'SELECT COALESCE(SUM(product.weight_kg), 0) AS weight_kg,
+                        COALESCE(SUM(product.volume_m3), 0) AS volume_m3
+                 FROM orders AS assigned
+                 INNER JOIN products AS product ON product.order_id = assigned.order_id
+                 WHERE assigned.route_id = :route_id'
+            );
+            $routeCapacityStatement->execute(['route_id' => (int) $currentRoute['route_id']]);
+            $routeCapacity = $routeCapacityStatement->fetch();
+
+            $routeDetails = [
+                'route_id' => (int) $currentRoute['route_id'],
+                'status' => $currentRoute['status'],
+                'vehicle' => $vehicle === false ? null : [
+                    'vehicle_id' => (int) $vehicle['vehicle_id'],
+                    'model' => $vehicle['model'],
+                    'license_plate' => $vehicle['license_plate'],
+                    'type_name' => $vehicle['type_name'] ?? null,
+                    'max_weight_kg' => $vehicle['max_weight_kg'],
+                    'max_vol_m3' => $vehicle['max_vol_m3'],
+                ],
+                'weight_kg' => $routeCapacity['weight_kg'],
+                'volume_m3' => $routeCapacity['volume_m3'],
+            ];
+        }
+
         movioRespond(200, [
             'orders' => $orders,
             'dashboard' => [
@@ -204,6 +256,8 @@ try {
                 'max_weight_kg' => $approvedVehicle['max_weight_kg'],
                 'max_vol_m3' => $approvedVehicle['max_vol_m3'],
             ], $approvedVehicles),
+            'route' => $routeDetails,
+            'route_orders' => $routeOrders,
             'can_assign' => $blockReason === null,
             'assignment_block_reason' => $blockReason,
         ]);
@@ -283,6 +337,64 @@ try {
                 'type_name' => $vehicle['type_name'],
                 'max_weight_kg' => $vehicle['max_weight_kg'],
                 'max_vol_m3' => $vehicle['max_vol_m3'],
+            ],
+        ]);
+    }
+
+    if (($request['action'] ?? null) === 'remove_route_order') {
+        $routeId = filter_var($request['route_id'] ?? null, FILTER_VALIDATE_INT);
+        $orderId = filter_var($request['order_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($routeId === false || $routeId === null || $routeId < 1 ||
+            $orderId === false || $orderId === null || $orderId < 1) {
+            movioRespond(422, ['error' => 'route_id and order_id must be positive integers.']);
+        }
+
+        $pdo->beginTransaction();
+        $poolService = new RoutePoolService(new RoutePoolRepository($pdo));
+        $poolService->removeOrder((int) $routeId, (int) $orderId, $courierId);
+        $pdo->commit();
+        movioRespond(200, [
+            'route_id' => (int) $routeId,
+            'removed_order_id' => (int) $orderId,
+        ]);
+    }
+
+    if (($request['action'] ?? null) === 'assign_pool' || array_key_exists('order_ids', $request) ||
+        array_key_exists('order_id', $request)) {
+        $poolService = new RoutePoolService(new RoutePoolRepository($pdo));
+        if (array_key_exists('order_ids', $request)) {
+            $orderIds = $poolService->normalizeOrderIds($request);
+        } elseif (array_key_exists('order_id', $request)) {
+            $singleOrderId = filter_var($request['order_id'], FILTER_VALIDATE_INT);
+            if ($singleOrderId === false || $singleOrderId === null || $singleOrderId < 1) {
+                movioRespond(422, ['error' => 'order_id must be a positive integer.']);
+            }
+            $orderIds = [(int) $singleOrderId];
+        } else {
+            movioRespond(422, ['error' => 'Provide order_ids or order_id.']);
+        }
+
+        $vehicleId = filter_var($request['vehicle_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($vehicleId === false || $vehicleId === null || $vehicleId < 1) {
+            movioRespond(422, ['error' => 'vehicle_id must be a positive integer.']);
+        }
+
+        $pdo->beginTransaction();
+        $result = $poolService->validateAndAssign($orderIds, $courierId, (int) $vehicleId);
+        $pdo->commit();
+        movioRespond(200, [
+            'order_ids' => $result['order_ids'],
+            'order_id' => count($result['order_ids']) === 1 ? $result['order_ids'][0] : null,
+            'route_id' => $result['route_id'],
+            'status' => 'initiated',
+            'route_created' => $result['route_created'],
+            'vehicle' => [
+                'vehicle_id' => (int) $result['vehicle']['vehicle_id'],
+                'model' => $result['vehicle']['model'],
+                'license_plate' => $result['vehicle']['license_plate'],
+                'type_name' => $result['vehicle']['type_name'],
+                'max_weight_kg' => $result['vehicle']['max_weight_kg'],
+                'max_vol_m3' => $result['vehicle']['max_vol_m3'],
             ],
         ]);
     }
@@ -498,6 +610,27 @@ try {
             'license_plate' => $vehicle['license_plate'],
         ],
     ]);
+} catch (InvalidArgumentException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    movioRespond(422, ['error' => $exception->getMessage()]);
+} catch (OverflowException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    movioRespond(409, ['error' => $exception->getMessage()]);
+} catch (DomainException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    movioRespond(409, ['error' => $exception->getMessage()]);
+} catch (RuntimeException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log($exception->getMessage());
+    movioRespond(409, ['error' => $exception->getMessage()]);
 } catch (PDOException $exception) {
     if (isset($pdo) && $pdo->inTransaction()) {
         $pdo->rollBack();

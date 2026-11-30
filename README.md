@@ -135,3 +135,64 @@ The Courier vehicle pages use database-backed PHP endpoints:
 - `POST api/courier/orders.php` also accepts `{ "action": "set_route_vehicle", "route_id": 123, "vehicle_id": 456 }` to change the vehicle of a planning route transactionally. Active routes cannot change vehicles.
 
 The browser can be tested in XAMPP after signing in with an approved Courier account. Open **My Vehicles** to register and list vehicles, and use **Dashboard** to select an approved vehicle and assign paid orders. Staff vehicle approval remains a separate WP3 responsibility and is not implemented here.
+
+## Route pooling and planning-route management
+
+`POST api/courier/orders.php` supports atomic assignment of several paid orders with this payload:
+
+```json
+{
+  "action": "assign_pool",
+  "order_ids": [1043, 1044, 1045],
+  "vehicle_id": 12
+}
+```
+
+The endpoint validates duplicate and nonexistent identifiers, confirmed payments, pending/unassigned status, Courier ownership and approved status of the vehicle, and open active/planning routes. It creates a `planning` route when necessary or uses the existing planning route. It calculates existing and selected product totals in PHP from `products` and compares them with `vehicle_types` capacity fields. Any eligibility or capacity failure rolls back all route and order changes and returns HTTP 409 or 422.
+
+The existing individual payload remains compatible:
+
+```json
+{
+  "order_id": 1043,
+  "vehicle_id": 12
+}
+```
+
+An order can be removed from a planning route with:
+
+```json
+{
+  "action": "remove_route_order",
+  "route_id": 123,
+  "order_id": 1043
+}
+```
+
+Removal is transactional, changes the order back to `pending`, clears `route_id`, and records `pending` in `order_status_log`. Removal is rejected for active/completed routes.
+
+The Courier dashboard's Available paid orders section supports checkboxes, cumulative selection totals, vehicle remaining capacity and a batch assignment button. Its Route in preparation and Route preview orders areas are refreshed from `GET api/courier/orders.php`; they use real route, vehicle and order identifiers and no longer depend on browser route preview data for route membership.
+
+To test pooling in isolation, do not change the seeded route state permanently. Use a disposable Courier or duplicate the local `movio` database before the test. As the `tiago.costa@example.test` account is seeded with an active route, first update only in a disposable test database:
+
+```sql
+UPDATE routes
+SET status = 'completed'
+WHERE courier_id = 3 AND status = 'active';
+```
+
+Then create or keep a planning route and confirm that candidate orders have confirmed payments and `route_id IS NULL`. Check results with:
+
+```sql
+SELECT route_id, courier_id, vehicle_id, status
+FROM routes
+WHERE courier_id = 3;
+
+SELECT order_id, route_id, status
+FROM orders
+WHERE order_id IN (1043, 1044, 1045);
+
+SELECT order_id, status
+FROM payments
+WHERE order_id IN (1043, 1044, 1045);
+```
