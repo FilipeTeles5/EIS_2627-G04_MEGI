@@ -15,7 +15,7 @@ Movio brings customers, couriers and delivery teams together to manage the deliv
 
 Login and registration use the PHP API and the MySQL/MariaDB `users` table. PHP keeps the authenticated `user_id` and `role` in a server-side session; the browser's `sessionStorage` only caches display details. Staff applications are saved with `approved_status = 'pending'`; an Admin can review them in **Users and staff**. Pending and rejected accounts cannot sign in.
 
-To try the account flow, import the schema and seed, sign in with the demo Admin account below, and open **Users and staff** to review Staff applications. The Profile page loads the signed-in account and saves its name, username, phone and optional Portuguese NIF to the database; email and role remain read-only, and the NIF is not copied to browser storage. Submitting `client-order.html` creates an order and its products through the PHP API, then starts the MockGateway checkout. The Client dashboard and **My Orders** load the signed-in Client's orders and latest payment statuses from the database. The Admin dashboard loads order, route and payment summaries; its account counts and pricing are also database-backed. Courier available orders, assignment and summary counts use the database; route progress and proof-of-delivery interactions, vehicle registration, document uploads and Staff workflows remain browser demonstrations. If checkout cannot be started, the order remains pending and can be retried from **My Orders**. Client-side page checks are for navigation only—the PHP APIs enforce roles for backend operations.
+To try the account flow, import the schema and seed, sign in with the demo Admin account below, and open **Users and staff** to review Staff applications. The Profile page loads the signed-in account and saves its name, username, phone and optional Portuguese NIF to the database; email and role remain read-only, and the NIF is not copied to browser storage. Submitting `client-order.html` creates an order and its products through the PHP API, then starts the MockGateway checkout. The Client dashboard and **My Orders** load the signed-in Client's orders and latest payment statuses from the database. The Admin dashboard loads order, route and payment summaries; its account counts and pricing are also database-backed. Courier orders, route planning and OSRM route maps use the database; route progression and proof of delivery are not enabled. Vehicle registration, document uploads and Staff workflows remain browser demonstrations. If checkout cannot be started, the order remains pending and can be retried from **My Orders**. Client-side page checks are for navigation only—the PHP APIs enforce roles for backend operations.
 
 The public tracking page accepts the sample order references `1042`, `1031` and `1028`. It displays recorded example details only; it does not query live shipments or a backend. Other references return a not-found message.
 
@@ -44,6 +44,72 @@ The seed accounts use fictional names, reserved `.test` email addresses, masked 
 Courier order listings must use the `courier_available_orders` view (or apply its confirmed-payment condition) so pending or failed payments never expose an order to a courier. `GET api/courier/orders.php` lists eligible orders for the signed-in Courier; `POST` with an `order_id` assigns one transactionally to the Courier's planning route, creating one with the first approved vehicle when needed. Assignment is blocked during an active route and checked against vehicle capacity. `POST api/pricing/quote.php` accepts pickup/delivery coordinates and product weights/volumes and returns a quote using the PDF formula: `Fee_base + (OSRM distance in km × Rate_km) + (max(total actual kg, total volume in m³ × 200) × Rate_kg)`. The seed rates match the PDF example; order totals and payment amounts are sample records.
 
 Serve the site through XAMPP Apache (or another PHP server) to use the live quote on `client-order.html`; opening the HTML directly with `file://` cannot call the PHP endpoint. PHP's cURL extension is required for OSRM routing. Set `OSRM_BASE_URL` to override the default public OSRM endpoint.
+
+## Multi-stop Courier route maps
+
+`GET api/courier/route-map.php?route_id=123` returns the road itinerary for a route owned by the authenticated Courier. The API reads each associated order's pickup and delivery coordinates directly from `orders`, builds the stop sequence in the BLL, and requests a complete GeoJSON route from the existing `OsrmRouteDistance` service. It is read-only and does not change route or order states. Invalid IDs return `422`, a missing or other-Courier route returns `404`, and OSRM errors/timeouts return `502`.
+
+The response includes the route ID and status, assigned vehicle and capacity from `vehicle_types`, associated order statuses, ordered stops, OSRM GeoJSON geometry, road distance in kilometres and estimated duration in seconds. A response for a route containing two orders has this shape:
+
+```json
+{
+  "route_id": 123,
+  "status": "planning",
+  "vehicle": {
+    "vehicle_id": 12,
+    "model": "Mercedes Sprinter",
+    "license_plate": "AA-00-AA",
+    "approval_status": "approved",
+    "type_name": "Van",
+    "max_weight_kg": "650.000",
+    "max_vol_m3": "3.300"
+  },
+  "orders": [
+    {"order_id": 1043, "status": "initiated"},
+    {"order_id": 1044, "status": "initiated"}
+  ],
+  "stops": [
+    {"sequence": 1, "order_id": 1043, "type": "pickup", "latitude": 41.15, "longitude": -8.61},
+    {"sequence": 2, "order_id": 1044, "type": "pickup", "latitude": 41.16, "longitude": -8.62},
+    {"sequence": 3, "order_id": 1043, "type": "delivery", "latitude": 41.17, "longitude": -8.63},
+    {"sequence": 4, "order_id": 1044, "type": "delivery", "latitude": 41.18, "longitude": -8.64}
+  ],
+  "geometry": {
+    "type": "LineString",
+    "coordinates": [
+      [-8.61, 41.15],
+      [-8.62, 41.16],
+      [-8.63, 41.17],
+      [-8.64, 41.18]
+    ]
+  },
+  "distance_km": 2.84,
+  "duration_seconds": 420
+}
+```
+
+Stop ordering is deterministic: orders are initially sorted by `order_id`, and the pickup of the first order is the starting stop because the system has no live Courier location. At every later step, the service chooses the geographically nearest eligible stop using great-circle distance. A pickup is eligible until collected; a delivery becomes eligible only after its own pickup. Ties follow the order-ID iteration order. This simple nearest-neighbour heuristic is not an optimal vehicle-routing solution and optimizes straight-line proximity, not road travel time; OSRM calculates the final road geometry, distance and duration through the resulting sequence.
+
+Both `courier.html` and `courier-route.html` use the same Leaflet renderer. It draws OSRM's GeoJSON, numbers the stops, uses green pickup and red delivery markers, and fits the map to the route. The dashboard reloads the itinerary when route membership changes, skips unchanged compositions, and ignores stale asynchronous responses. When no route or no assigned orders exist, it shows an empty map/message. An OSRM error is shown to the Courier and never replaced with a straight-line route. Route progression and e-POD remain disabled; the Active Route page is read-only.
+
+To test in the browser, sign in as an approved Courier with an approved vehicle, assign at least one paid order from the dashboard, and check the map, numbered pickup/delivery popups, distance, duration and stop count. Remove an order while the route is in `planning` and confirm the map refreshes. The Active Route page should show the same itinerary and real route/vehicle/order data. Confirm the request in DevTools **Network** as `GET api/courier/route-map.php?route_id=...`; its `geometry.coordinates` use `[longitude, latitude]` as GeoJSON requires, while stop objects use separate `latitude` and `longitude` values.
+
+In phpMyAdmin, use the actual route ID shown by the dashboard to confirm that the endpoint's stops come from orders associated with that route:
+
+```sql
+SELECT route.route_id, route.status, assigned.order_id, assigned.status AS order_status,
+       assigned.origin_lat, assigned.origin_long, assigned.dest_lat, assigned.dest_long
+FROM routes AS route
+LEFT JOIN orders AS assigned ON assigned.route_id = route.route_id
+WHERE route.route_id = 123 AND route.courier_id = 3
+ORDER BY assigned.order_id;
+```
+
+Replace `123` and `3` with the route and Courier IDs in your local database. This query is read-only; there is no migration or schema update for this feature.
+
+To verify authorization, sign in with another Courier and request the first Courier's `route_id`; the endpoint should return `404`. To verify OSRM failure handling, temporarily set `OSRM_BASE_URL` in the local Apache environment to an unavailable local URL such as `http://127.0.0.1:9`, restart Apache, and reload the map. The endpoint should return `502`, the page should display an itinerary error without a route line, and the route/orders should remain unchanged. Restore the normal environment setting and restart Apache afterward. Use a disposable database for any assignment/removal test data.
+
+The existing `GET api/pricing/quote.php` and `OsrmRouteDistance::distanceKm()` contract are preserved: pricing still requests a two-coordinate distance-only route and uses the existing `OSRM_BASE_URL` setting. No schema change or local OSRM installation is required. OSRM is an external dependency; availability, response time and provider waypoint limits can affect routes with many stops. Route coordinates are sent to the configured OSRM host, so the public default has a location-privacy implication; use only with suitable demonstration/test data or an approved `OSRM_BASE_URL`.
 
 `POST api/auth/login.php` authenticates by email/password and sets the PHP session fields `user_id` and `role` from the database record. `POST api/auth/register.php` creates Client/Courier accounts and Staff applications; `GET api/auth/session.php` restores the current session and `POST api/auth/logout.php` ends it. Signed-in users load and update their own editable profile fields with `GET`/`PUT api/auth/profile.php`; the endpoint does not accept email or role changes. New Staff applications must be approved in **Users and staff**. The account list and approvals use `GET`/`PUT api/admin/users.php`, restricted to Admin sessions.
 

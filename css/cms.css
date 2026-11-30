@@ -131,6 +131,28 @@ body { background: #fff; }
     background: #eef0f3;
 }
 .cms-map-sm { min-height: 260px; }
+.cms-route-stop-marker {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: transparent;
+}
+.cms-route-stop-marker span {
+    display: flex;
+    width: 30px;
+    height: 30px;
+    align-items: center;
+    justify-content: center;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    box-shadow: 0 1px 5px rgba(0, 0, 0, .45);
+    color: #fff;
+    font-size: .78rem;
+    font-weight: 700;
+}
+.cms-route-stop-pickup span { background: var(--cms-success); }
+.cms-route-stop-delivery span { background: var(--cms-danger); }
 
 /* Table headings, cell alignment, and status badge variants. */
 .cms-table thead th {

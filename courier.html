@@ -10,7 +10,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@100;200;300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.10.0/css/all.min.css" rel="stylesheet">
     <link href="css/style.css" rel="stylesheet">
-    <link href="css/cms.css" rel="stylesheet">
+    <link href="css/cms.css?route-map=20261130-v1" rel="stylesheet">
 
 <!-- Leaflet map library assets used by this page. -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -94,9 +94,11 @@
       </div>
       <div class="col-lg-7 mb-4">
         <div class="cms-panel p-4 h-100">
-          <div class="cms-panel-title"><div><h4>Route map</h4><small>Example delivery locations</small></div></div>
-          <!-- Map logic: keep the sprint visualization focused on the single FEUP marker. -->
+          <div class="cms-panel-title"><div><h4>Route map</h4><small>Road itinerary from the database via OSRM</small></div></div>
           <div id="courierDashboardMap" class="cms-map cms-map-sm"></div>
+          <p id="courierDashboardRouteMapSummary" class="text-muted small mt-2 mb-0" role="status" aria-live="polite">
+            Waiting for route data...
+          </p>
         </div>
       </div>
     </div>
@@ -183,6 +185,6 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js?pooling=20261130-v4"></script>
+<script src="js/cms.js?pooling=20261130-v5"></script>
 </body>
 </html>

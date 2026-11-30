@@ -30,6 +30,7 @@ function movioCourierVehicle(
 {
     // Find an approved vehicle belonging to this Courier, optionally locking it for assignment.
     $sql = 'SELECT vehicles.vehicle_id, vehicles.model, vehicles.license_plate,
+                   vehicles.approval_status,
                    vehicle_types.type_name,
                    vehicle_types.max_weight_kg AS max_weight_kg,
                    vehicle_types.max_vol_m3 AS max_vol_m3
@@ -219,6 +220,7 @@ try {
                     'vehicle_id' => (int) $vehicle['vehicle_id'],
                     'model' => $vehicle['model'],
                     'license_plate' => $vehicle['license_plate'],
+                    'approval_status' => $vehicle['approval_status'],
                     'type_name' => $vehicle['type_name'] ?? null,
                     'max_weight_kg' => $vehicle['max_weight_kg'],
                     'max_vol_m3' => $vehicle['max_vol_m3'],

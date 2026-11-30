@@ -39,9 +39,103 @@ final class OsrmRouteDistance
             number_format($originLong, 6, '.', '') . ',' . number_format($originLat, 6, '.', ''),
             number_format($destinationLong, 6, '.', '') . ',' . number_format($destinationLat, 6, '.', ''),
         ]);
-        $url = $this->baseUrl . '/route/v1/driving/' . $coordinates
-            . '?overview=false&alternatives=false&steps=false';
+        $route = $this->requestRoute($coordinates, 'overview=false&alternatives=false&steps=false');
 
+        return (float) $route['distance'] / 1000;
+    }
+
+    /**
+     * Request a road route through latitude/longitude pairs and return OSRM GeoJSON.
+     *
+     * @param array<int, array{0: int|float|string, 1: int|float|string}> $coordinates
+     * @return array{geometry: array, distance_km: float, duration_seconds: float}
+     */
+    public function route(array $coordinates): array
+    {
+        if (count($coordinates) < 2) {
+            throw new InvalidArgumentException('A road route requires at least two coordinates.');
+        }
+
+        $osrmCoordinates = [];
+        foreach ($coordinates as $coordinate) {
+            if (
+                !is_array($coordinate)
+                || count($coordinate) !== 2
+                || !array_key_exists(0, $coordinate)
+                || !array_key_exists(1, $coordinate)
+                || (!is_int($coordinate[0]) && !is_float($coordinate[0]) && !is_string($coordinate[0]))
+                || (!is_int($coordinate[1]) && !is_float($coordinate[1]) && !is_string($coordinate[1]))
+                || !is_numeric($coordinate[0])
+                || !is_numeric($coordinate[1])
+            ) {
+                throw new InvalidArgumentException('Every route coordinate must contain latitude and longitude.');
+            }
+
+            $latitude = (float) $coordinate[0];
+            $longitude = (float) $coordinate[1];
+            $this->validateCoordinate($latitude, -90.0, 90.0, 'latitude');
+            $this->validateCoordinate($longitude, -180.0, 180.0, 'longitude');
+            $osrmCoordinates[] = number_format($longitude, 6, '.', '') . ','
+                . number_format($latitude, 6, '.', '');
+        }
+
+        $route = $this->requestRoute(
+            implode(';', $osrmCoordinates),
+            'overview=full&geometries=geojson&alternatives=false&steps=false'
+        );
+        $geometry = $route['geometry'] ?? null;
+        if (
+            !is_array($geometry)
+            || ($geometry['type'] ?? null) !== 'LineString'
+            || !is_array($geometry['coordinates'] ?? null)
+            || count($geometry['coordinates']) < 2
+        ) {
+            throw new OsrmRouteDistanceException('OSRM did not return a complete GeoJSON route geometry.');
+        }
+
+        foreach ($geometry['coordinates'] as $point) {
+            if (
+                !is_array($point)
+                || count($point) !== 2
+                || !is_numeric($point[0] ?? null)
+                || !is_numeric($point[1] ?? null)
+                || !is_finite((float) $point[0])
+                || !is_finite((float) $point[1])
+                || (float) $point[0] < -180.0
+                || (float) $point[0] > 180.0
+                || (float) $point[1] < -90.0
+                || (float) $point[1] > 90.0
+            ) {
+                throw new OsrmRouteDistanceException('OSRM returned invalid GeoJSON route coordinates.');
+            }
+        }
+
+        if (
+            !isset($route['distance'], $route['duration'])
+            || !is_numeric($route['distance'])
+            || !is_numeric($route['duration'])
+            || !is_finite((float) $route['distance'])
+            || !is_finite((float) $route['duration'])
+            || (float) $route['distance'] < 0
+            || (float) $route['duration'] < 0
+        ) {
+            throw new OsrmRouteDistanceException('OSRM did not return valid route distance and duration.');
+        }
+
+        return [
+            'geometry' => $geometry,
+            'distance_km' => (float) $route['distance'] / 1000,
+            'duration_seconds' => (float) $route['duration'],
+        ];
+    }
+
+    private function requestRoute(string $coordinates, string $options): array
+    {
+        if (!function_exists('curl_init')) {
+            throw new OsrmRouteDistanceException('The PHP cURL extension is not available.');
+        }
+
+        $url = $this->baseUrl . '/route/v1/driving/' . $coordinates . '?' . $options;
         $handle = curl_init($url);
         if ($handle === false) {
             throw new OsrmRouteDistanceException('Could not initialize the OSRM request.');
@@ -78,20 +172,21 @@ final class OsrmRouteDistance
         }
 
         $route = is_array($payload) ? ($payload['routes'][0] ?? null) : null;
-        if (
-            !is_array($payload)
-            || ($payload['code'] ?? null) !== 'Ok'
-            || !is_array($route)
-            || !isset($route['distance'])
-            || !is_numeric($route['distance'])
-            || !is_finite((float) $route['distance'])
-            || (float) $route['distance'] < 0
-        ) {
+        if (!is_array($payload) || ($payload['code'] ?? null) !== 'Ok' || !is_array($route)) {
             $code = is_array($payload) ? (string) ($payload['code'] ?? 'unknown response') : 'unknown response';
             throw new OsrmRouteDistanceException('OSRM did not return a valid route: ' . $code);
         }
 
-        return (float) $route['distance'] / 1000;
+        if (
+            !isset($route['distance'])
+            || !is_numeric($route['distance'])
+            || !is_finite((float) $route['distance'])
+            || (float) $route['distance'] < 0
+        ) {
+            throw new OsrmRouteDistanceException('OSRM did not return a valid route distance.');
+        }
+
+        return $route;
     }
 
     private function validateCoordinate(float $coordinate, float $minimum, float $maximum, string $name): void

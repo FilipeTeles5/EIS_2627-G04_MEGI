@@ -1328,6 +1328,9 @@ function cmsInitTrackingPage() {
 // Create a Leaflet map with valid markers and fit its view to the supplied points.
 const cmsOsmTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
 const cmsOsmAttribution = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const cmsCourierRouteMaps = new Map();
+let cmsCourierDashboardRequestId = 0;
+let cmsCourierRoutePageRequestId = 0;
 
 function cmsCreateMap(id, points, options = {}) {
     const node = document.getElementById(id);
@@ -1360,6 +1363,196 @@ function cmsCreateMap(id, points, options = {}) {
     requestAnimationFrame(refreshMapSize);
     window.addEventListener('resize', refreshMapSize);
     return map;
+}
+
+function cmsEnsureCourierRouteMap(id) {
+    const node = document.getElementById(id);
+    if (!node) return null;
+    if (!window.L) {
+        node.textContent = 'Map unavailable. Check the Leaflet library connection.';
+        return null;
+    }
+
+    let state = cmsCourierRouteMaps.get(id);
+    if (state) return state;
+
+    const map = L.map(node);
+    L.tileLayer(cmsOsmTileUrl, {
+        maxZoom: 19,
+        attribution: cmsOsmAttribution,
+        referrerPolicy: 'strict-origin-when-cross-origin'
+    }).addTo(map);
+    const layers = L.layerGroup().addTo(map);
+    map.setView([0, 0], 2);
+    state = {
+        map,
+        layers,
+        requestToken: 0,
+        loadedSignature: null,
+        pendingSignature: null,
+        pendingPromise: null,
+        payload: null
+    };
+    cmsCourierRouteMaps.set(id, state);
+    requestAnimationFrame(() => map.invalidateSize({pan:false}));
+    window.addEventListener('resize', () => map.invalidateSize({pan:false}));
+    return state;
+}
+
+function cmsFormatRouteDuration(seconds) {
+    const totalMinutes = Math.round(Number(seconds) / 60);
+    if (!Number.isFinite(totalMinutes) || totalMinutes < 0) return 'Unavailable';
+    if (totalMinutes < 1) return 'Less than 1 min';
+    const hours = Math.floor(totalMinutes / 60);
+    const minutes = totalMinutes % 60;
+    return hours ? hours + ' h ' + minutes + ' min' : minutes + ' min';
+}
+
+function cmsRenderCourierRouteMap(state, payload) {
+    state.layers.clearLayers();
+    if (!payload.stops.length) {
+        state.map.setView([0, 0], 2);
+        return;
+    }
+    if (!payload.geometry || payload.geometry.type !== 'LineString') {
+        throw new Error('The server did not return a road route geometry.');
+    }
+
+    const routeLayer = L.geoJSON(payload.geometry, {
+        style: {color:'#FF4800', weight:5, opacity:.85}
+    }).addTo(state.layers);
+    const boundsLayers = [routeLayer];
+    payload.stops.forEach(stop => {
+        const latitude = Number(stop.latitude);
+        const longitude = Number(stop.longitude);
+        const sequence = Number(stop.sequence);
+        const orderId = Number(stop.order_id);
+        if (
+            !Number.isInteger(sequence) || sequence < 1 ||
+            !Number.isInteger(orderId) || orderId < 1 ||
+            !Number.isFinite(latitude) || latitude < -90 || latitude > 90 ||
+            !Number.isFinite(longitude) || longitude < -180 || longitude > 180 ||
+            !['pickup', 'delivery'].includes(stop.type)
+        ) {
+            throw new Error('The server returned an invalid route stop.');
+        }
+
+        const icon = L.divIcon({
+            html: '<span>' + sequence + '</span>',
+            className: 'cms-route-stop-marker cms-route-stop-' + stop.type,
+            iconSize: [32, 32],
+            iconAnchor: [16, 16]
+        });
+        const marker = L.marker([latitude, longitude], {icon}).addTo(state.layers);
+        const popup = document.createElement('div');
+        const title = document.createElement('strong');
+        title.textContent = (stop.type === 'pickup' ? 'Pickup' : 'Delivery') + ' · Order #' + orderId;
+        const sequenceText = document.createElement('div');
+        sequenceText.textContent = 'Stop ' + sequence;
+        popup.append(title, sequenceText);
+        marker.bindPopup(popup);
+        boundsLayers.push(marker);
+    });
+
+    const bounds = L.featureGroup(boundsLayers).getBounds();
+    if (bounds.isValid()) state.map.fitBounds(bounds, {padding:[30, 30]});
+    requestAnimationFrame(() => state.map.invalidateSize({pan:false}));
+}
+
+async function cmsLoadCourierRouteMap(mapId, routeId, orderIds, summaryId) {
+    const state = cmsEnsureCourierRouteMap(mapId);
+    const summary = document.getElementById(summaryId);
+    if (!state) {
+        if (summary) summary.textContent = 'Map unavailable. Check the Leaflet library connection.';
+        return null;
+    }
+
+    const numericRouteId = Number(routeId);
+    const normalizedOrderIds = (Array.isArray(orderIds) ? orderIds : [])
+        .map(Number)
+        .filter(orderId => Number.isInteger(orderId) && orderId > 0)
+        .sort((left, right) => left - right);
+    if (!Number.isInteger(numericRouteId) || numericRouteId < 1) {
+        state.requestToken += 1;
+        state.pendingSignature = null;
+        state.pendingPromise = null;
+        state.loadedSignature = null;
+        state.payload = null;
+        state.layers.clearLayers();
+        state.map.setView([0, 0], 2);
+        if (summary) summary.textContent = 'No open route to display.';
+        return null;
+    }
+
+    const signature = numericRouteId + ':' + normalizedOrderIds.join(',');
+    if (state.loadedSignature === signature) return state.payload;
+    if (state.pendingSignature === signature) return state.pendingPromise;
+    state.requestToken += 1;
+    const requestToken = state.requestToken;
+    state.pendingSignature = signature;
+    state.pendingPromise = null;
+    state.loadedSignature = null;
+    state.payload = null;
+    state.layers.clearLayers();
+    state.map.setView([0, 0], 2);
+
+    if (!normalizedOrderIds.length) {
+        const emptyPayload = {
+            route_id: numericRouteId,
+            stops: [],
+            geometry: null,
+            distance_km: 0,
+            duration_seconds: 0
+        };
+        state.loadedSignature = signature;
+        state.pendingSignature = null;
+        state.payload = emptyPayload;
+        if (summary) summary.textContent = 'Route has no associated orders or stops.';
+        return emptyPayload;
+    }
+
+    if (summary) summary.textContent = 'Loading road itinerary from OSRM...';
+    const request = cmsAuthRequest(
+        'api/courier/route-map.php?route_id=' + encodeURIComponent(String(numericRouteId)),
+        'GET'
+    ).then(payload => {
+        if (requestToken !== state.requestToken) return null;
+        if (
+            Number(payload.route_id) !== numericRouteId ||
+            !Array.isArray(payload.stops) ||
+            !Number.isFinite(Number(payload.distance_km)) ||
+            !Number.isFinite(Number(payload.duration_seconds))
+        ) {
+            throw new Error('The server returned an invalid route itinerary.');
+        }
+        cmsRenderCourierRouteMap(state, payload);
+        state.loadedSignature = signature;
+        state.payload = payload;
+        if (summary) {
+            summary.textContent = payload.stops.length
+                ? Number(payload.distance_km).toFixed(2) + ' km · estimated ' +
+                    cmsFormatRouteDuration(payload.duration_seconds) + ' · ' +
+                    payload.stops.length + ' stops'
+                : 'Route has no associated orders or stops.';
+        }
+        return payload;
+    }).catch(error => {
+        if (requestToken === state.requestToken) {
+            state.layers.clearLayers();
+            state.loadedSignature = null;
+            state.payload = null;
+            if (summary) summary.textContent = error.message || 'Could not load the road itinerary.';
+            console.error('Could not load the Courier road itinerary.', error);
+        }
+        return null;
+    }).finally(() => {
+        if (requestToken === state.requestToken) {
+            state.pendingSignature = null;
+            state.pendingPromise = null;
+        }
+    });
+    state.pendingPromise = request;
+    return request;
 }
 
 // Parse a named form field only when its numeric value is within the given bounds.
@@ -3191,6 +3384,7 @@ async function cmsRefreshCourierAvailableOrders() {
     const list = document.getElementById('courierAvailableOrders');
     const notice = document.getElementById('courierAvailableOrdersNotice');
     if (!list || !notice) return;
+    const requestId = ++cmsCourierDashboardRequestId;
     const routeVehicle = document.getElementById('courierRouteVehicle');
     list.replaceChildren();
     const loading = document.createElement('p');
@@ -3200,6 +3394,7 @@ async function cmsRefreshCourierAvailableOrders() {
 
     try {
         const result = await cmsAuthRequest('api/courier/orders.php', 'GET');
+        if (requestId !== cmsCourierDashboardRequestId) return;
         const dashboard = result.dashboard;
         if (!Array.isArray(result.orders) || typeof result.can_assign !== 'boolean' ||
             !dashboard || ![
@@ -3228,6 +3423,12 @@ async function cmsRefreshCourierAvailableOrders() {
             String(dashboard.approved_vehicles);
         document.getElementById('courierCompletedOrderCount').textContent =
             String(dashboard.completed_deliveries);
+        cmsLoadCourierRouteMap(
+            'courierDashboardMap',
+            result.current_route?.route_id || null,
+            (result.route_orders || []).map(order => order.order_id),
+            'courierDashboardRouteMapSummary'
+        );
 
         if (result.assignment_block_reason) {
             notice.textContent = cmsCourierAssignmentBlockMessage(result.assignment_block_reason);
@@ -3282,10 +3483,19 @@ async function cmsRefreshCourierAvailableOrders() {
             list.appendChild(card);
         });
     } catch (error) {
+        if (requestId !== cmsCourierDashboardRequestId) return;
         console.error('Could not load paid Courier orders.', error);
         cmsDatabaseCourierData = null;
         cmsDatabaseCurrentRouteId = null;
         cmsApprovedCourierVehicles = [];
+        cmsLoadCourierRouteMap(
+            'courierDashboardMap',
+            null,
+            [],
+            'courierDashboardRouteMapSummary'
+        );
+        const mapSummary = document.getElementById('courierDashboardRouteMapSummary');
+        if (mapSummary) mapSummary.textContent = error.message || 'Could not load route information.';
         [
             'courierActiveRouteCount',
             'courierRouteOrderCount',
@@ -3377,6 +3587,158 @@ function cmsInitCourierAvailableOrders() {
             cmsToggleCourierProductDisclosure(list, productToggle);
         }
     });
+}
+
+function cmsRenderCourierRoutePage(result, requestId) {
+    const route = result.route;
+    const routeOrders = Array.isArray(result.route_orders) ? result.route_orders : [];
+    const title = document.getElementById('courierActiveRouteTitle');
+    const stops = document.getElementById('courierRouteStops');
+    const routeStatus = document.getElementById('courierActiveRouteStatus');
+    const unavailable = document.getElementById('courierRouteUnavailable');
+    const orderList = document.getElementById('courierRouteOrderList');
+    const capacityNotice = document.getElementById('courierVehicleCapacityNotice');
+    const approvalBadge = document.getElementById('courierAssignedVehicleApprovalStatus');
+
+    orderList.replaceChildren();
+    if (!route) {
+        title.textContent = 'No open route';
+        stops.textContent = 'No route stops to display.';
+        routeStatus.classList.add('d-none');
+        unavailable.textContent = 'There is no planning or active route associated with this Courier.';
+        unavailable.classList.remove('d-none');
+        document.getElementById('courierAssignedVehicleRegistration').textContent = '—';
+        document.getElementById('courierAssignedVehicle').textContent = 'No vehicle assigned';
+        document.getElementById('courierVehicleUsedWeight').textContent = '0.000';
+        document.getElementById('courierVehicleMaxWeight').textContent = '—';
+        document.getElementById('courierVehicleUsedVolume').textContent = '0.000';
+        document.getElementById('courierVehicleMaxVolume').textContent = '—';
+        document.getElementById('courierVehicleWeightCapacity').style.width = '0%';
+        document.getElementById('courierVehicleVolumeCapacity').style.width = '0%';
+        capacityNotice.className = 'cms-alert cms-alert-info mb-0';
+        document.getElementById('courierVehicleCapacityTitle').textContent = 'No open route';
+        document.getElementById('courierVehicleCapacityDetails').textContent =
+            'Vehicle capacity is shown when a route is available.';
+        approvalBadge.textContent = '—';
+        approvalBadge.className = 'cms-badge cms-badge-muted';
+        const empty = document.createElement('p');
+        empty.className = 'text-muted mb-0';
+        empty.textContent = 'There are no orders on an open route.';
+        orderList.appendChild(empty);
+        cmsLoadCourierRouteMap('courierRouteMap', null, [], 'courierRouteMapSummary');
+        return;
+    }
+
+    title.textContent = 'Route #' + route.route_id;
+    routeStatus.textContent = route.status === 'planning' ? 'Planning' : 'Active';
+    routeStatus.className = 'cms-badge ' +
+        (route.status === 'planning' ? 'cms-badge-warning' : 'cms-badge-info');
+    routeStatus.classList.remove('d-none');
+    unavailable.textContent =
+        'Route progression and proof of delivery are not enabled yet. This page is read-only.';
+    unavailable.classList.remove('d-none');
+
+    const vehicle = route.vehicle;
+    if (vehicle) {
+        document.getElementById('courierAssignedVehicleRegistration').textContent =
+            vehicle.license_plate || '—';
+        document.getElementById('courierAssignedVehicle').textContent =
+            (vehicle.license_plate || '—') + ' · ' + (vehicle.model || 'Unknown model') +
+            (vehicle.type_name ? ' · ' + vehicle.type_name : '');
+        document.getElementById('courierVehicleMaxWeight').textContent =
+            Number(vehicle.max_weight_kg || 0).toFixed(3);
+        document.getElementById('courierVehicleMaxVolume').textContent =
+            Number(vehicle.max_vol_m3 || 0).toFixed(3);
+        approvalBadge.textContent = vehicle.approval_status || 'Assigned';
+        approvalBadge.className = 'cms-badge ' +
+            (vehicle.approval_status === 'approved' ? 'cms-badge-success' : 'cms-badge-info');
+    }
+
+    const usedWeight = Number(route.weight_kg || 0);
+    const usedVolume = Number(route.volume_m3 || 0);
+    const maxWeight = Number(vehicle?.max_weight_kg || 0);
+    const maxVolume = Number(vehicle?.max_vol_m3 || 0);
+    document.getElementById('courierVehicleUsedWeight').textContent = usedWeight.toFixed(3);
+    document.getElementById('courierVehicleUsedVolume').textContent = usedVolume.toFixed(3);
+    document.getElementById('courierVehicleWeightCapacity').style.width =
+        maxWeight > 0 ? Math.min(100, usedWeight / maxWeight * 100) + '%' : '0%';
+    document.getElementById('courierVehicleVolumeCapacity').style.width =
+        maxVolume > 0 ? Math.min(100, usedVolume / maxVolume * 100) + '%' : '0%';
+    const exceeded = usedWeight > maxWeight || usedVolume > maxVolume;
+    capacityNotice.className = 'cms-alert mb-0 ' +
+        (exceeded ? 'cms-alert-danger' : 'cms-alert-success');
+    document.getElementById('courierVehicleCapacityTitle').textContent =
+        exceeded ? 'Vehicle capacity exceeded' : 'Vehicle capacity is suitable';
+    document.getElementById('courierVehicleCapacityDetails').textContent =
+        'Route uses ' + usedWeight.toFixed(3) + ' of ' + maxWeight.toFixed(3) +
+        ' kg and ' + usedVolume.toFixed(3) + ' of ' + maxVolume.toFixed(3) + ' m³.';
+
+    if (!routeOrders.length) {
+        const empty = document.createElement('p');
+        empty.className = 'text-muted mb-0';
+        empty.textContent = 'There are no orders on this route.';
+        orderList.appendChild(empty);
+    }
+    routeOrders.forEach(order => {
+        const card = document.createElement('div');
+        card.className = 'cms-order-card mb-3';
+        const header = document.createElement('div');
+        header.className = 'd-flex justify-content-between align-items-center';
+        const reference = document.createElement('strong');
+        reference.textContent = '#' + order.order_id;
+        const displayStatus = order.status === 'in_progress' ? 'in-progress' : order.status;
+        header.append(reference, cmsCourierOrderBadge(displayStatus));
+        const detail = document.createElement('small');
+        detail.className = 'd-block mt-1';
+        detail.textContent = Number(order.weight_kg || 0).toFixed(3) + ' kg · ' +
+            Number(order.volume_m3 || 0).toFixed(3) + ' m³';
+        card.append(header, detail);
+        orderList.appendChild(card);
+    });
+
+    cmsLoadCourierRouteMap(
+        'courierRouteMap',
+        route.route_id,
+        routeOrders.map(order => order.order_id),
+        'courierRouteMapSummary'
+    ).then(payload => {
+        if (requestId !== cmsCourierRoutePageRequestId) return;
+        if (!payload) {
+            stops.textContent = 'Road itinerary unavailable. See the map message for details.';
+            return;
+        }
+        stops.textContent = payload.stops.length
+            ? payload.stops.map(stop =>
+                (stop.type === 'pickup' ? 'Pickup' : 'Delivery') + ' #' + stop.order_id
+            ).join(' → ')
+            : 'No orders are associated with this route.';
+    });
+}
+
+async function cmsLoadCourierRoutePage() {
+    const map = document.getElementById('courierRouteMap');
+    if (!map) return;
+    const requestId = ++cmsCourierRoutePageRequestId;
+    cmsEnsureCourierRouteMap('courierRouteMap');
+    try {
+        const result = await cmsAuthRequest('api/courier/orders.php', 'GET');
+        if (requestId !== cmsCourierRoutePageRequestId) return;
+        if (!Array.isArray(result.route_orders)) {
+            throw new Error('The server returned invalid route details.');
+        }
+        cmsRenderCourierRoutePage(result, requestId);
+    } catch (error) {
+        if (requestId !== cmsCourierRoutePageRequestId) return;
+        console.error('Could not load the Courier route page.', error);
+        document.getElementById('courierActiveRouteTitle').textContent = 'Route unavailable';
+        document.getElementById('courierRouteStops').textContent = 'Could not load route stops.';
+        document.getElementById('courierRouteUnavailable').textContent =
+            error.message || 'Could not load the route from the database.';
+        document.getElementById('courierRouteUnavailable').classList.remove('d-none');
+        cmsLoadCourierRouteMap('courierRouteMap', null, [], '');
+        document.getElementById('courierRouteMapSummary').textContent =
+            error.message || 'Could not load the route from the database.';
+    }
 }
 
 /*
@@ -3661,6 +4023,10 @@ document.addEventListener('DOMContentLoaded', async () => {
     // Load Courier vehicles only after role access has restored and authorized the session.
     if (cmsPageName() === 'courier-vehicles.html') {
         await cmsLoadCourierVehiclesPage();
+    }
+    if (cmsPageName() === 'courier-route.html') {
+        await cmsLoadCourierRoutePage();
+        window.addEventListener('focus', cmsLoadCourierRoutePage);
     }
 
     // Public login/register flows
@@ -4044,24 +4410,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.querySelectorAll('.product-weight,.product-volume').forEach(i => i.addEventListener('input', cmsUpdateProductTotals));
     cmsUpdateProductTotals();
 
-    // Courier dashboard
-    // Render this courier's route and orders, then show the sprint's single FEUP marker.
+    // Courier dashboard uses the database-backed OSRM route map; no sample locations are added.
     cmsInitCourierDashboard();
     cmsInitCourierAvailableOrders();
-    if (document.getElementById('courierDashboardMap')) {
-        cmsCreateMap('courierDashboardMap', [
-            {coords:[41.1779,-8.5980], label:'FEUP'}
-        ], {zoom:14});
-    }
-    // Show the same single FEUP marker on the Courier Navigation Cockpit route page.
-    if (document.getElementById('courierRouteMap')) {
-        cmsCreateMap('courierRouteMap', [
-            {coords:[41.1779,-8.5980], label:'FEUP'}
-        ], {zoom:14});
-    }
 
-    // Courier active-route order handling and photo-or-signature proof simulation.
-    cmsInitCourierRoute();
+    // The Active Route page is read-only until server-side progress and proof workflows exist.
     await cmsInitClientOrders();
     cmsInitSignature();
 
