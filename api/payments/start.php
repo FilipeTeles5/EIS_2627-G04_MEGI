@@ -119,6 +119,7 @@ try {
 
     // Initialize checkout outside the database transaction, then save its gateway details.
     $returnUrl = rtrim($appBaseUrl, '/') . '/api/payments/return.php?movio_payment_id=' . $paymentId;
+    try {
         $gatewayPayment = $gateway->startPayment(
             (float) $order['total_price'],
             'EUR',
