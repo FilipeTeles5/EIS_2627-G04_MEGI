@@ -15,10 +15,10 @@ function movioDateFromToday(days) {
 const movioData = {
     // VEHICLE_TYPE entity.
     vehicleTypes: [
-        { vehicle_type_id: 1, type_name: 'Bike' },
-        { vehicle_type_id: 2, type_name: 'Moto' },
-        { vehicle_type_id: 3, type_name: 'Van' },
-        { vehicle_type_id: 4, type_name: 'Truck' }
+        { vehicle_type_id: 1, type_name: 'Bike', max_weight_kg: 45, max_vol_m3: 0.250 },
+        { vehicle_type_id: 2, type_name: 'Moto', max_weight_kg: 30, max_vol_m3: 0.180 },
+        { vehicle_type_id: 3, type_name: 'Van', max_weight_kg: 650, max_vol_m3: 3.300 },
+        { vehicle_type_id: 4, type_name: 'Truck', max_weight_kg: 3500, max_vol_m3: 20.000 }
     ],
 
     // USER entity: one table for every role (client, courier, staff, admin).

@@ -2227,8 +2227,8 @@ const cmsCourierOperationsKey = 'movioDemoCourierOperations:';
 // Only approved vehicles are available for assignment to a courier route.
 function cmsAvailableCourierVehicles() {
     return [
-        {id:'48-AB-22', model:'Mercedes Sprinter', type:'Van', maxWeightKg:1250, maxVolumeM3:10.5},
-        {id:'91-XZ-04', model:'Renault Kangoo', type:'Van', maxWeightKg:800, maxVolumeM3:5.2}
+        {id:'48-AB-22', model:'Mercedes Sprinter', type:'Van', maxWeightKg:650, maxVolumeM3:3.3},
+        {id:'91-XZ-04', model:'Renault Kangoo', type:'Van', maxWeightKg:650, maxVolumeM3:3.3}
     ];
 }
 

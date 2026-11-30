@@ -92,3 +92,23 @@ In the gateway builder, use `http://127.0.0.1/movio/client-orders.html` as the r
 MockGateway gateways and their transactions belong to the account that created them; GitHub access does not grant MockGateway access. Shared workspaces are not currently available, and sharing an account login is the platform's only sharing option, which it discourages. For group work, each teammate and the professor should create their own test gateway using the same schema and response templates above, then set their own local slug and API key. The code and gateway contract are shared in this repository; credentials are not. See the [MockGateway FAQ](https://mockgateway.com/faq).
 
 If you imported `database/schema.sql` before the `checkout_url` field was added to payments, run `database/migrations/001_add_payment_checkout_url.sql` once. Fresh installations should import only the current schema and seed files.
+
+## Vehicle-type capacity migration
+
+The route capacity reference is moving from the vehicle-specific `vehicles.max_weight_kg` and `vehicles.max_vol_m3` fields to `vehicle_types.max_weight_kg` and `vehicle_types.max_vol_m3`. The existing fields remain in `vehicles` temporarily for compatibility with other WP1 features.
+
+For an existing database, run `database/migrations/002_add_vehicle_type_capacity.sql` once in phpMyAdmin:
+
+1. Open `http://127.0.0.1/phpmyadmin/`, select the `movio` database and open the **SQL** tab.
+2. Open the migration file in a text editor, copy its complete contents and paste them into the SQL box.
+3. Confirm that the statement starts with `USE movio;` and select **Execute**.
+4. Check the migration with:
+   ```sql
+   SELECT type_name, max_weight_kg, max_vol_m3
+   FROM vehicle_types
+   ORDER BY type_id;
+   ```
+
+The migration adds nullable columns first, fills all existing types and only then applies `NOT NULL` and non-negative `CHECK` constraints. It does not recreate tables or remove orders, payments, routes or other existing records. It also preserves custom or additional vehicle types by deriving fallback values from vehicles of that type. The standard values are Bike 45 kg/0.250 m³, Moto 30 kg/0.180 m³, Van 650 kg/3.300 m³ and Truck 3500 kg/20.000 m³. The Truck value is provisional and can be confirmed by the group later.
+
+Fresh installations should import the updated `database/schema.sql` followed by `database/seed.sql`; they do not need to run this migration. Courier route assignment now reads capacity from `vehicles` joined to `vehicle_types`, while the API response keeps `max_weight_kg` and `max_vol_m3` unchanged for frontend compatibility.

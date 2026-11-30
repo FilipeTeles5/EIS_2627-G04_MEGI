@@ -26,8 +26,14 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS vehicle_types (
     type_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
     type_name VARCHAR(40) NOT NULL,
+    max_weight_kg DECIMAL(10, 3) NOT NULL,
+    max_vol_m3 DECIMAL(10, 3) NOT NULL,
     PRIMARY KEY (type_id),
-    UNIQUE KEY uq_vehicle_types_name (type_name)
+    UNIQUE KEY uq_vehicle_types_name (type_name),
+    CONSTRAINT chk_vehicle_types_max_weight
+        CHECK (max_weight_kg >= 0),
+    CONSTRAINT chk_vehicle_types_max_volume
+        CHECK (max_vol_m3 >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS vehicles (

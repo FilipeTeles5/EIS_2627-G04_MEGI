@@ -45,13 +45,17 @@ ON DUPLICATE KEY UPDATE
     review_comment = VALUES(review_comment);
 
 -- Vehicle types, demo vehicles, and their review records.
-INSERT INTO vehicle_types (type_id, type_name)
+INSERT INTO vehicle_types
+    (type_id, type_name, max_weight_kg, max_vol_m3)
 VALUES
-    (1, 'Bike'),
-    (2, 'Moto'),
-    (3, 'Van'),
-    (4, 'Truck')
-ON DUPLICATE KEY UPDATE type_name = VALUES(type_name);
+    (1, 'Bike', 45.000, 0.250),
+    (2, 'Moto', 30.000, 0.180),
+    (3, 'Van', 650.000, 3.300),
+    (4, 'Truck', 3500.000, 20.000)
+ON DUPLICATE KEY UPDATE
+    type_name = VALUES(type_name),
+    max_weight_kg = VALUES(max_weight_kg),
+    max_vol_m3 = VALUES(max_vol_m3);
 
 INSERT INTO vehicles
     (vehicle_id, courier_id, type_id, license_plate, model, max_weight_kg, max_vol_m3,
