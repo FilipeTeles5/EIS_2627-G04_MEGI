@@ -35,7 +35,7 @@ async function cmsVerifyPaymentStatus(paymentId) {
         throw new Error('The payment service returned an invalid payment ID.');
     }
     const result = await cmsAuthRequest(
-        'api/payments/return.php?payment_id=' + encodeURIComponent(paymentId) + '&format=json',
+        'api/payments/return.php?movio_payment_id=' + encodeURIComponent(paymentId) + '&format=json',
         'GET'
     );
     if (Number(result.payment_id) !== paymentId ||

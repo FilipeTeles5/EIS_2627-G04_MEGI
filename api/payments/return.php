@@ -15,9 +15,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
 
 $clientId = movioRequireRole('client');
 $jsonResponse = ($_GET['format'] ?? '') === 'json';
-$paymentId = filter_var($_GET['payment_id'] ?? null, FILTER_VALIDATE_INT);
+$paymentId = filter_var($_GET['movio_payment_id'] ?? null, FILTER_VALIDATE_INT);
 if ($paymentId === false || $paymentId === null || $paymentId < 1) {
-    movioRespond(422, ['error' => 'payment_id must be a positive integer.']);
+    movioRespond(422, ['error' => 'movio_payment_id must be a positive integer.']);
 }
 
 $appBaseUrl = getenv('APP_BASE_URL');

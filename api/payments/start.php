@@ -118,8 +118,7 @@ try {
     $pdo->commit();
 
     // Initialize checkout outside the database transaction, then save its gateway details.
-    $returnUrl = rtrim($appBaseUrl, '/') . '/api/payments/return.php?payment_id=' . $paymentId;
-    try {
+    $returnUrl = rtrim($appBaseUrl, '/') . '/api/payments/return.php?movio_payment_id=' . $paymentId;
         $gatewayPayment = $gateway->startPayment(
             (float) $order['total_price'],
             'EUR',
