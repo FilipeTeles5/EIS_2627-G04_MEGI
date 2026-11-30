@@ -3,6 +3,12 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
+use Movio\BLL\CourierVehicleService;
+use Movio\DAL\CourierVehicleRepository;
+
+require_once dirname(__DIR__, 2) . '/src/DAL/CourierVehicleRepository.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/CourierVehicleService.php';
+
 // List paid orders eligible for Couriers and assign a selected order transactionally.
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 if (!in_array($method, ['GET', 'POST'], true)) {
@@ -20,16 +26,17 @@ function movioCourierVehicle(
 {
     // Find an approved vehicle belonging to this Courier, optionally locking it for assignment.
     $sql = 'SELECT vehicles.vehicle_id, vehicles.model, vehicles.license_plate,
+                   vehicle_types.type_name,
                    vehicle_types.max_weight_kg AS max_weight_kg,
                    vehicle_types.max_vol_m3 AS max_vol_m3
             FROM vehicles
             INNER JOIN vehicle_types
                 ON vehicle_types.type_id = vehicles.type_id
-            WHERE courier_id = :courier_id
-              AND approval_status = :approval_status';
+            WHERE vehicles.courier_id = :courier_id
+              AND vehicles.approval_status = :approval_status';
     $parameters = ['courier_id' => $courierId, 'approval_status' => 'approved'];
     if ($vehicleId !== null) {
-        $sql .= ' AND vehicle_id = :vehicle_id';
+        $sql .= ' AND vehicles.vehicle_id = :vehicle_id';
         $parameters['vehicle_id'] = $vehicleId;
     }
     $sql .= ' ORDER BY vehicle_id LIMIT 1';
@@ -110,6 +117,8 @@ try {
         $vehicle = $currentRoute !== null
             ? movioCourierVehicle($pdo, $courierId, (int) $currentRoute['vehicle_id'])
             : movioCourierVehicle($pdo, $courierId);
+        $vehicleService = new CourierVehicleService(new CourierVehicleRepository($pdo));
+        $approvedVehicles = $vehicleService->getApprovedVehicles($courierId);
         $blockReason = null;
         if (count($activeRoutes) > 0) {
             $blockReason = 'active_route';
@@ -183,9 +192,18 @@ try {
                 'vehicle_id' => (int) $vehicle['vehicle_id'],
                 'model' => $vehicle['model'],
                 'license_plate' => $vehicle['license_plate'],
+                'type_name' => $vehicle['type_name'] ?? null,
                 'max_weight_kg' => $vehicle['max_weight_kg'],
                 'max_vol_m3' => $vehicle['max_vol_m3'],
             ],
+            'approved_vehicles' => array_map(static fn(array $approvedVehicle): array => [
+                'vehicle_id' => (int) $approvedVehicle['vehicle_id'],
+                'model' => $approvedVehicle['model'],
+                'license_plate' => $approvedVehicle['license_plate'],
+                'type_name' => $approvedVehicle['type_name'],
+                'max_weight_kg' => $approvedVehicle['max_weight_kg'],
+                'max_vol_m3' => $approvedVehicle['max_vol_m3'],
+            ], $approvedVehicles),
             'can_assign' => $blockReason === null,
             'assignment_block_reason' => $blockReason,
         ]);
@@ -193,9 +211,92 @@ try {
 
     // Lock and validate the order, payment, route, and vehicle before assigning the order.
     $request = movioReadJsonRequest();
+    if (($request['action'] ?? null) === 'set_route_vehicle') {
+        $routeId = filter_var($request['route_id'] ?? null, FILTER_VALIDATE_INT);
+        $vehicleId = filter_var($request['vehicle_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($routeId === false || $routeId === null || $routeId < 1 ||
+            $vehicleId === false || $vehicleId === null || $vehicleId < 1) {
+            movioRespond(422, ['error' => 'route_id and vehicle_id must be positive integers.']);
+        }
+
+        $pdo->beginTransaction();
+        $routeStatement = $pdo->prepare(
+            'SELECT route_id, status
+             FROM routes
+             WHERE route_id = :route_id AND courier_id = :courier_id
+             FOR UPDATE'
+        );
+        $routeStatement->execute(['route_id' => $routeId, 'courier_id' => $courierId]);
+        $route = $routeStatement->fetch();
+        if ($route === false) {
+            $pdo->rollBack();
+            movioRespond(404, ['error' => 'Route not found.']);
+        }
+        if ($route['status'] !== 'planning') {
+            $pdo->rollBack();
+            movioRespond(409, ['error' => 'The vehicle cannot be changed after route execution starts.']);
+        }
+
+        $vehicleService = new CourierVehicleService(new CourierVehicleRepository($pdo));
+        $vehicle = $vehicleService->getApprovedVehicle($courierId, (int) $vehicleId);
+        if ($vehicle === false) {
+            $pdo->rollBack();
+            movioRespond(409, ['error' => 'Select an approved vehicle belonging to this Courier.']);
+        }
+
+        $capacityStatement = $pdo->prepare(
+            'SELECT COALESCE(SUM(product.weight_kg), 0) AS weight_kg,
+                    COALESCE(SUM(product.volume_m3), 0) AS volume_m3
+             FROM orders AS assigned
+             INNER JOIN products AS product ON product.order_id = assigned.order_id
+             WHERE assigned.route_id = :route_id'
+        );
+        $capacityStatement->execute(['route_id' => $routeId]);
+        $routeCapacity = $capacityStatement->fetch();
+        if (
+            (float) $routeCapacity['weight_kg'] > (float) $vehicle['max_weight_kg']
+            || (float) $routeCapacity['volume_m3'] > (float) $vehicle['max_vol_m3']
+        ) {
+            $pdo->rollBack();
+            movioRespond(409, ['error' => 'The route exceeds the selected vehicle capacity.']);
+        }
+
+        $updateRoute = $pdo->prepare(
+            'UPDATE routes
+             SET vehicle_id = :vehicle_id
+             WHERE route_id = :route_id AND courier_id = :courier_id AND status = :status'
+        );
+        $updateRoute->execute([
+            'vehicle_id' => $vehicleId,
+            'route_id' => $routeId,
+            'courier_id' => $courierId,
+            'status' => 'planning',
+        ]);
+        $pdo->commit();
+        movioRespond(200, [
+            'route_id' => (int) $routeId,
+            'status' => 'planning',
+            'vehicle' => [
+                'vehicle_id' => (int) $vehicle['vehicle_id'],
+                'model' => $vehicle['model'],
+                'license_plate' => $vehicle['license_plate'],
+                'type_name' => $vehicle['type_name'],
+                'max_weight_kg' => $vehicle['max_weight_kg'],
+                'max_vol_m3' => $vehicle['max_vol_m3'],
+            ],
+        ]);
+    }
+
     $orderId = filter_var($request['order_id'] ?? null, FILTER_VALIDATE_INT);
     if ($orderId === false || $orderId === null || $orderId < 1) {
         movioRespond(422, ['error' => 'order_id must be a positive integer.']);
+    }
+    $requestedVehicleId = null;
+    if (array_key_exists('vehicle_id', $request)) {
+        $requestedVehicleId = filter_var($request['vehicle_id'], FILTER_VALIDATE_INT);
+        if ($requestedVehicleId === false || $requestedVehicleId === null || $requestedVehicleId < 1) {
+            movioRespond(422, ['error' => 'vehicle_id must be a positive integer.']);
+        }
     }
 
     $pdo->beginTransaction();
@@ -273,13 +374,49 @@ try {
     if (count($planningRoutes) === 1) {
         $route = reset($planningRoutes);
         $routeId = (int) $route['route_id'];
-        $vehicle = movioCourierVehicle($pdo, $courierId, (int) $route['vehicle_id'], true);
+        $selectedVehicleId = $requestedVehicleId !== null
+            ? (int) $requestedVehicleId
+            : (int) $route['vehicle_id'];
+        $vehicle = movioCourierVehicle($pdo, $courierId, $selectedVehicleId, true);
         if ($vehicle === false) {
             $pdo->rollBack();
             movioRespond(409, ['error' => 'The route does not have an approved vehicle.']);
         }
+        if ($requestedVehicleId !== null && $selectedVehicleId !== (int) $route['vehicle_id']) {
+            $capacityStatement = $pdo->prepare(
+                'SELECT COALESCE(SUM(product.weight_kg), 0) AS weight_kg,
+                        COALESCE(SUM(product.volume_m3), 0) AS volume_m3
+                 FROM orders AS assigned
+                 INNER JOIN products AS product ON product.order_id = assigned.order_id
+                 WHERE assigned.route_id = :route_id'
+            );
+            $capacityStatement->execute(['route_id' => $routeId]);
+            $existingRouteCapacity = $capacityStatement->fetch();
+            if (
+                (float) $existingRouteCapacity['weight_kg'] > (float) $vehicle['max_weight_kg']
+                || (float) $existingRouteCapacity['volume_m3'] > (float) $vehicle['max_vol_m3']
+            ) {
+                $pdo->rollBack();
+                movioRespond(409, ['error' => 'The route exceeds the selected vehicle capacity.']);
+            }
+            $updateRouteVehicle = $pdo->prepare(
+                'UPDATE routes SET vehicle_id = :vehicle_id
+                 WHERE route_id = :route_id AND courier_id = :courier_id AND status = :status'
+            );
+            $updateRouteVehicle->execute([
+                'vehicle_id' => $selectedVehicleId,
+                'route_id' => $routeId,
+                'courier_id' => $courierId,
+                'status' => 'planning',
+            ]);
+        }
     } else {
-        $vehicle = movioCourierVehicle($pdo, $courierId, null, true);
+        $vehicle = movioCourierVehicle(
+            $pdo,
+            $courierId,
+            $requestedVehicleId !== null ? (int) $requestedVehicleId : null,
+            true
+        );
         if ($vehicle === false) {
             $pdo->rollBack();
             movioRespond(409, ['error' => 'An approved vehicle is required before assigning orders.']);

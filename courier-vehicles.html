@@ -65,10 +65,8 @@
              - The document values are demo filenames; production records should link to stored documents. -->
         <table class="table cms-table">
           <thead><tr><th>License plate</th><th>Model</th><th>Type</th><th>Max weight</th><th>Max volume</th><th>Insurance expiry</th><th>Insurance document</th><th>Inspection expiry</th><th>Inspection document</th><th>Status</th></tr></thead>
-          <tbody>
-            <tr><td>48-AB-22</td><td>Mercedes Sprinter</td><td>Van</td><td>1,250 kg</td><td>10.5 m³</td><td>17 Dec 2026</td><td>insurance-48-AB-22.pdf</td><td>12 May 2027</td><td>inspection-48-AB-22.pdf</td><td><span class="cms-badge cms-badge-success">Approved</span></td></tr>
-            <tr><td>91-XZ-04</td><td>Renault Kangoo</td><td>Van</td><td>800 kg</td><td>5.2 m³</td><td>28 Feb 2027</td><td>insurance-91-XZ-04.pdf</td><td>15 Nov 2026</td><td>inspection-91-XZ-04.pdf</td><td><span class="cms-badge cms-badge-success">Approved</span></td></tr>
-            <tr><td>19-CC-04</td><td>Yamaha NMAX</td><td>Motorcycle</td><td>35 kg</td><td>0.15 m³</td><td>10 Sep 2026</td><td>insurance-19-CC-04.pdf</td><td>21 Jan 2027</td><td>inspection-19-CC-04.pdf</td><td><span class="cms-badge cms-badge-warning">Pending</span></td></tr>
+          <tbody id="courierVehiclesTableBody">
+            <tr><td colspan="10" class="text-muted">Loading registered vehicles...</td></tr>
           </tbody>
         </table>
       </div>
@@ -81,18 +79,15 @@
         <div class="form-row">
           <div class="form-group col-md-3"><label>License plate</label><input required name="license_plate" pattern="([A-Za-z]{2}-[0-9]{2}-[A-Za-z]{2}|[0-9]{2}-[A-Za-z]{2}-[0-9]{2}|[0-9]{2}-[0-9]{2}-[A-Za-z]{2}|[A-Za-z]{2}-[0-9]{2}-[0-9]{2})" title="Enter a valid Portuguese license plate format." class="form-control" placeholder="AA-00-AA"><div class="invalid-feedback">Enter a valid Portuguese license plate (for example, AA-00-AA).</div></div>
           <div class="form-group col-md-5"><label>Model</label><input required name="model" class="form-control" placeholder="Mercedes Sprinter"><div class="invalid-feedback">Required.</div></div>
-          <div class="form-group col-md-4"><label>Vehicle type</label><select required class="form-control"><option>Bicycle</option><option>Motorcycle</option><option selected>Van</option><option>Truck</option></select></div>
+          <div class="form-group col-md-4"><label>Vehicle type</label><select required name="type_id" id="vehicleTypeSelect" class="form-control"><option value="">Loading vehicle types...</option></select></div>
         </div>
         <div class="form-row">
-          <div class="form-group col-md-3"><label>Max weight (kg)</label><input required name="max_weight_kg" type="number" min="1" step="0.01" class="form-control"><div class="invalid-feedback">Enter a weight capacity of at least 1 kg.</div></div>
-          <div class="form-group col-md-3"><label>Max volume (m³)</label><input required name="max_vol_m3" type="number" min=".001" step=".001" class="form-control"><div class="invalid-feedback">Positive capacity required.</div></div>
+          <div class="form-group col-md-3"><label>Max weight (kg)</label><input name="max_weight_kg" type="number" step="0.001" class="form-control" readonly><div class="invalid-feedback">Select a vehicle type.</div></div>
+          <div class="form-group col-md-3"><label>Max volume (m³)</label><input name="max_vol_m3" type="number" step="0.001" class="form-control" readonly><div class="invalid-feedback">Select a vehicle type.</div></div>
           <div class="form-group col-md-3"><label>Insurance expiry</label><input required name="insurance_expiry_date" type="date" class="form-control"><div class="invalid-feedback">Enter a date that is today or later.</div></div>
           <div class="form-group col-md-3"><label>Inspection expiry</label><input required name="inspection_expiry_date" type="date" class="form-control"><div class="invalid-feedback">Enter a date that is today or later.</div></div>
         </div>
-        <div class="form-row">
-          <div class="form-group col-md-6"><label>Insurance certificate</label><input required name="insurance_expiry_doc" type="file" class="form-control-file"><div class="invalid-feedback">Required.</div></div>
-          <div class="form-group col-md-6"><label>Inspection certificate</label><input required name="inspection_expiry_doc" type="file" class="form-control-file"><div class="invalid-feedback">Required.</div></div>
-        </div>
+        <p class="text-muted small mb-3">Document upload is not enabled in this phase. Submit valid expiry dates; proof documents will be handled with the WP3 approval workflow.</p>
         <button class="btn btn-primary px-4 py-2" type="submit">Submit vehicle details</button>
       </form>
     </div>
@@ -139,6 +134,6 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js"></script>
+<script src="js/cms.js?vehicles=20261130-v1"></script>
 </body>
 </html>

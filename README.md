@@ -112,3 +112,26 @@ For an existing database, run `database/migrations/002_add_vehicle_type_capacity
 The migration adds nullable columns first, fills all existing types and only then applies `NOT NULL` and non-negative `CHECK` constraints. It does not recreate tables or remove orders, payments, routes or other existing records. It also preserves custom or additional vehicle types by deriving fallback values from vehicles of that type. The standard values are Bike 45 kg/0.250 m³, Moto 30 kg/0.180 m³, Van 650 kg/3.300 m³ and Truck 3500 kg/20.000 m³. The Truck value is provisional and can be confirmed by the group later.
 
 Fresh installations should import the updated `database/schema.sql` followed by `database/seed.sql`; they do not need to run this migration. Courier route assignment now reads capacity from `vehicles` joined to `vehicle_types`, while the API response keeps `max_weight_kg` and `max_vol_m3` unchanged for frontend compatibility.
+
+## Courier vehicle management
+
+The Courier vehicle pages use database-backed PHP endpoints:
+
+- `GET api/courier/vehicles.php` returns the authenticated Courier's registered vehicles and all `vehicle_types`. Every response includes capacities sourced from `vehicle_types`.
+- `POST api/courier/vehicles.php` registers a pending vehicle. JSON fields:
+  ```json
+  {
+    "license_plate": "AA-00-AA",
+    "model": "Mercedes Sprinter",
+    "type_id": 3,
+    "insurance_expiry_date": "2027-12-31",
+    "inspection_expiry_date": "2027-12-31"
+  }
+  ```
+  The server validates the plate, model, type, dates and duplicate plate, then fills `vehicles.max_weight_kg` and `vehicles.max_vol_m3` from the selected type for compatibility. Document file upload remains outside this phase; the schema's document filename fields are not populated by simulated uploads.
+
+- `GET api/courier/orders.php` now also returns `approved_vehicles` for the authenticated Courier.
+- `POST api/courier/orders.php` accepts `vehicle_id` when assigning an order to a route. If a planning route exists, the selected vehicle must belong to the Courier and be approved.
+- `POST api/courier/orders.php` also accepts `{ "action": "set_route_vehicle", "route_id": 123, "vehicle_id": 456 }` to change the vehicle of a planning route transactionally. Active routes cannot change vehicles.
+
+The browser can be tested in XAMPP after signing in with an approved Courier account. Open **My Vehicles** to register and list vehicles, and use **Dashboard** to select an approved vehicle and assign paid orders. Staff vehicle approval remains a separate WP3 responsibility and is not implemented here.

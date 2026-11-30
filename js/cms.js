@@ -2225,16 +2225,23 @@ async function cmsInitRoleAccess() {
 const cmsCourierOperationsKey = 'movioDemoCourierOperations:';
 
 // Only approved vehicles are available for assignment to a courier route.
+let cmsApprovedCourierVehicles = [];
+let cmsDatabaseCurrentRouteId = null;
+
 function cmsAvailableCourierVehicles() {
-    return [
-        {id:'48-AB-22', model:'Mercedes Sprinter', type:'Van', maxWeightKg:650, maxVolumeM3:3.3},
-        {id:'91-XZ-04', model:'Renault Kangoo', type:'Van', maxWeightKg:650, maxVolumeM3:3.3}
-    ];
+    return cmsApprovedCourierVehicles.map(vehicle => ({
+        id: String(vehicle.vehicle_id),
+        model: vehicle.model,
+        type: vehicle.type_name,
+        maxWeightKg: Number(vehicle.max_weight_kg),
+        maxVolumeM3: Number(vehicle.max_vol_m3)
+    }));
 }
 
 function cmsCourierVehicle(vehicleId) {
     return cmsAvailableCourierVehicles().find(vehicle => vehicle.id === vehicleId) ||
-        cmsAvailableCourierVehicles()[0];
+        cmsAvailableCourierVehicles()[0] ||
+        {id:'', model:'No approved vehicle', type:'', maxWeightKg:0, maxVolumeM3:0};
 }
 
 function cmsCourierRouteCapacity(operations, route) {
@@ -2636,7 +2643,7 @@ function cmsInitCourierDashboard() {
     const routeVehicle = document.getElementById('courierRouteVehicle');
     cmsRenderCourierDashboard();
 
-    routeVehicle.addEventListener('change', () => {
+    routeVehicle.addEventListener('change', async () => {
         const operations = cmsLoadCourierOperations();
         const route = operations && cmsCurrentCourierRoute(operations);
         const vehicle = cmsAvailableCourierVehicles().find(item => item.id === routeVehicle.value);
@@ -2645,13 +2652,29 @@ function cmsInitCourierDashboard() {
             cmsRenderCourierDashboard();
             return;
         }
-        route.vehicleId = vehicle.id;
-        if (!cmsSaveCourierOperations(operations)) {
-            cmsRenderCourierDashboard();
-            return;
+        if (cmsDatabaseCurrentRouteId !== null) {
+            try {
+                const result = await cmsAuthRequest('api/courier/orders.php', 'POST', {
+                    action: 'set_route_vehicle',
+                    route_id: cmsDatabaseCurrentRouteId,
+                    vehicle_id: Number(vehicle.id)
+                });
+                route.vehicleId = vehicle.id;
+                cmsSaveCourierOperations(operations);
+                cmsRenderCourierDashboard();
+                await cmsRefreshCourierAvailableOrders();
+                cmsToast('Route vehicle updated to ' + result.vehicle.license_plate + '.');
+            } catch (error) {
+                cmsToast(error.message || 'Could not update the route vehicle.');
+                cmsRenderCourierDashboard();
+            }
+        } else {
+            route.vehicleId = vehicle.id;
+            if (cmsSaveCourierOperations(operations)) {
+                cmsRenderCourierDashboard();
+                cmsToast('Vehicle selected for the next route.');
+            }
         }
-        cmsRenderCourierDashboard();
-        cmsToast('Route vehicle updated to ' + vehicle.id + '.');
     });
 
     routeOrderList.addEventListener('click', event => {
@@ -2734,6 +2757,142 @@ function cmsInitCourierDashboard() {
     });
 }
 
+async function cmsLoadCourierVehiclesPage() {
+    const form = document.getElementById('vehicleForm');
+    const tableBody = document.getElementById('courierVehiclesTableBody');
+    if (!form || !tableBody) return;
+
+    try {
+        const result = await cmsAuthRequest('api/courier/vehicles.php', 'GET');
+        if (!Array.isArray(result.vehicles) || !Array.isArray(result.vehicle_types)) {
+            throw new Error('The server returned an invalid vehicle list.');
+        }
+
+        tableBody.replaceChildren();
+        if (!result.vehicles.length) {
+            const row = document.createElement('tr');
+            const cell = document.createElement('td');
+            cell.colSpan = 10;
+            cell.className = 'text-muted';
+            cell.textContent = 'No vehicles registered yet.';
+            row.appendChild(cell);
+            tableBody.appendChild(row);
+        } else {
+            result.vehicles.forEach(vehicle => {
+                const row = document.createElement('tr');
+                const status = String(vehicle.approval_status).toLowerCase();
+                const statusClass = status === 'approved'
+                    ? 'cms-badge-success'
+                    : status === 'rejected'
+                        ? 'cms-badge-danger'
+                        : 'cms-badge-warning';
+                const statusLabel = status.charAt(0).toUpperCase() + status.slice(1);
+                const formatDate = value => value
+                    ? new Date(value + 'T00:00:00').toLocaleDateString('en-GB', {
+                        day: '2-digit', month: 'short', year: 'numeric'
+                    })
+                    : 'Not provided';
+                [
+                    vehicle.license_plate,
+                    vehicle.model,
+                    vehicle.type_name,
+                    Number(vehicle.max_weight_kg).toFixed(3) + ' kg',
+                    Number(vehicle.max_vol_m3).toFixed(3) + ' m³',
+                    formatDate(vehicle.insurance_expiry_date),
+                    vehicle.insurance_expiry_doc || 'Not uploaded',
+                    formatDate(vehicle.inspection_expiry_date),
+                    vehicle.inspection_expiry_doc || 'Not uploaded'
+                ].forEach(value => {
+                    const cell = document.createElement('td');
+                    cell.textContent = value;
+                    row.appendChild(cell);
+                });
+                const statusCell = document.createElement('td');
+                const badge = document.createElement('span');
+                badge.className = 'cms-badge ' + statusClass;
+                badge.textContent = statusLabel;
+                statusCell.appendChild(badge);
+                row.appendChild(statusCell);
+                tableBody.appendChild(row);
+            });
+        }
+
+        const typeSelect = form.elements.type_id;
+        typeSelect.disabled = false;
+        typeSelect.replaceChildren();
+        const placeholder = document.createElement('option');
+        placeholder.value = '';
+        placeholder.textContent = 'Select vehicle type';
+        typeSelect.appendChild(placeholder);
+        result.vehicle_types.forEach(type => {
+            const option = document.createElement('option');
+            option.value = String(type.type_id);
+            option.textContent = type.type_name;
+            option.dataset.maxWeight = String(type.max_weight_kg);
+            option.dataset.maxVolume = String(type.max_vol_m3);
+            typeSelect.appendChild(option);
+        });
+
+        typeSelect.onchange = () => {
+            const selected = typeSelect.options[typeSelect.selectedIndex];
+            form.elements.max_weight_kg.value = selected?.dataset.maxWeight || '';
+            form.elements.max_vol_m3.value = selected?.dataset.maxVolume || '';
+        };
+    } catch (error) {
+        console.error('Could not load Courier vehicles.', error);
+        tableBody.textContent = '';
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+        cell.colSpan = 10;
+        cell.className = 'text-danger';
+        cell.textContent = error.message || 'Could not load vehicles.';
+        row.appendChild(cell);
+        tableBody.appendChild(row);
+
+        const typeSelect = form.elements.type_id;
+        if (typeSelect) {
+            typeSelect.replaceChildren();
+            const unavailable = document.createElement('option');
+            unavailable.value = '';
+            unavailable.textContent = 'Vehicle types unavailable';
+            unavailable.disabled = true;
+            unavailable.selected = true;
+            typeSelect.appendChild(unavailable);
+            typeSelect.disabled = true;
+            form.elements.max_weight_kg.value = '';
+            form.elements.max_vol_m3.value = '';
+        }
+    }
+}
+
+async function cmsSubmitCourierVehicle(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!cmsValidate(form)) return;
+
+    const submitButton = form.querySelector('button[type="submit"]');
+    if (submitButton) submitButton.disabled = true;
+    try {
+        const result = await cmsAuthRequest('api/courier/vehicles.php', 'POST', {
+            license_plate: form.elements.license_plate.value.trim(),
+            model: form.elements.model.value.trim(),
+            type_id: Number(form.elements.type_id.value),
+            insurance_expiry_date: form.elements.insurance_expiry_date.value,
+            inspection_expiry_date: form.elements.inspection_expiry_date.value
+        });
+        cmsToast(result.message || 'Vehicle submitted for review.');
+        form.reset();
+        form.elements.max_weight_kg.value = '';
+        form.elements.max_vol_m3.value = '';
+        await cmsLoadCourierVehiclesPage();
+    } catch (error) {
+        console.error('Could not register the vehicle.', error);
+        cmsToast(error.message || 'Could not register the vehicle.');
+    } finally {
+        if (submitButton) submitButton.disabled = false;
+    }
+}
+
 function cmsCourierAssignmentBlockMessage(reason) {
     const messages = {
         active_route: 'Finish your active database route before assigning more orders.',
@@ -2765,6 +2924,14 @@ async function cmsRefreshCourierAvailableOrders() {
             ].every(value => Number.isInteger(value) && value >= 0)) {
             throw new Error('The server returned an invalid Courier order list.');
         }
+
+        cmsApprovedCourierVehicles = Array.isArray(result.approved_vehicles)
+            ? result.approved_vehicles
+            : [];
+        cmsDatabaseCurrentRouteId = result.current_route?.route_id
+            ? Number(result.current_route.route_id)
+            : null;
+        cmsRenderCourierDashboard();
 
         document.getElementById('courierActiveRouteCount').textContent =
             String(dashboard.open_routes);
@@ -2864,7 +3031,8 @@ function cmsInitCourierAvailableOrders() {
         button.disabled = true;
         try {
             const result = await cmsAuthRequest('api/courier/orders.php', 'POST', {
-                order_id: Number(button.dataset.assignPaidCourierOrder)
+                order_id: Number(button.dataset.assignPaidCourierOrder),
+                vehicle_id: Number(document.getElementById('courierRouteVehicle')?.value)
             });
             cmsToast('Order #' + result.order_id + ' assigned to database route #' +
                 result.route_id + '.');
@@ -3155,6 +3323,11 @@ document.addEventListener('DOMContentLoaded', async () => {
     });
 
     if (!await cmsInitRoleAccess()) return;
+
+    // Load Courier vehicles only after role access has restored and authorized the session.
+    if (cmsPageName() === 'courier-vehicles.html') {
+        await cmsLoadCourierVehiclesPage();
+    }
 
     // Public login/register flows
     const loginForm = document.getElementById('loginForm');
@@ -3605,13 +3778,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         });
     };
     if (vehicleForm) setVehicleExpiryDateMinimums();
-    // Validate the vehicle form and show its preview-only review confirmation.
-    vehicleForm?.addEventListener('submit', e => {
-        e.preventDefault();
-        setVehicleExpiryDateMinimums();
-        if (!cmsValidate(vehicleForm)) return;
-        cmsToast('Vehicle details submitted for review in this preview. No data has been saved.');
-    });
+    // Submit vehicle registrations to the PHP/PDO backend.
+    vehicleForm?.addEventListener('submit', cmsSubmitCourierVehicle);
 
     // Admin profile
     const profileForm = document.getElementById('adminProfileForm');
