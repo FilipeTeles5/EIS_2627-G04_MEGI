@@ -10,7 +10,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@100;200;300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.10.0/css/all.min.css" rel="stylesheet">
     <link href="css/style.css" rel="stylesheet">
-    <link href="css/cms.css?route-map=20261130-v1" rel="stylesheet">
+    <link href="css/cms.css?epod=20261201-v3" rel="stylesheet">
 
 <!-- Leaflet map library assets used by this page. -->
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -94,11 +94,34 @@
           </div>
           <div class="cms-capacity mb-3"><span id="courierRouteProgressBar" style="width:0%"></span></div>
           <p class="mb-3"><strong>Next stop:</strong> <span id="courierNextStop">—</span></p>
-          <button id="courierConfirmPickup" type="button" class="btn btn-primary btn-block d-none">Confirm pickup</button>
-          <button id="courierPrepareCompletion" type="button" class="btn btn-outline-primary btn-block d-none">Verify e-POD for delivery</button>
-          <button id="courierCompleteDelivery" type="button" class="btn btn-primary btn-block d-none">Complete delivery</button>
-          <p class="text-muted small mt-2">A valid photo or signature e-POD is mandatory to complete a delivery. e-POD upload is planned for the next stage.</p>
-          <button id="courierFinishRoute" type="button" class="btn btn-outline-dark btn-block d-none" disabled>Finish route</button>
+          <div class="cms-route-actions">
+            <button id="courierConfirmPickup" type="button" class="btn btn-primary btn-block d-none">Confirm pickup</button>
+            <div id="courierEpodPanel" class="cms-file-box cms-epod-panel d-none" data-proof-type="photo">
+              <div class="cms-panel-title mb-3">
+                <div><h5>Proof of delivery</h5><small>Submit one photo or digital signature to complete this delivery.</small></div>
+              </div>
+              <p class="cms-epod-instructions">A valid photo or recipient signature is required. Uploading the proof also completes the delivery.</p>
+              <div class="btn-group btn-group-sm mb-3" role="group" aria-label="Proof type">
+                <button type="button" class="btn btn-outline-primary active" data-epod-type="photo" aria-pressed="true">Photo</button>
+                <button type="button" class="btn btn-outline-primary" data-epod-type="signature" aria-pressed="false">Signature</button>
+              </div>
+              <div id="courierEpodPhotoPanel">
+                <label for="courierEpodPhoto">Select or capture a delivery photo</label>
+                <input id="courierEpodPhoto" class="form-control-file" type="file" accept="image/jpeg,image/png" capture="environment">
+                <img id="courierEpodPhotoPreview" class="cms-epod-preview d-none mt-3" alt="Selected delivery proof preview">
+                <button id="courierRemoveEpodPhoto" type="button" class="btn btn-sm btn-outline-secondary d-none mt-2">Remove photo</button>
+              </div>
+              <div id="courierEpodSignaturePanel" class="d-none">
+                <label for="signaturePad">Recipient signature</label>
+                <canvas id="signaturePad" class="cms-signature" aria-label="Draw the recipient's signature"></canvas>
+                <button id="clearSignature" type="button" class="btn btn-sm btn-outline-secondary mt-2">Clear signature</button>
+              </div>
+              <p class="text-muted small mt-3 mb-0">JPEG or PNG, up to 5 MB. A signature is sent as PNG.</p>
+              <p id="courierEpodMessage" class="cms-alert cms-alert-info mt-3 d-none" role="status" aria-live="polite"></p>
+              <button id="courierSubmitDeliveryProof" type="button" class="btn btn-primary btn-block mt-3" disabled>Confirm delivery</button>
+            </div>
+            <button id="courierFinishRoute" type="button" class="btn btn-outline-dark btn-block d-none" disabled>Finish route</button>
+          </div>
         </div>
       </div>
       <div class="col-lg-5 mb-4">
@@ -151,6 +174,6 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js?pooling=20260714-v1"></script>
+<script src="js/cms.js?pooling=20261201-v3"></script>
 </body>
 </html>

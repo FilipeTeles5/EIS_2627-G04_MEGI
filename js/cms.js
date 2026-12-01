@@ -1816,6 +1816,7 @@ function cmsInitSignature() {
         ctx.lineWidth = 2;
         ctx.lineCap = 'round';
         canvas.dataset.signatureDrawn = 'false';
+        canvas.dispatchEvent(new Event('signaturechange'));
     }
     resize();
 
@@ -1842,6 +1843,7 @@ function cmsInitSignature() {
         ctx.lineTo(p.x, p.y);
         ctx.stroke();
         canvas.dataset.signatureDrawn = 'true';
+        canvas.dispatchEvent(new Event('signaturechange'));
         lastPosition = p;
     }
     // End the active stroke when the pointer is released.
@@ -1856,6 +1858,7 @@ function cmsInitSignature() {
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.restore();
         canvas.dataset.signatureDrawn = 'false';
+        canvas.dispatchEvent(new Event('signaturechange'));
     }
 
     // Begin a signature stroke when the mouse button is pressed on the canvas.
@@ -2294,8 +2297,12 @@ async function cmsAuthRequest(url, method = 'POST', payload = null) {
         headers: {Accept: 'application/json'}
     };
     if (payload !== null) {
-        options.headers['Content-Type'] = 'application/json';
-        options.body = JSON.stringify(payload);
+        if (payload instanceof FormData) {
+            options.body = payload;
+        } else {
+            options.headers['Content-Type'] = 'application/json';
+            options.body = JSON.stringify(payload);
+        }
     }
 
     const response = await fetch(url, options);
@@ -2486,7 +2493,7 @@ async function cmsInitRoleAccess() {
                 'client-orders.html': 'Your orders and payment statuses are loaded from the database; courier workflow remains in preview mode.',
                 'client.html': 'Your order and payment summary is loaded from the database.',
                 'courier.html': 'Paid orders, route planning and dashboard indicators are loaded from the database. Active route progress is backend-confirmed.',
-                'courier-route.html': 'Route stops and progress are loaded from the backend. Delivery completion requires e-POD upload, which is planned for the next stage.',
+                'courier-route.html': 'Route progress is loaded from the backend. Confirm deliveries with a photo or digital signature e-POD.',
                 'profile.html': 'Personal details are loaded and saved to the database. Sign-in email and account role cannot be changed here.'
             };
             const notice = document.createElement('p');
@@ -2669,6 +2676,63 @@ function cmsCourierOrderBadge(status) {
     return badge;
 }
 
+function cmsFormatCourierCompletionDateTime(value) {
+    if (typeof value !== 'string' || value === '') return 'Time unavailable';
+    const parsedDate = new Date(value.replace(' ', 'T'));
+    if (Number.isNaN(parsedDate.getTime())) return 'Time unavailable';
+    return parsedDate.toLocaleString('en-GB', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: false
+    });
+}
+
+function cmsRenderDatabaseCourierCompletedOrders(orders) {
+    const completedList = document.getElementById('courierCompletedOrders');
+    if (!completedList) return;
+
+    completedList.replaceChildren();
+    if (!orders.length) {
+        const empty = document.createElement('p');
+        empty.className = 'text-muted mb-0';
+        empty.textContent = 'No completed deliveries yet.';
+        completedList.appendChild(empty);
+        return;
+    }
+
+    orders.forEach(order => {
+        const card = document.createElement('div');
+        card.className = 'cms-order-card mb-3';
+        const header = document.createElement('div');
+        header.className = 'd-flex justify-content-between align-items-center';
+        const reference = document.createElement('strong');
+        reference.textContent = '#' + order.id;
+        header.append(reference, cmsCourierOrderBadge('completed'));
+
+        const detail = document.createElement('small');
+        detail.className = 'd-block mt-2';
+        const productLabel = order.product_count === 1 ? 'product' : 'products';
+        detail.textContent = order.destination + ' · Completed ' +
+            cmsFormatCourierCompletionDateTime(order.completed_at) + ' · ' +
+            order.product_count + ' ' + productLabel;
+        card.append(header, detail);
+
+        if (order.proof_type) {
+            const proof = document.createElement('small');
+            proof.className = 'd-block text-muted mt-1';
+            proof.textContent = 'Proof: ' +
+                (order.proof_type === 'photo' ? 'Photo' : 'Signature');
+            card.appendChild(proof);
+        }
+
+        cmsAppendCourierProductDisclosure(card, order, 'completed');
+        completedList.appendChild(card);
+    });
+}
+
 // Close a route once every associated order is Completed or Cancelled.
 function cmsCloseFinishedCourierRoutes(operations) {
     let changed = false;
@@ -2727,6 +2791,7 @@ function cmsRemoveCourierOrderFromRoute(operations, route, orderId) {
 // Render route state, routed orders, pending assignments, summary counts, and completed history.
 function cmsRenderDatabaseCourierRoute(result) {
     if (!result) return;
+    cmsRenderDatabaseCourierCompletedOrders(result.completed_orders || []);
     const route = result.route;
     const routeOrders = Array.isArray(result.route_orders) ? result.route_orders : [];
     const routeTitle = document.getElementById('courierRouteTitle');
@@ -2857,14 +2922,6 @@ function cmsRenderDatabaseCourierRoute(result) {
             }
             previewList.appendChild(card);
         });
-    }
-    const completedList = document.getElementById('courierCompletedOrders');
-    if (completedList) {
-        completedList.replaceChildren();
-        const historyNotice = document.createElement('p');
-        historyNotice.className = 'text-muted mb-0';
-        historyNotice.textContent = 'Completed delivery history is not part of this database-backed planning view.';
-        completedList.appendChild(historyNotice);
     }
 }
 
@@ -3078,6 +3135,10 @@ function cmsInitCourierDashboard() {
     if (!pendingList) return;
     const routeOrderList = document.getElementById('courierRouteOrders');
     const routeVehicle = document.getElementById('courierRouteVehicle');
+    document.getElementById('courierCompletedOrders')?.addEventListener('click', event => {
+        const productToggle = event.target.closest('[data-courier-product-toggle]');
+        if (productToggle) cmsToggleCourierProductDisclosure(event.currentTarget, productToggle);
+    });
 
     if (document.getElementById('courierAvailableOrders')) {
         const createRouteButton = document.getElementById('createCourierRoute');
@@ -3230,11 +3291,6 @@ function cmsInitCourierDashboard() {
             cmsRenderCourierDashboard();
             cmsToast('Order #' + button.dataset.addCourierOrder + ' added to the route as Initiated.');
         }
-    });
-
-    document.getElementById('courierCompletedOrders')?.addEventListener('click', event => {
-        const productToggle = event.target.closest('[data-courier-product-toggle]');
-        if (productToggle) cmsToggleCourierProductDisclosure(event.currentTarget, productToggle);
     });
 
     document.getElementById('createCourierRoute')?.addEventListener('click', () => {
@@ -3512,7 +3568,15 @@ async function cmsRefreshCourierAvailableOrders() {
         const result = await cmsAuthRequest('api/courier/orders.php', 'GET');
         if (requestId !== cmsCourierDashboardRequestId) return;
         const dashboard = result.dashboard;
-        if (!Array.isArray(result.orders) || typeof result.can_assign !== 'boolean' ||
+        if (!Array.isArray(result.orders) || !Array.isArray(result.completed_orders) ||
+            result.completed_orders.some(order =>
+                !order || !Number.isSafeInteger(Number(order.id)) || Number(order.id) < 1 ||
+                order.status !== 'completed' || typeof order.destination !== 'string' ||
+                (order.completed_at !== null && typeof order.completed_at !== 'string') ||
+                !Number.isInteger(order.product_count) || order.product_count < 0 ||
+                !Array.isArray(order.products) || order.product_count !== order.products.length ||
+                ![null, 'photo', 'signature'].includes(order.proof_type)
+            ) || typeof result.can_assign !== 'boolean' ||
             !dashboard || ![
                 dashboard.open_routes,
                 dashboard.orders_on_current_route,
@@ -3650,6 +3714,14 @@ async function cmsRefreshCourierAvailableOrders() {
             routeVehicle.replaceChildren();
         }
         routeOrders?.replaceChildren();
+        const completedList = document.getElementById('courierCompletedOrders');
+        if (completedList) {
+            completedList.replaceChildren();
+            const historyError = document.createElement('p');
+            historyError.className = 'text-danger mb-0';
+            historyError.textContent = 'Could not load delivery history.';
+            completedList.appendChild(historyError);
+        }
         list.replaceChildren();
         const message = document.createElement('p');
         message.className = 'text-danger mb-0';
@@ -3740,6 +3812,12 @@ function cmsRenderCourierRoutePage(result, requestId) {
         approvalBadge.textContent = '—';
         approvalBadge.className = 'cms-badge cms-badge-muted';
         document.getElementById('courierRouteProgressPanel')?.classList.add('d-none');
+        const epodPanel = document.getElementById('courierEpodPanel');
+        if (epodPanel) {
+            epodPanel.dataset.orderId = '';
+            epodPanel.classList.add('d-none');
+        }
+        cmsClearDatabaseCourierProof();
         const empty = document.createElement('p');
         empty.className = 'text-muted mb-0';
         empty.textContent = 'There are no orders on an open route.';
@@ -3842,10 +3920,9 @@ function cmsRenderCourierRouteProgress(route, payload) {
     const progressBar = document.getElementById('courierRouteProgressBar');
     const nextStop = document.getElementById('courierNextStop');
     const confirmPickup = document.getElementById('courierConfirmPickup');
-    const prepareCompletion = document.getElementById('courierPrepareCompletion');
-    const completeDelivery = document.getElementById('courierCompleteDelivery');
+    const epodPanel = document.getElementById('courierEpodPanel');
     const finishRoute = document.getElementById('courierFinishRoute');
-    if (!panel || !payload.progress) return;
+    if (!panel || !payload.progress || !epodPanel) return;
 
     completed.textContent = String(payload.progress.completed_stops);
     total.textContent = String(payload.progress.total_stops);
@@ -3862,6 +3939,10 @@ function cmsRenderCourierRouteProgress(route, payload) {
         empty.textContent = 'This route has no stops.';
         orderList.appendChild(empty);
     }
+    const ordersById = new Map((payload.orders || []).map(order => [
+        Number(order.order_id),
+        order
+    ]));
     payload.stops.forEach(stop => {
         const item = document.createElement('div');
         item.className = 'cms-order-card mb-2';
@@ -3872,6 +3953,15 @@ function cmsRenderCourierRouteProgress(route, payload) {
         state.className = 'd-block mt-1';
         state.textContent = cmsCourierStopStateLabel(stop);
         item.append(heading, state);
+        const order = ordersById.get(Number(stop.order_id));
+        if (order) {
+            const orderStatus = cmsCourierOrderBadge(
+                order.status === 'in_progress' ? 'in-progress' : order.status
+            );
+            orderStatus.classList.add('mt-2');
+            orderStatus.textContent = 'Order: ' + orderStatus.textContent;
+            item.appendChild(orderStatus);
+        }
         orderList.appendChild(item);
     });
 
@@ -3890,10 +3980,16 @@ function cmsRenderCourierRouteProgress(route, payload) {
     if (confirmPickup.dataset.confirming !== 'true') confirmPickup.disabled = false;
     confirmPickup.dataset.routeId = String(route.route_id);
     confirmPickup.dataset.orderId = next && next.type === 'pickup' ? String(next.order_id) : '';
-    prepareCompletion.classList.toggle('d-none', !active || !next || next.type !== 'delivery');
-    prepareCompletion.dataset.routeId = String(route.route_id);
-    prepareCompletion.dataset.orderId = next && next.type === 'delivery' ? String(next.order_id) : '';
-    completeDelivery.classList.add('d-none');
+    const proofOrderId = active && next && next.type === 'delivery'
+        ? String(next.order_id)
+        : '';
+    if (epodPanel.dataset.orderId && epodPanel.dataset.orderId !== proofOrderId) {
+        cmsClearDatabaseCourierProof();
+    }
+    epodPanel.dataset.routeId = String(route.route_id);
+    epodPanel.dataset.orderId = proofOrderId;
+    epodPanel.classList.toggle('d-none', !proofOrderId);
+    cmsUpdateDatabaseEpodSubmitButton();
     finishRoute.classList.toggle('d-none', !active);
     finishRoute.dataset.routeId = String(route.route_id);
     finishRoute.disabled = payload.progress.can_finish !== true;
@@ -3932,6 +4028,76 @@ function cmsInitDatabaseCourierRoute() {
     const map = document.getElementById('courierRouteMap');
     if (!map) return;
 
+    const epodPanel = document.getElementById('courierEpodPanel');
+    const proofModeButtons = [...document.querySelectorAll('[data-epod-type]')];
+    const photoInput = document.getElementById('courierEpodPhoto');
+    const photoPreview = document.getElementById('courierEpodPhotoPreview');
+    const removePhotoButton = document.getElementById('courierRemoveEpodPhoto');
+    const signatureCanvas = document.getElementById('signaturePad');
+    const clearSignatureButton = document.getElementById('clearSignature');
+    const submitProofButton = document.getElementById('courierSubmitDeliveryProof');
+    const photoPanel = document.getElementById('courierEpodPhotoPanel');
+    const signaturePanel = document.getElementById('courierEpodSignaturePanel');
+
+    const setProofMode = proofType => {
+        epodPanel.dataset.proofType = proofType;
+        proofModeButtons.forEach(button => {
+            const selected = button.dataset.epodType === proofType;
+            button.classList.toggle('active', selected);
+            button.setAttribute('aria-pressed', String(selected));
+        });
+        photoPanel.classList.toggle('d-none', proofType !== 'photo');
+        signaturePanel.classList.toggle('d-none', proofType !== 'signature');
+        cmsSetDatabaseEpodMessage('', false);
+        cmsUpdateDatabaseEpodSubmitButton();
+    };
+
+    setProofMode('photo');
+    proofModeButtons.forEach(button => {
+        button.addEventListener('click', () => setProofMode(button.dataset.epodType));
+    });
+    photoInput.addEventListener('change', () => {
+        if (photoPreview.dataset.objectUrl) {
+            URL.revokeObjectURL(photoPreview.dataset.objectUrl);
+            delete photoPreview.dataset.objectUrl;
+        }
+        photoPreview.removeAttribute('src');
+        photoPreview.classList.add('d-none');
+        removePhotoButton.classList.add('d-none');
+
+        const file = photoInput.files?.[0];
+        if (file) {
+            if (!['image/jpeg', 'image/png'].includes(file.type)) {
+                cmsSetDatabaseEpodMessage('Choose a JPEG or PNG photograph.', true);
+            } else if (file.size < 1 || file.size > 5 * 1024 * 1024) {
+                cmsSetDatabaseEpodMessage('The photograph must be larger than 0 bytes and no larger than 5 MB.', true);
+            } else {
+                const objectUrl = URL.createObjectURL(file);
+                photoPreview.dataset.objectUrl = objectUrl;
+                photoPreview.src = objectUrl;
+                photoPreview.classList.remove('d-none');
+                removePhotoButton.classList.remove('d-none');
+                cmsSetDatabaseEpodMessage('', false);
+            }
+        } else {
+            cmsSetDatabaseEpodMessage('', false);
+        }
+        cmsUpdateDatabaseEpodSubmitButton();
+    });
+    removePhotoButton.addEventListener('click', () => {
+        photoInput.value = '';
+        if (photoPreview.dataset.objectUrl) {
+            URL.revokeObjectURL(photoPreview.dataset.objectUrl);
+            delete photoPreview.dataset.objectUrl;
+        }
+        photoPreview.removeAttribute('src');
+        photoPreview.classList.add('d-none');
+        removePhotoButton.classList.add('d-none');
+        cmsSetDatabaseEpodMessage('', false);
+        cmsUpdateDatabaseEpodSubmitButton();
+    });
+    signatureCanvas.addEventListener('signaturechange', cmsUpdateDatabaseEpodSubmitButton);
+
     document.getElementById('courierConfirmPickup')?.addEventListener('click', async event => {
         const button = event.currentTarget;
         if (button.disabled || button.dataset.confirming === 'true') return;
@@ -3957,50 +4123,91 @@ function cmsInitDatabaseCourierRoute() {
         }
     });
 
-    document.getElementById('courierPrepareCompletion')?.addEventListener('click', async event => {
-        const button = event.currentTarget;
-        button.disabled = true;
+    submitProofButton.addEventListener('click', async () => {
+        if (submitProofButton.disabled || submitProofButton.dataset.submitting === 'true') return;
+        const proofType = epodPanel.dataset.proofType;
+        let proofFile;
+        let filename;
+        if (proofType === 'photo') {
+            proofFile = photoInput.files?.[0];
+            if (
+                !proofFile ||
+                !['image/jpeg', 'image/png'].includes(proofFile.type) ||
+                proofFile.size < 1 ||
+                proofFile.size > 5 * 1024 * 1024
+            ) {
+                cmsSetDatabaseEpodMessage('Choose a JPEG or PNG photograph before confirming delivery.', true);
+                cmsUpdateDatabaseEpodSubmitButton();
+                return;
+            }
+            filename = proofFile.type === 'image/png' ? 'delivery-photo.png' : 'delivery-photo.jpg';
+        } else {
+            if (signatureCanvas.dataset.signatureDrawn !== 'true') {
+                cmsSetDatabaseEpodMessage('Draw a signature before confirming delivery.', true);
+                cmsUpdateDatabaseEpodSubmitButton();
+                return;
+            }
+            let signatureBlob;
+            try {
+                signatureBlob = await new Promise(resolve =>
+                    signatureCanvas.toBlob(resolve, 'image/png')
+                );
+            } catch (error) {
+                console.error('Could not encode the delivery signature.', error);
+                cmsSetDatabaseEpodMessage('Could not create the signature image. Draw it again and retry.', true);
+                return;
+            }
+            if (!signatureBlob || signatureBlob.size < 1) {
+                cmsSetDatabaseEpodMessage('Could not create the signature image. Draw it again and retry.', true);
+                return;
+            }
+            proofFile = new File([signatureBlob], 'delivery-signature.png', {type:'image/png'});
+            filename = 'delivery-signature.png';
+        }
+
+        const formData = new FormData();
+        formData.append('order_id', epodPanel.dataset.orderId);
+        formData.append('proof_type', proofType);
+        formData.append('proof_file', proofFile, filename);
+        const controls = [...proofModeButtons, photoInput, removePhotoButton, clearSignatureButton];
+        const previousPointerEvents = signatureCanvas.style.pointerEvents;
+        submitProofButton.dataset.submitting = 'true';
+        submitProofButton.disabled = true;
+        submitProofButton.textContent = 'Submitting proof...';
+        controls.forEach(control => {
+            control.disabled = true;
+        });
+        signatureCanvas.style.pointerEvents = 'none';
+        cmsSetDatabaseEpodMessage('Submitting proof and completing delivery...', false);
         try {
-            const result = await cmsAuthRequest('api/courier/route-lifecycle.php', 'POST', {
-                action: 'prepare_delivery_completion',
-                route_id: Number(button.dataset.routeId),
-                order_id: Number(button.dataset.orderId)
-            });
-            const notice = document.getElementById('courierRouteUnavailable');
-            notice.textContent = result.can_complete
-                ? 'Valid e-POD confirmed. Confirm delivery to complete this order.'
-                : (result.blockers || []).join(' ') ||
-                    'A valid photo or signature e-POD is required before completion.';
-            notice.classList.remove('d-none');
-            const completeButton = document.getElementById('courierCompleteDelivery');
-            completeButton.dataset.routeId = String(result.route_id);
-            completeButton.dataset.orderId = String(result.order_id);
-            completeButton.classList.toggle('d-none', result.can_complete !== true);
+            const result = await cmsAuthRequest('api/courier/epod.php', 'POST', formData);
+            if (
+                Number(result.order_id) !== Number(epodPanel.dataset.orderId) ||
+                result.status !== 'completed'
+            ) {
+                throw new Error('The server did not confirm delivery completion.');
+            }
+            cmsToast('Delivery completed for order #' + result.order_id + '.');
+            cmsClearDatabaseCourierProof();
+            await cmsLoadCourierRoutePage();
         } catch (error) {
-            console.error('Could not prepare delivery completion.', error);
-            cmsToast(error.message || 'Could not check delivery proof.');
+            console.error('Could not submit the delivery proof.', error);
+            cmsSetDatabaseEpodMessage(error.message || 'Could not complete the delivery.', true);
+            cmsToast(error.message || 'Could not complete the delivery.');
         } finally {
-            button.disabled = false;
+            submitProofButton.dataset.submitting = 'false';
+            submitProofButton.textContent = 'Confirm delivery';
+            controls.forEach(control => {
+                control.disabled = false;
+            });
+            signatureCanvas.style.pointerEvents = previousPointerEvents;
+            cmsUpdateDatabaseEpodSubmitButton();
         }
     });
 
-    document.getElementById('courierCompleteDelivery')?.addEventListener('click', async event => {
-        const button = event.currentTarget;
-        button.disabled = true;
-        try {
-            const result = await cmsAuthRequest('api/courier/route-lifecycle.php', 'POST', {
-                action: 'complete_delivery',
-                route_id: Number(button.dataset.routeId),
-                order_id: Number(button.dataset.orderId)
-            });
-            cmsToast('Order #' + result.order_id + ' delivered.');
-            await cmsLoadCourierRoutePage();
-        } catch (error) {
-            console.error('Could not complete the delivery.', error);
-            cmsToast(error.message || 'Could not complete the delivery.');
-        } finally {
-            button.disabled = false;
-        }
+    clearSignatureButton.addEventListener('click', () => {
+        cmsSetDatabaseEpodMessage('', false);
+        cmsUpdateDatabaseEpodSubmitButton();
     });
 
     document.getElementById('courierFinishRoute')?.addEventListener('click', async event => {
@@ -4039,6 +4246,52 @@ function cmsClearCourierProof() {
         canvas.clearSignature?.();
         canvas.dataset.signatureDrawn = 'false';
     }
+}
+
+function cmsUpdateDatabaseEpodSubmitButton() {
+    const panel = document.getElementById('courierEpodPanel');
+    const submit = document.getElementById('courierSubmitDeliveryProof');
+    if (!panel || !submit) return;
+
+    const file = document.getElementById('courierEpodPhoto')?.files?.[0];
+    const canvas = document.getElementById('signaturePad');
+    const proofType = panel.dataset.proofType || 'photo';
+    const hasPhoto = Boolean(
+        file &&
+        ['image/jpeg', 'image/png'].includes(file.type) &&
+        file.size > 0 &&
+        file.size <= 5 * 1024 * 1024
+    );
+    const hasSignature = canvas?.dataset.signatureDrawn === 'true';
+    submit.disabled = submit.dataset.submitting === 'true' ||
+        (proofType === 'photo' ? !hasPhoto : !hasSignature);
+}
+
+function cmsSetDatabaseEpodMessage(message, isError) {
+    const notice = document.getElementById('courierEpodMessage');
+    if (!notice) return;
+    notice.textContent = message;
+    notice.className = 'cms-alert mt-3 ' +
+        (isError ? 'cms-alert-danger' : 'cms-alert-info') +
+        (message ? '' : ' d-none');
+}
+
+function cmsClearDatabaseCourierProof() {
+    const input = document.getElementById('courierEpodPhoto');
+    if (input) input.value = '';
+    const preview = document.getElementById('courierEpodPhotoPreview');
+    if (preview) {
+        if (preview.dataset.objectUrl) {
+            URL.revokeObjectURL(preview.dataset.objectUrl);
+            delete preview.dataset.objectUrl;
+        }
+        preview.removeAttribute('src');
+        preview.classList.add('d-none');
+    }
+    document.getElementById('courierRemoveEpodPhoto')?.classList.add('d-none');
+    document.getElementById('signaturePad')?.clearSignature?.();
+    cmsSetDatabaseEpodMessage('', false);
+    cmsUpdateDatabaseEpodSubmitButton();
 }
 
 // Render the current route, its order list, and controls for its first unfinished order.

@@ -36,17 +36,13 @@ final class CourierRouteMapRepository
                         WHERE pending_payment.order_id = assigned.order_id
                           AND pending_payment.status = \'pending\'
                     ) AS payment_pending,
-                    EXISTS (
-                        SELECT 1 FROM epods AS proof
-                        WHERE proof.order_id = assigned.order_id
-                          AND proof.proof_type IN (\'photo\', \'signature\')
-                          AND TRIM(proof.file_path) <> \'\'
-                          AND proof.submitted_at IS NOT NULL
-                    ) AS proof_valid
+                    proof.proof_type, proof.file_path AS proof_file_path,
+                    proof.submitted_at AS proof_submitted_at
              FROM routes AS route
              INNER JOIN vehicles AS vehicle ON vehicle.vehicle_id = route.vehicle_id
              INNER JOIN vehicle_types AS vehicle_type ON vehicle_type.type_id = vehicle.type_id
              LEFT JOIN orders AS assigned ON assigned.route_id = route.route_id
+             LEFT JOIN epods AS proof ON proof.order_id = assigned.order_id
              WHERE route.route_id = :route_id
                AND route.courier_id = :courier_id
              ORDER BY assigned.order_id'
@@ -86,7 +82,9 @@ final class CourierRouteMapRepository
                 'completed_at' => $row['order_completed_at'],
                 'payment_confirmed' => (bool) $row['payment_confirmed'],
                 'payment_pending' => (bool) $row['payment_pending'],
-                'proof_valid' => (bool) $row['proof_valid'],
+                'proof_type' => $row['proof_type'],
+                'proof_file_path' => $row['proof_file_path'],
+                'proof_submitted_at' => $row['proof_submitted_at'],
                 'origin_lat' => $row['origin_lat'],
                 'origin_long' => $row['origin_long'],
                 'dest_lat' => $row['dest_lat'],

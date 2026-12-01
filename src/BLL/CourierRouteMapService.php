@@ -6,6 +6,7 @@ namespace Movio\BLL;
 use DomainException;
 use InvalidArgumentException;
 use Movio\DAL\CourierRouteMapRepository;
+use Movio\Services\EpodStorage;
 use Movio\Services\OsrmRouteDistance;
 use RuntimeException;
 
@@ -13,11 +14,16 @@ final class CourierRouteMapService
 {
     private CourierRouteMapRepository $repository;
     private OsrmRouteDistance $osrm;
+    private EpodStorage $epodStorage;
 
-    public function __construct(CourierRouteMapRepository $repository, OsrmRouteDistance $osrm)
-    {
+    public function __construct(
+        CourierRouteMapRepository $repository,
+        OsrmRouteDistance $osrm,
+        EpodStorage $epodStorage
+    ) {
         $this->repository = $repository;
         $this->osrm = $osrm;
+        $this->epodStorage = $epodStorage;
     }
 
     public function getItinerary(int $routeId, int $courierId): array
@@ -52,6 +58,18 @@ final class CourierRouteMapService
         if ($route === false) {
             throw new DomainException('Route not found.');
         }
+
+        foreach ($route['orders'] as &$order) {
+            $order['proof_valid'] = in_array($order['proof_type'], ['photo', 'signature'], true) &&
+                is_string($order['proof_file_path']) &&
+                trim($order['proof_file_path']) !== '' &&
+                $order['proof_submitted_at'] !== null &&
+                $this->epodStorage->isValidStoredProof(
+                    $order['proof_file_path'],
+                    $order['proof_type']
+                );
+        }
+        unset($order);
 
         $stops = self::buildStopSequence($route['orders']);
         $ordersById = [];

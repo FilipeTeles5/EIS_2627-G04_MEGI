@@ -5,11 +5,14 @@ require_once dirname(__DIR__) . '/bootstrap.php';
 
 use Movio\BLL\CourierRouteMapService;
 use Movio\DAL\CourierRouteMapRepository;
+use Movio\Services\EpodStorage;
 use Movio\Services\OsrmRouteDistance;
 use Movio\Services\OsrmRouteDistanceException;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierRouteMapRepository.php';
 require_once dirname(__DIR__, 2) . '/src/Services/OsrmRouteDistance.php';
+require_once dirname(__DIR__, 2) . '/src/Services/EpodStorageException.php';
+require_once dirname(__DIR__, 2) . '/src/Services/EpodStorage.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteMapService.php';
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
@@ -27,7 +30,8 @@ try {
     $pdo = movioDatabase();
     $service = new CourierRouteMapService(
         new CourierRouteMapRepository($pdo),
-        new OsrmRouteDistance()
+        new OsrmRouteDistance(),
+        new EpodStorage()
     );
     movioRespond(200, $service->getItinerary((int) $routeId, $courierId));
 } catch (OsrmRouteDistanceException $exception) {

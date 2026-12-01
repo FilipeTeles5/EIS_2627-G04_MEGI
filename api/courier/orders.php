@@ -4,16 +4,20 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/bootstrap.php';
 
 use Movio\BLL\CourierVehicleService;
+use Movio\BLL\CourierOrderHistoryService;
 use Movio\BLL\RoutePoolService;
+use Movio\DAL\CourierOrderHistoryRepository;
 use Movio\DAL\CourierVehicleRepository;
 use Movio\DAL\RoutePoolRepository;
 
+require_once dirname(__DIR__, 2) . '/src/DAL/CourierOrderHistoryRepository.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/CourierOrderHistoryService.php';
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierVehicleRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierVehicleService.php';
 require_once dirname(__DIR__, 2) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
 
-// List paid orders eligible for Couriers and assign a selected order transactionally.
+// Return Courier dashboard orders and history, or assign orders transactionally.
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 if (!in_array($method, ['GET', 'POST'], true)) {
     header('Allow: GET, POST');
@@ -57,7 +61,7 @@ try {
     $pdo = movioDatabase();
 
     if ($method === 'GET') {
-        // Build the Courier dashboard and list only orders with confirmed payments.
+        // Build the Courier dashboard with paid available orders and completed history.
         $courierStatement = $pdo->prepare(
             'SELECT user_id
              FROM users
@@ -107,17 +111,10 @@ try {
         ]);
         $approvedVehicleCount = (int) $vehicleCountStatement->fetchColumn();
 
-        $completedOrderCountStatement = $pdo->prepare(
-            'SELECT COUNT(*)
-             FROM orders AS completed
-             INNER JOIN routes AS assigned_route ON assigned_route.route_id = completed.route_id
-             WHERE assigned_route.courier_id = :courier_id AND completed.status = :status'
-        );
-        $completedOrderCountStatement->execute([
-            'courier_id' => $courierId,
-            'status' => 'completed',
-        ]);
-        $completedOrderCount = (int) $completedOrderCountStatement->fetchColumn();
+        $completedOrders = (new CourierOrderHistoryService(
+            new CourierOrderHistoryRepository($pdo)
+        ))->getCompletedDeliveries($courierId);
+        $completedOrderCount = count($completedOrders);
 
         $vehicle = $currentRoute !== null
             ? movioCourierVehicle($pdo, $courierId, (int) $currentRoute['vehicle_id'])
@@ -280,6 +277,7 @@ try {
 
         movioRespond(200, [
             'orders' => $orders,
+            'completed_orders' => $completedOrders,
             'dashboard' => [
                 'open_routes' => count($routes),
                 'orders_on_current_route' => $currentRouteOrderCount,

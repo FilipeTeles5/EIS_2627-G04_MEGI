@@ -6,19 +6,90 @@ namespace Movio\BLL;
 use DomainException;
 use InvalidArgumentException;
 use Movio\DAL\CourierRouteLifecycleRepository;
+use Movio\Services\EpodStorage;
 use RuntimeException;
 
 final class CourierRouteLifecycleService
 {
     private CourierRouteLifecycleRepository $repository;
     private RoutePoolService $routePool;
+    private EpodStorage $epodStorage;
 
     public function __construct(
         CourierRouteLifecycleRepository $repository,
-        RoutePoolService $routePool
+        RoutePoolService $routePool,
+        EpodStorage $epodStorage
     ) {
         $this->repository = $repository;
         $this->routePool = $routePool;
+        $this->epodStorage = $epodStorage;
+    }
+
+    public function completeDeliveryWithProof(
+        int $orderId,
+        int $courierId,
+        string $proofType,
+        array $upload
+    ): array {
+        if ($orderId < 1 || $courierId < 1) {
+            throw new InvalidArgumentException('Order identifiers must be positive integers.');
+        }
+        if (!in_array($proofType, ['photo', 'signature'], true)) {
+            throw new InvalidArgumentException('proof_type must be photo or signature.');
+        }
+        if (!$this->repository->lockApprovedCourier($courierId)) {
+            throw new DomainException('An approved Courier account is required.');
+        }
+
+        $routeId = $this->repository->getOwnedRouteIdForOrderForUpdate($orderId, $courierId);
+        if ($routeId === false) {
+            throw new \OutOfBoundsException('The order is not assigned to this Courier.');
+        }
+        $route = $this->repository->getOwnedRouteForUpdate($routeId, $courierId);
+        if ($route === false) {
+            throw new \OutOfBoundsException('The active route was not found.');
+        }
+        if ($route['status'] !== 'active') {
+            throw new DomainException('Delivery proof can only complete an order on an active route.');
+        }
+
+        $order = $this->repository->getRouteOrderForUpdate($routeId, $orderId);
+        if ($order === false) {
+            throw new \OutOfBoundsException('The order is not assigned to this Courier route.');
+        }
+        if ($order['status'] !== 'in_progress') {
+            throw new DomainException('Only a previously picked-up order can be completed.');
+        }
+        $this->assertNextStop($routeId, $orderId, 'delivery');
+
+        $payments = $this->repository->getPaymentStatesForUpdate([$orderId]);
+        $payment = $payments[$orderId] ?? ['confirmed' => false, 'pending' => false];
+        if (!$payment['confirmed'] || $payment['pending']) {
+            throw new DomainException('The order must have a confirmed payment and no pending payment.');
+        }
+        if ($this->repository->getEpodForUpdate($orderId) !== false) {
+            throw new DomainException('An e-POD has already been registered for this order.');
+        }
+
+        $filePath = $this->epodStorage->storeUploadedFile($upload, $proofType);
+        try {
+            $this->repository->insertEpod($orderId, $proofType, $filePath);
+            $this->changeOrderStatus($orderId, 'in_progress', 'completed', true, $courierId);
+        } catch (\Throwable $exception) {
+            try {
+                $this->epodStorage->deleteStoredFile($filePath);
+            } catch (\Movio\Services\EpodStorageException $cleanupException) {
+                error_log($cleanupException->getMessage());
+            }
+            throw $exception;
+        }
+        return [
+            'route_id' => $routeId,
+            'order_id' => $orderId,
+            'status' => 'completed',
+            'proof_type' => $proofType,
+            'stored_file_path' => $filePath,
+        ];
     }
 
     public function transition(string $action, int $routeId, ?int $orderId, int $courierId): array
@@ -130,7 +201,7 @@ final class CourierRouteLifecycleService
         }
         $this->assertNextStop($routeId, $orderId, 'delivery');
 
-        $validEpod = $this->repository->hasValidEpodForUpdate($orderId);
+        $validEpod = $this->hasValidEpodForUpdate($orderId);
         $payments = $this->repository->getPaymentStatesForUpdate([$orderId]);
         $payment = $payments[$orderId] ?? ['confirmed' => false, 'pending' => false];
         $blockers = [];
@@ -181,7 +252,7 @@ final class CourierRouteLifecycleService
             }
         }
         foreach ($orders as $order) {
-            if (!$this->repository->hasValidEpodForUpdate((int) $order['order_id'])) {
+            if (!$this->hasValidEpodForUpdate((int) $order['order_id'])) {
                 throw new DomainException('Every completed delivery must have a valid e-POD.');
             }
         }
@@ -204,6 +275,19 @@ final class CourierRouteLifecycleService
             $capacity['weight_kg'],
             $capacity['volume_m3']
         );
+    }
+
+    private function hasValidEpodForUpdate(int $orderId): bool
+    {
+        $proof = $this->repository->getEpodForUpdate($orderId);
+        return $proof !== false &&
+            in_array($proof['proof_type'], ['photo', 'signature'], true) &&
+            trim((string) $proof['file_path']) !== '' &&
+            $proof['submitted_at'] !== null &&
+            $this->epodStorage->isValidStoredProof(
+                (string) $proof['file_path'],
+                (string) $proof['proof_type']
+            );
     }
 
     private function assertNextStop(int $routeId, int $orderId, string $type): void

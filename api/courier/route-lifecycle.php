@@ -9,6 +9,7 @@ use Movio\BLL\RoutePoolService;
 use Movio\DAL\CourierRouteLifecycleRepository;
 use Movio\DAL\CourierRouteMapRepository;
 use Movio\DAL\RoutePoolRepository;
+use Movio\Services\EpodStorage;
 use Movio\Services\OsrmRouteDistance;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierRouteLifecycleRepository.php';
@@ -18,6 +19,8 @@ require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteLifecycleService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteMapService.php';
 require_once dirname(__DIR__, 2) . '/src/Services/OsrmRouteDistance.php';
+require_once dirname(__DIR__, 2) . '/src/Services/EpodStorageException.php';
+require_once dirname(__DIR__, 2) . '/src/Services/EpodStorage.php';
 
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true)) {
     header('Allow: GET, POST');
@@ -34,7 +37,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') {
         $pdo = movioDatabase();
         $service = new CourierRouteMapService(
             new CourierRouteMapRepository($pdo),
-            new OsrmRouteDistance()
+            new OsrmRouteDistance(),
+            new EpodStorage()
         );
         movioRespond(200, $service->getProgress((int) $routeId, $courierId));
     } catch (DomainException $exception) {
@@ -72,7 +76,8 @@ try {
     $pdo = movioDatabase();
     $service = new CourierRouteLifecycleService(
         new CourierRouteLifecycleRepository($pdo),
-        new RoutePoolService(new RoutePoolRepository($pdo))
+        new RoutePoolService(new RoutePoolRepository($pdo)),
+        new EpodStorage()
     );
     $pdo->beginTransaction();
     $result = $service->transition(
@@ -109,6 +114,12 @@ try {
     }
     error_log($exception->getMessage());
     movioRespond(500, ['error' => 'Could not update Courier route progress.']);
+} catch (\Movio\Services\EpodStorageException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log($exception->getMessage());
+    movioRespond(500, ['error' => 'Could not validate the stored delivery proof.']);
 } catch (RuntimeException $exception) {
     if (isset($pdo) && $pdo->inTransaction()) {
         $pdo->rollBack();

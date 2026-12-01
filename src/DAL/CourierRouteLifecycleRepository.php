@@ -53,6 +53,26 @@ final class CourierRouteLifecycleRepository
         return $statement->fetch();
     }
 
+    public function getOwnedRouteIdForOrderForUpdate(int $orderId, int $courierId): int|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT route.route_id
+             FROM routes AS route
+             INNER JOIN orders AS assigned ON assigned.route_id = route.route_id
+             WHERE assigned.order_id = :order_id
+               AND route.courier_id = :courier_id
+             ORDER BY route.route_id
+             LIMIT 1
+             FOR UPDATE'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'courier_id' => $courierId,
+        ]);
+        $routeId = $statement->fetchColumn();
+        return $routeId === false ? false : (int) $routeId;
+    }
+
     public function getOtherActiveRoutesForUpdate(int $courierId, int $exceptRouteId): array
     {
         $statement = $this->pdo->prepare(
@@ -152,24 +172,30 @@ final class CourierRouteLifecycleRepository
         return $states;
     }
 
-    public function hasValidEpodForUpdate(int $orderId): bool
+    public function getEpodForUpdate(int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT epod_id
+            'SELECT epod_id, proof_type, file_path, submitted_at
              FROM epods
              WHERE order_id = :order_id
-               AND proof_type IN (:photo_type, :signature_type)
-               AND TRIM(file_path) <> \'\'
-               AND submitted_at IS NOT NULL
              LIMIT 1
              FOR UPDATE'
         );
+        $statement->execute(['order_id' => $orderId]);
+        return $statement->fetch();
+    }
+
+    public function insertEpod(int $orderId, string $proofType, string $filePath): void
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO epods (order_id, proof_type, file_path)
+             VALUES (:order_id, :proof_type, :file_path)'
+        );
         $statement->execute([
             'order_id' => $orderId,
-            'photo_type' => 'photo',
-            'signature_type' => 'signature',
+            'proof_type' => $proofType,
+            'file_path' => $filePath,
         ]);
-        return $statement->fetchColumn() !== false;
     }
 
     public function setRouteStatus(int $routeId, string $from, string $to): bool

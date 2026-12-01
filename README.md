@@ -15,7 +15,7 @@ Movio brings customers, couriers and delivery teams together to manage the deliv
 
 Login and registration use the PHP API and the MySQL/MariaDB `users` table. PHP keeps the authenticated `user_id` and `role` in a server-side session; the browser's `sessionStorage` only caches display details. Staff applications are saved with `approved_status = 'pending'`; an Admin can review them in **Users and staff**. Pending and rejected accounts cannot sign in.
 
-To try the account flow, import the schema and seed, sign in with the demo Admin account below, and open **Users and staff** to review Staff applications. The Profile page loads the signed-in account and saves its name, username, phone and optional Portuguese NIF to the database; email and role remain read-only, and the NIF is not copied to browser storage. Submitting `client-order.html` creates an order and its products through the PHP API, then starts the MockGateway checkout. The Client dashboard and **My Orders** load the signed-in Client's orders and latest payment statuses from the database. The Admin dashboard loads order, route and payment summaries; its account counts and pricing are also database-backed. Courier route planning, lifecycle actions and OSRM route maps use the database. Delivery completion requires a persisted e-POD; the upload workflow is deferred to the next stage. Vehicle registration, document uploads and Staff workflows remain browser demonstrations. If checkout cannot be started, the order remains pending and can be retried from **My Orders**. Client-side page checks are for navigation only—the PHP APIs enforce roles for backend operations.
+To try the account flow, import the schema and seed, sign in with the demo Admin account below, and open **Users and staff** to review Staff applications. The Profile page loads the signed-in account and saves its name, username, phone and optional Portuguese NIF to the database; email and role remain read-only, and the NIF is not copied to browser storage. Submitting `client-order.html` creates an order and its products through the PHP API, then starts the MockGateway checkout. The Client dashboard and **My Orders** load the signed-in Client's orders and latest payment statuses from the database. The Admin dashboard loads order, route and payment summaries; its account counts and pricing are also database-backed. Courier route planning, lifecycle actions, e-POD capture and OSRM route maps use the database. Vehicle registration, document uploads and Staff workflows remain browser demonstrations. If checkout cannot be started, the order remains pending and can be retried from **My Orders**. Client-side page checks are for navigation only—the PHP APIs enforce roles for backend operations.
 
 The public tracking page accepts the sample order references `1042`, `1031` and `1028`. It displays recorded example details only; it does not query live shipments or a backend. Other references return a not-found message.
 
@@ -90,7 +90,7 @@ The response includes the route ID and status, assigned vehicle and capacity fro
 
 Stop ordering is deterministic: orders are initially sorted by `order_id`, and the pickup of the first order is the starting stop because the system has no live Courier location. At every later step, the service chooses the geographically nearest eligible stop using great-circle distance. A pickup is eligible until collected; a delivery becomes eligible only after its own pickup. Ties follow the order-ID iteration order. During route execution the route's membership and coordinates are not editable, so this same deterministic sequence reconstructs progress after refresh without persisting an extra stop table. The service reports persisted order states against that fixed sequence and does not recalculate it from completion state. This simple nearest-neighbour heuristic is not an optimal vehicle-routing solution and optimizes straight-line proximity, not road travel time; OSRM calculates the final road geometry, distance and duration through the resulting sequence.
 
-Both `courier.html` and `courier-route.html` use the same Leaflet renderer. It draws OSRM's GeoJSON, numbers the stops, uses green pickup and red delivery markers, and fits the map to the route. The dashboard reloads the itinerary when route membership or persisted order states change, skips unchanged compositions, and ignores stale asynchronous responses. When no route or no assigned orders exist, it shows an empty map/message. An OSRM error is shown to the Courier and never replaced with a straight-line route. The Active Route page offers persisted pickup and route-finish actions; delivery completion remains blocked until a valid e-POD exists.
+Both `courier.html` and `courier-route.html` use the same Leaflet renderer. It draws OSRM's GeoJSON, numbers the stops, uses green pickup and red delivery markers, and fits the map to the route. State-only updates refresh stop labels in place and preserve cached geometry, map position and zoom; itinerary requests are made only when route membership changes. Stale asynchronous responses are ignored. When no route or no assigned orders exist, it shows an empty map/message. An OSRM error is shown to the Courier and never replaced with a straight-line route. The Active Route page offers persisted pickup, e-POD-backed delivery completion and route-finish actions.
 
 To test in the browser, sign in as an approved Courier with an approved vehicle, assign at least one paid order from the dashboard, and check the map, numbered pickup/delivery popups, distance, duration and stop count. Remove an order while the route is in `planning` and confirm the map refreshes. The Active Route page should show the same itinerary and real route/vehicle/order data. Confirm the request in DevTools **Network** as `GET api/courier/route-map.php?route_id=...`; its `geometry.coordinates` use `[longitude, latitude]` as GeoJSON requires, while stop objects use separate `latitude` and `longitude` values.
 
@@ -239,6 +239,8 @@ Removal is transactional, changes the order back to `pending`, clears `route_id`
 
 The Courier dashboard's Available paid orders section supports checkboxes, cumulative selection totals, vehicle remaining capacity and a batch assignment button. Its Route in preparation and Route preview orders areas are refreshed from `GET api/courier/orders.php`; they use real route, vehicle and order identifiers and no longer depend on browser route preview data for route membership.
 
+The same authenticated `GET api/courier/orders.php` response includes `completed_orders`, a history of that Courier's completed deliveries across past routes, ordered by `completed_at` descending. Each entry contains the destination coordinates, completion time, product count and product details, plus the e-POD type when recorded; private e-POD file paths are never returned. This history is independent of whether the Courier currently has an open route.
+
 To test pooling in isolation, do not change the seeded route state permanently. Use a disposable Courier or duplicate the local `movio` database before the test. As the `tiago.costa@example.test` account is seeded with an active route, first update only in a disposable test database:
 
 ```sql
@@ -329,7 +331,7 @@ This validation-only action requires the next delivery stop and an `in_progress`
 {"action":"complete_delivery","route_id":123,"order_id":1043}
 ```
 
-The delivery operation repeats the checks under transaction/row locks and requires a real `epods` row for that order with `proof_type` `photo` or `signature`, a non-empty `file_path`, and `submitted_at`. It also requires confirmed payment and no pending payment attempt. Until e-POD upload is implemented, an order without such a record is deliberately rejected with HTTP `409`; do not insert fabricated proof to test a successful completion.
+The delivery operation repeats the checks under transaction/row locks and requires a real image in the configured private e-POD store and a matching `epods` row. It also requires confirmed payment and no pending payment attempt. The Active Route page uses the single multipart endpoint documented below to save the proof and complete the order atomically. This JSON action cannot create proof; illustrative seed paths that do not resolve to a validated private image are rejected.
 
 ```json
 {"action":"finish_route","route_id":123}
@@ -345,7 +347,7 @@ Transactions serialize route lifecycle operations on the Courier's user row, the
 
 The seed includes active demo routes for both approved Couriers. Do not mark those routes or orders completed to create a successful demo: that would invent delivery history. Use a disposable copy of the database and create a real test order through the Client workflow, complete its payment through the configured MockGateway, and use an approved Courier/vehicle without another active route. Assign it from the Courier Dashboard, verify `Start route` becomes available, and start it. The Active Route page should show the same route ID, vehicle, stop order, pending pickup and progress after a refresh. Confirm pickup and refresh; the order should be `in_progress`, the pickup stop completed, and the next delivery stop selected.
 
-Until the e-POD stage is integrated, use **Verify e-POD for delivery** and `complete_delivery` to confirm that the backend refuses completion and no state/log changes occur. Try `finish_route` early and verify it is rejected. Test unauthorized access with a second Courier and try an order ID outside the active route; both must be rejected. Browser success messages should only follow a successful API response.
+Use a disposable database for a successful delivery test and submit real test proof through the photo or signature controls documented below. Try `finish_route` early and verify it is rejected. Test unauthorized access with a second Courier and try an order ID outside the active route; both must be rejected. Browser success messages should only follow a successful API response.
 
 In phpMyAdmin, replace route/order/Courier IDs with the values from the disposable test database and verify the backend effects with read-only queries:
 
@@ -369,4 +371,93 @@ FROM epods
 WHERE order_id = 1043;
 ```
 
-There are currently no WP3 dispatch/proposal tables or WP4 RTO/re-weighting contract in this repository. Unresolved `cancelled` orders conservatively block progress/finish; pending payment attempts block pickup, completion and route finish. When WP4 introduces persisted RTO state or actual-weight fields, its contract must be integrated into pickup, delivery and finish validation before enabling those workflows. No route-stop table or schema change is necessary for the current model; if later work permits active membership/coordinates to change, introduce a versioned persisted stop sequence with a backfill from each route's existing orders before enabling such changes. e-POD file/photo/signature upload and storage validation remain the next stage.
+There are currently no WP3 dispatch/proposal tables or WP4 RTO/re-weighting contract in this repository. Unresolved `cancelled` orders conservatively block progress/finish; pending payment attempts block pickup, completion and route finish. When WP4 introduces persisted RTO state or actual-weight fields, its contract must be integrated into pickup, delivery and finish validation before enabling those workflows. No route-stop table or schema change is necessary for the current model; if later work permits active membership/coordinates to change, introduce a versioned persisted stop sequence with a backfill from each route's existing orders before enabling such changes.
+
+## Electronic proof of delivery (e-POD)
+
+The existing `epods` table is reused without a schema migration. Its unique key on `order_id` allows one proof per order. `file_path` contains only a server-generated filename; the image itself is stored outside the public web root and is never exposed through a direct URL.
+
+Configure a private storage directory for Apache. The default XAMPP location, used when no environment variable is set, is `C:\xampp\private\movio-epods`. To choose another absolute path, add this to the local Apache configuration (for example `C:\xampp\apache\conf\httpd.conf` or a local virtual host), then restart Apache:
+
+```apache
+SetEnv EPOD_STORAGE_DIR "C:/xampp/private/movio-epods"
+```
+
+Keep the directory outside `htdocs`; the API rejects a configured directory inside `DOCUMENT_ROOT`. Grant the Apache service identity read/write/modify access to the private directory and limit access for other Windows accounts. On Linux, create the directory with restrictive permissions (the application requests mode `0700` for a new directory and `0600` for stored files). Enable PHP `file_uploads`, `fileinfo`, `zlib` and `pdo_mysql`; set `upload_max_filesize=5M` and `post_max_size=6M` in the PHP configuration used by Apache, then restart it. The application rejects empty files, files above 5 MB, images wider/taller than 4096 pixels or above 8 megapixels, mismatched MIME/image formats, and unsupported proof types. Photos accept JPEG or PNG; signatures accept PNG only. Signature PNG data is decoded and must contain enough visible non-white strokes to distinguish it from a blank canvas. This content check does not verify the recipient's identity or the legal authenticity of a signature.
+
+PNG validation checks chunk CRCs, decompressed scanline length and filter bytes. JPEG validation currently checks Fileinfo MIME, image dimensions and SOI/EOI markers; the local XAMPP PHP build has no GD or Imagick decoder for full JPEG pixel decoding. Enable a server-side image decoder and add full JPEG decoding before treating this validation as sufficient for a high-assurance production deployment.
+
+The authenticated Courier endpoint is `POST api/courier/epod.php` with `multipart/form-data`:
+
+| Field | Value |
+| --- | --- |
+| `order_id` | Positive order ID assigned to the Courier's active route |
+| `proof_type` | `photo` or `signature` |
+| `proof_file` | A JPEG/PNG photo, or a PNG exported from the signature Canvas |
+
+Example request (replace the file and endpoint with a real test delivery in a disposable database; the session cookie must belong to the approved Courier):
+
+```sh
+curl -b cookies.txt \
+  -F "order_id=1043" \
+  -F "proof_type=photo" \
+  -F "proof_file=@C:/test-data/actual-delivery.jpg;type=image/jpeg" \
+  http://127.0.0.1/movio/api/courier/epod.php
+```
+
+Canvas signatures are sent as PNG:
+
+```sh
+curl -b cookies.txt \
+  -F "order_id=1043" \
+  -F "proof_type=signature" \
+  -F "proof_file=@C:/test-data/recipient-signature.png;type=image/png" \
+  http://127.0.0.1/movio/api/courier/epod.php
+```
+
+Success response:
+
+```json
+{
+  "route_id": 123,
+  "order_id": 1043,
+  "status": "completed",
+  "proof_type": "photo"
+}
+```
+
+The service confirms the authenticated Courier is approved, owns the active route, and is at that order's next delivery stop; it also locks and validates the `in_progress` order and its confirmed payment. A valid proof is stored under a random server-generated filename, inserted into `epods`, and the order is changed to `completed` with `completed_at` and an `order_status_log` row. All database operations commit together. The existing JSON `complete_delivery` action cannot bypass proof validation: it also verifies that an existing e-POD row points to a valid image under the configured private directory. Illustrative seed paths such as `demo/order-1041-proof.jpg` are not accepted as proof.
+
+The filesystem and MySQL cannot share a transaction. The endpoint stores the image while the PDO transaction is open; if an insert, state/log update, or commit fails, it rolls back and deletes the newly written file. A failed cleanup is logged and can leave an orphaned private file, but cannot create a completed order or expose the image publicly. Submissions for an order that already has an e-POD are rejected and never replace the previous file. Unexpected server errors are logged with their processing stage and database error code to `epod-errors.log` in the private storage directory; the client receives only a generic error. If that directory is unavailable, the endpoint falls back to the Apache SAPI error log.
+
+### Browser and database test procedure
+
+1. Use a disposable copy of the database; do not complete seeded deliveries or treat seed e-POD paths as real evidence.
+2. Sign in as an approved Courier and use a test order that has been paid, assigned to the active route, and picked up. The next stop must be that order's delivery.
+3. For a photo, select/capture a JPEG or PNG, confirm its preview, then try **Remove photo** and select it again. **Confirm delivery** stays disabled without an eligible file.
+4. For a signature, draw with a mouse or touch, test **Clear signature**, draw again, and confirm. An empty Canvas is rejected by both the page and server.
+5. In DevTools Network, confirm one multipart `POST api/courier/epod.php`, a success response, and then the refreshed progress. The map composition and OSRM itinerary are reused when its route/order membership has not changed.
+6. In phpMyAdmin, verify the real records with read-only queries:
+
+```sql
+SELECT epod_id, order_id, proof_type, file_path, submitted_at
+FROM epods
+WHERE order_id = 1043;
+
+SELECT order_id, route_id, status, completed_at
+FROM orders
+WHERE order_id = 1043;
+
+SELECT log_id, order_id, changed_by_user_id, status_name, changed_at
+FROM order_status_log
+WHERE order_id = 1043
+ORDER BY log_id;
+
+SELECT route_id, courier_id, status
+FROM routes
+WHERE route_id = 123;
+```
+
+Check that `file_path` is a generated filename rather than an absolute path, and that the same filename exists only in the private storage directory. Use invalid MIME data, a blank signature, an oversized image, an order owned by another Courier, an out-of-sequence delivery, and a duplicate upload to verify errors do not change the order status or add a second history entry. After all orders have valid proofs, **Finish route** becomes available; finish it and verify the route status is `completed`, all order associations and status history remain, and the Courier dashboard shows the updated counts. Do not manually insert proof rows or perform successful-completion tests against seeded active routes.
+
+WP3 dispatch/proposals and WP4 RTO/re-weighting are not implemented in the current repository. Cancelled or return-unresolved orders continue to block normal delivery progression and route finish. When WP4 adds persisted RTO/actual-weight rules, its contract must be integrated into the upload-and-complete validation before those cases are enabled.
