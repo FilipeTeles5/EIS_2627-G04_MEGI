@@ -183,6 +183,8 @@ try {
 
         $routeDetails = null;
         $routeOrders = [];
+        $routeCanStart = false;
+        $routeStartBlockReason = null;
         if ($currentRoute !== null) {
             $routeOrderStatement = $pdo->prepare(
                 'SELECT assigned.order_id, assigned.status, assigned.created_at,
@@ -212,6 +214,50 @@ try {
             );
             $routeCapacityStatement->execute(['route_id' => (int) $currentRoute['route_id']]);
             $routeCapacity = $routeCapacityStatement->fetch();
+            $startEligibilityStatement = $pdo->prepare(
+                'SELECT COUNT(*) AS order_count,
+                        SUM(CASE
+                            WHEN assigned.status <> :initiated_status
+                              OR NOT EXISTS (
+                                  SELECT 1 FROM payments AS confirmed_payment
+                                  WHERE confirmed_payment.order_id = assigned.order_id
+                                    AND confirmed_payment.status = :confirmed_status
+                              )
+                              OR EXISTS (
+                                  SELECT 1 FROM payments AS pending_payment
+                                  WHERE pending_payment.order_id = assigned.order_id
+                                    AND pending_payment.status = :pending_status
+                              )
+                            THEN 1 ELSE 0
+                        END) AS ineligible_order_count
+                 FROM orders AS assigned
+                 WHERE assigned.route_id = :route_id'
+            );
+            $startEligibilityStatement->execute([
+                'initiated_status' => 'initiated',
+                'confirmed_status' => 'confirmed',
+                'pending_status' => 'pending',
+                'route_id' => (int) $currentRoute['route_id'],
+            ]);
+            $startEligibility = $startEligibilityStatement->fetch();
+            $routeCanStart = $currentRoute['status'] === 'planning'
+                && (int) $startEligibility['order_count'] > 0
+                && (int) $startEligibility['ineligible_order_count'] === 0
+                && $vehicle !== false
+                && count($activeRoutes) === 0
+                && (float) $routeCapacity['weight_kg'] <= (float) $vehicle['max_weight_kg']
+                && (float) $routeCapacity['volume_m3'] <= (float) $vehicle['max_vol_m3'];
+            if ($currentRoute['status'] === 'planning' && !$routeCanStart) {
+                $routeStartBlockReason = (int) $startEligibility['order_count'] === 0
+                    ? 'Add at least one order before starting the route.'
+                    : ((int) $startEligibility['ineligible_order_count'] > 0
+                        ? 'All route orders must be initiated, paid and free of pending payments.'
+                        : ($vehicle === false
+                            ? 'An approved route vehicle is required.'
+                            : (count($activeRoutes) > 0
+                                ? 'Finish the active route before starting this route.'
+                                : 'The route exceeds vehicle capacity.')));
+            }
 
             $routeDetails = [
                 'route_id' => (int) $currentRoute['route_id'],
@@ -227,6 +273,8 @@ try {
                 ],
                 'weight_kg' => $routeCapacity['weight_kg'],
                 'volume_m3' => $routeCapacity['volume_m3'],
+                'can_start' => $routeCanStart,
+                'start_block_reason' => $routeStartBlockReason,
             ];
         }
 

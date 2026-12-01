@@ -53,7 +53,7 @@
 <section class="cms-page-hero">
   <div class="container">
     <h1 id="courierActiveRouteTitle">Loading route...</h1>
-    <p class="mb-0">View the database-backed road itinerary and assigned vehicle.</p>
+    <p class="mb-0">Follow the persisted stop sequence and update your route through the backend.</p>
     
   </div>
 </section>
@@ -86,12 +86,24 @@
     <div class="row">
       <div class="col-lg-7 mb-4">
         <p id="courierRouteUnavailable" class="cms-alert cms-alert-info">
-          Route progression and proof of delivery are not enabled yet. This page is read-only.
+          Route progression is loaded from the database.
         </p>
+        <div id="courierRouteProgressPanel" class="cms-panel p-4 d-none">
+          <div class="cms-panel-title">
+            <div><h4>Route progress</h4><small><span id="courierRouteCompletedStops">0</span> of <span id="courierRouteTotalStops">0</span> stops completed</small></div>
+          </div>
+          <div class="cms-capacity mb-3"><span id="courierRouteProgressBar" style="width:0%"></span></div>
+          <p class="mb-3"><strong>Next stop:</strong> <span id="courierNextStop">—</span></p>
+          <button id="courierConfirmPickup" type="button" class="btn btn-primary btn-block d-none">Confirm pickup</button>
+          <button id="courierPrepareCompletion" type="button" class="btn btn-outline-primary btn-block d-none">Verify e-POD for delivery</button>
+          <button id="courierCompleteDelivery" type="button" class="btn btn-primary btn-block d-none">Complete delivery</button>
+          <p class="text-muted small mt-2">A valid photo or signature e-POD is mandatory to complete a delivery. e-POD upload is planned for the next stage.</p>
+          <button id="courierFinishRoute" type="button" class="btn btn-outline-dark btn-block d-none" disabled>Finish route</button>
+        </div>
       </div>
       <div class="col-lg-5 mb-4">
         <div class="cms-panel p-4">
-          <div class="cms-panel-title"><div><h4>Orders on this route</h4><small>Delivery stops assigned to this route</small></div></div>
+          <div class="cms-panel-title"><div><h4>Ordered stops</h4><small>Pickup must precede delivery; states are backend-confirmed</small></div></div>
           <div id="courierRouteOrderList" aria-live="polite"></div>
         </div>
       </div>
@@ -139,6 +151,6 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js?pooling=20261130-v5"></script>
+<script src="js/cms.js?pooling=20260714-v1"></script>
 </body>
 </html>

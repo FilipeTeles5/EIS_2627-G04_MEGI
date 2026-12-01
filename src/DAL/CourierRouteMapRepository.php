@@ -23,8 +23,26 @@ final class CourierRouteMapRepository
                     vehicle_type.type_name,
                     vehicle_type.max_weight_kg, vehicle_type.max_vol_m3,
                     assigned.order_id, assigned.status AS order_status,
+                    assigned.completed_at AS order_completed_at,
                     assigned.origin_lat, assigned.origin_long,
-                    assigned.dest_lat, assigned.dest_long
+                    assigned.dest_lat, assigned.dest_long,
+                    EXISTS (
+                        SELECT 1 FROM payments AS confirmed_payment
+                        WHERE confirmed_payment.order_id = assigned.order_id
+                          AND confirmed_payment.status = \'confirmed\'
+                    ) AS payment_confirmed,
+                    EXISTS (
+                        SELECT 1 FROM payments AS pending_payment
+                        WHERE pending_payment.order_id = assigned.order_id
+                          AND pending_payment.status = \'pending\'
+                    ) AS payment_pending,
+                    EXISTS (
+                        SELECT 1 FROM epods AS proof
+                        WHERE proof.order_id = assigned.order_id
+                          AND proof.proof_type IN (\'photo\', \'signature\')
+                          AND TRIM(proof.file_path) <> \'\'
+                          AND proof.submitted_at IS NOT NULL
+                    ) AS proof_valid
              FROM routes AS route
              INNER JOIN vehicles AS vehicle ON vehicle.vehicle_id = route.vehicle_id
              INNER JOIN vehicle_types AS vehicle_type ON vehicle_type.type_id = vehicle.type_id
@@ -65,6 +83,10 @@ final class CourierRouteMapRepository
             $route['orders'][] = [
                 'order_id' => (int) $row['order_id'],
                 'status' => $row['order_status'],
+                'completed_at' => $row['order_completed_at'],
+                'payment_confirmed' => (bool) $row['payment_confirmed'],
+                'payment_pending' => (bool) $row['payment_pending'],
+                'proof_valid' => (bool) $row['proof_valid'],
                 'origin_lat' => $row['origin_lat'],
                 'origin_long' => $row['origin_long'],
                 'dest_lat' => $row['dest_lat'],

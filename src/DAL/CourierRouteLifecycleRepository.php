@@ -1,0 +1,231 @@
+<?php
+declare(strict_types=1);
+
+namespace Movio\DAL;
+
+use PDO;
+
+final class CourierRouteLifecycleRepository
+{
+    private PDO $pdo;
+
+    public function __construct(PDO $pdo)
+    {
+        $this->pdo = $pdo;
+    }
+
+    public function lockApprovedCourier(int $courierId): bool
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT user_id
+             FROM users
+             WHERE user_id = :courier_id
+               AND role = :role
+               AND approved_status = :approved_status
+             FOR UPDATE'
+        );
+        $statement->execute([
+            'courier_id' => $courierId,
+            'role' => 'courier',
+            'approved_status' => 'approved',
+        ]);
+        return $statement->fetchColumn() !== false;
+    }
+
+    public function getOwnedRouteForUpdate(int $routeId, int $courierId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT route.route_id, route.status, route.vehicle_id,
+                    vehicle.approval_status AS vehicle_approval_status,
+                    vehicle.type_id, vehicle_type.type_name,
+                    vehicle_type.max_weight_kg, vehicle_type.max_vol_m3
+             FROM routes AS route
+             INNER JOIN vehicles AS vehicle ON vehicle.vehicle_id = route.vehicle_id
+             INNER JOIN vehicle_types AS vehicle_type ON vehicle_type.type_id = vehicle.type_id
+             WHERE route.route_id = :route_id
+               AND route.courier_id = :courier_id
+             FOR UPDATE'
+        );
+        $statement->execute([
+            'route_id' => $routeId,
+            'courier_id' => $courierId,
+        ]);
+        return $statement->fetch();
+    }
+
+    public function getOtherActiveRoutesForUpdate(int $courierId, int $exceptRouteId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT route_id
+             FROM routes
+             WHERE courier_id = :courier_id
+               AND status = :status
+               AND route_id <> :route_id
+             ORDER BY route_id
+             FOR UPDATE'
+        );
+        $statement->execute([
+            'courier_id' => $courierId,
+            'status' => 'active',
+            'route_id' => $exceptRouteId,
+        ]);
+        return $statement->fetchAll();
+    }
+
+    public function getRouteOrdersForUpdate(int $routeId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT order_id, route_id, status, completed_at,
+                    origin_lat, origin_long, dest_lat, dest_long
+             FROM orders
+             WHERE route_id = :route_id
+             ORDER BY order_id
+             FOR UPDATE'
+        );
+        $statement->execute(['route_id' => $routeId]);
+        return $statement->fetchAll();
+    }
+
+    public function getRouteOrderForUpdate(int $routeId, int $orderId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT order_id, route_id, status, completed_at,
+                    origin_lat, origin_long, dest_lat, dest_long
+             FROM orders
+             WHERE route_id = :route_id
+               AND order_id = :order_id
+             FOR UPDATE'
+        );
+        $statement->execute([
+            'route_id' => $routeId,
+            'order_id' => $orderId,
+        ]);
+        return $statement->fetch();
+    }
+
+    public function getRouteCapacityForUpdate(int $routeId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT product.product_id, product.weight_kg, product.volume_m3
+             FROM products AS product
+             INNER JOIN orders AS assigned ON assigned.order_id = product.order_id
+             WHERE assigned.route_id = :route_id
+             ORDER BY product.product_id
+             FOR UPDATE'
+        );
+        $statement->execute(['route_id' => $routeId]);
+        $weight = 0.0;
+        $volume = 0.0;
+        foreach ($statement->fetchAll() as $product) {
+            $weight += (float) $product['weight_kg'];
+            $volume += (float) $product['volume_m3'];
+        }
+        return ['weight_kg' => $weight, 'volume_m3' => $volume];
+    }
+
+    public function getPaymentStatesForUpdate(array $orderIds): array
+    {
+        if ($orderIds === []) {
+            return [];
+        }
+        [$placeholders, $parameters] = $this->orderPlaceholders($orderIds);
+        $statement = $this->pdo->prepare(
+            'SELECT order_id, status
+             FROM payments
+             WHERE order_id IN (' . implode(', ', $placeholders) . ')
+             ORDER BY order_id, payment_id
+             FOR UPDATE'
+        );
+        $statement->execute($parameters);
+        $states = [];
+        foreach ($orderIds as $orderId) {
+            $states[$orderId] = ['confirmed' => false, 'pending' => false];
+        }
+        foreach ($statement->fetchAll() as $payment) {
+            $orderId = (int) $payment['order_id'];
+            if ($payment['status'] === 'confirmed') {
+                $states[$orderId]['confirmed'] = true;
+            } elseif ($payment['status'] === 'pending') {
+                $states[$orderId]['pending'] = true;
+            }
+        }
+        return $states;
+    }
+
+    public function hasValidEpodForUpdate(int $orderId): bool
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT epod_id
+             FROM epods
+             WHERE order_id = :order_id
+               AND proof_type IN (:photo_type, :signature_type)
+               AND TRIM(file_path) <> \'\'
+               AND submitted_at IS NOT NULL
+             LIMIT 1
+             FOR UPDATE'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'photo_type' => 'photo',
+            'signature_type' => 'signature',
+        ]);
+        return $statement->fetchColumn() !== false;
+    }
+
+    public function setRouteStatus(int $routeId, string $from, string $to): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE routes
+             SET status = :new_status
+             WHERE route_id = :route_id
+               AND status = :old_status'
+        );
+        $statement->execute([
+            'new_status' => $to,
+            'route_id' => $routeId,
+            'old_status' => $from,
+        ]);
+        return $statement->rowCount() === 1;
+    }
+
+    public function setOrderStatus(int $orderId, string $from, string $to, bool $complete): bool
+    {
+        $sql = 'UPDATE orders SET status = :new_status';
+        if ($complete) {
+            $sql .= ', completed_at = CURRENT_TIMESTAMP';
+        }
+        $sql .= ' WHERE order_id = :order_id AND status = :old_status';
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute([
+            'new_status' => $to,
+            'order_id' => $orderId,
+            'old_status' => $from,
+        ]);
+        return $statement->rowCount() === 1;
+    }
+
+    public function logOrderStatus(int $orderId, int $courierId, string $status): void
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO order_status_log (order_id, changed_by_user_id, status_name)
+             VALUES (:order_id, :courier_id, :status_name)'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'courier_id' => $courierId,
+            'status_name' => $status,
+        ]);
+    }
+
+    private function orderPlaceholders(array $orderIds): array
+    {
+        $placeholders = [];
+        $parameters = [];
+        foreach (array_values($orderIds) as $index => $orderId) {
+            $key = 'order_' . $index;
+            $placeholders[] = ':' . $key;
+            $parameters[$key] = $orderId;
+        }
+        return [$placeholders, $parameters];
+    }
+}

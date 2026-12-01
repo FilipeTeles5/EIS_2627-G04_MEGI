@@ -15,7 +15,7 @@ Movio brings customers, couriers and delivery teams together to manage the deliv
 
 Login and registration use the PHP API and the MySQL/MariaDB `users` table. PHP keeps the authenticated `user_id` and `role` in a server-side session; the browser's `sessionStorage` only caches display details. Staff applications are saved with `approved_status = 'pending'`; an Admin can review them in **Users and staff**. Pending and rejected accounts cannot sign in.
 
-To try the account flow, import the schema and seed, sign in with the demo Admin account below, and open **Users and staff** to review Staff applications. The Profile page loads the signed-in account and saves its name, username, phone and optional Portuguese NIF to the database; email and role remain read-only, and the NIF is not copied to browser storage. Submitting `client-order.html` creates an order and its products through the PHP API, then starts the MockGateway checkout. The Client dashboard and **My Orders** load the signed-in Client's orders and latest payment statuses from the database. The Admin dashboard loads order, route and payment summaries; its account counts and pricing are also database-backed. Courier orders, route planning and OSRM route maps use the database; route progression and proof of delivery are not enabled. Vehicle registration, document uploads and Staff workflows remain browser demonstrations. If checkout cannot be started, the order remains pending and can be retried from **My Orders**. Client-side page checks are for navigation only—the PHP APIs enforce roles for backend operations.
+To try the account flow, import the schema and seed, sign in with the demo Admin account below, and open **Users and staff** to review Staff applications. The Profile page loads the signed-in account and saves its name, username, phone and optional Portuguese NIF to the database; email and role remain read-only, and the NIF is not copied to browser storage. Submitting `client-order.html` creates an order and its products through the PHP API, then starts the MockGateway checkout. The Client dashboard and **My Orders** load the signed-in Client's orders and latest payment statuses from the database. The Admin dashboard loads order, route and payment summaries; its account counts and pricing are also database-backed. Courier route planning, lifecycle actions and OSRM route maps use the database. Delivery completion requires a persisted e-POD; the upload workflow is deferred to the next stage. Vehicle registration, document uploads and Staff workflows remain browser demonstrations. If checkout cannot be started, the order remains pending and can be retried from **My Orders**. Client-side page checks are for navigation only—the PHP APIs enforce roles for backend operations.
 
 The public tracking page accepts the sample order references `1042`, `1031` and `1028`. It displays recorded example details only; it does not query live shipments or a backend. Other references return a not-found message.
 
@@ -47,9 +47,9 @@ Serve the site through XAMPP Apache (or another PHP server) to use the live quot
 
 ## Multi-stop Courier route maps
 
-`GET api/courier/route-map.php?route_id=123` returns the road itinerary for a route owned by the authenticated Courier. The API reads each associated order's pickup and delivery coordinates directly from `orders`, builds the stop sequence in the BLL, and requests a complete GeoJSON route from the existing `OsrmRouteDistance` service. It is read-only and does not change route or order states. Invalid IDs return `422`, a missing or other-Courier route returns `404`, and OSRM errors/timeouts return `502`.
+`GET api/courier/route-map.php?route_id=123` returns the road itinerary and persisted progress for a route owned by the authenticated Courier. The API reads each associated order's pickup and delivery coordinates and status directly from `orders`, builds the deterministic stop sequence in the BLL, and requests a complete GeoJSON route from the existing `OsrmRouteDistance` service. It does not change route or order states. Invalid IDs return `422`, a missing or other-Courier route returns `404`, and OSRM errors/timeouts return `502`.
 
-The response includes the route ID and status, assigned vehicle and capacity from `vehicle_types`, associated order statuses, ordered stops, OSRM GeoJSON geometry, road distance in kilometres and estimated duration in seconds. A response for a route containing two orders has this shape:
+The response includes the route ID and status, assigned vehicle and capacity from `vehicle_types`, associated order statuses, ordered stops and each stop's persisted state (`pending`, `awaiting_pickup`, `completed` or `cancelled`), the next stop, progress totals, OSRM GeoJSON geometry, road distance in kilometres and estimated duration in seconds. A response for a route containing two orders has this shape:
 
 ```json
 {
@@ -88,9 +88,9 @@ The response includes the route ID and status, assigned vehicle and capacity fro
 }
 ```
 
-Stop ordering is deterministic: orders are initially sorted by `order_id`, and the pickup of the first order is the starting stop because the system has no live Courier location. At every later step, the service chooses the geographically nearest eligible stop using great-circle distance. A pickup is eligible until collected; a delivery becomes eligible only after its own pickup. Ties follow the order-ID iteration order. This simple nearest-neighbour heuristic is not an optimal vehicle-routing solution and optimizes straight-line proximity, not road travel time; OSRM calculates the final road geometry, distance and duration through the resulting sequence.
+Stop ordering is deterministic: orders are initially sorted by `order_id`, and the pickup of the first order is the starting stop because the system has no live Courier location. At every later step, the service chooses the geographically nearest eligible stop using great-circle distance. A pickup is eligible until collected; a delivery becomes eligible only after its own pickup. Ties follow the order-ID iteration order. During route execution the route's membership and coordinates are not editable, so this same deterministic sequence reconstructs progress after refresh without persisting an extra stop table. The service reports persisted order states against that fixed sequence and does not recalculate it from completion state. This simple nearest-neighbour heuristic is not an optimal vehicle-routing solution and optimizes straight-line proximity, not road travel time; OSRM calculates the final road geometry, distance and duration through the resulting sequence.
 
-Both `courier.html` and `courier-route.html` use the same Leaflet renderer. It draws OSRM's GeoJSON, numbers the stops, uses green pickup and red delivery markers, and fits the map to the route. The dashboard reloads the itinerary when route membership changes, skips unchanged compositions, and ignores stale asynchronous responses. When no route or no assigned orders exist, it shows an empty map/message. An OSRM error is shown to the Courier and never replaced with a straight-line route. Route progression and e-POD remain disabled; the Active Route page is read-only.
+Both `courier.html` and `courier-route.html` use the same Leaflet renderer. It draws OSRM's GeoJSON, numbers the stops, uses green pickup and red delivery markers, and fits the map to the route. The dashboard reloads the itinerary when route membership or persisted order states change, skips unchanged compositions, and ignores stale asynchronous responses. When no route or no assigned orders exist, it shows an empty map/message. An OSRM error is shown to the Courier and never replaced with a straight-line route. The Active Route page offers persisted pickup and route-finish actions; delivery completion remains blocked until a valid e-POD exists.
 
 To test in the browser, sign in as an approved Courier with an approved vehicle, assign at least one paid order from the dashboard, and check the map, numbered pickup/delivery popups, distance, duration and stop count. Remove an order while the route is in `planning` and confirm the map refreshes. The Active Route page should show the same itinerary and real route/vehicle/order data. Confirm the request in DevTools **Network** as `GET api/courier/route-map.php?route_id=...`; its `geometry.coordinates` use `[longitude, latitude]` as GeoJSON requires, while stop objects use separate `latitude` and `longitude` values.
 
@@ -262,3 +262,111 @@ SELECT order_id, status
 FROM payments
 WHERE order_id IN (1043, 1044, 1045);
 ```
+
+## Courier route lifecycle and persisted progress
+
+The route/order state transitions use the existing schema; this feature does not run or require a migration:
+
+- Routes: `planning → active → completed`. Starting locks route membership and vehicle selection.
+- Orders: assignment/removal remains `pending ↔ initiated`; confirming pickup changes `initiated → in_progress`; delivery changes `in_progress → completed` only with a valid stored e-POD. `cancelled` is not treated as a successful delivery and blocks normal route completion until WP4 defines the return resolution contract.
+- Every order transition inserts a row into `order_status_log` in the same transaction, attributed to the authenticated Courier. A successful delivery also sets `orders.completed_at` in that transaction.
+
+`GET api/courier/route-map.php?route_id=123` provides the OSRM itinerary plus stop state, next stop, progress totals, `progress.can_finish` and the last completed delivery location/time for future WP3 dispatch use. `GET api/courier/route-lifecycle.php?route_id=123` returns the same persisted progress without calling OSRM, so the Courier can still progress the route if the map provider is unavailable. Stop sequence is the existing deterministic nearest-neighbour sequence from immutable route membership/coordinates. The route and order states are read from MySQL on every changed composition/state signature; browser storage is not used as a source of truth.
+
+The progress-only GET response has this shape (the map endpoint additionally returns `geometry`, `distance_km` and `duration_seconds`):
+
+```json
+{
+  "route_id": 123,
+  "status": "active",
+  "vehicle": {
+    "vehicle_id": 12,
+    "model": "Mercedes Sprinter",
+    "license_plate": "AA-00-AA",
+    "approval_status": "approved",
+    "type_name": "Van",
+    "max_weight_kg": "650.000",
+    "max_vol_m3": "3.300"
+  },
+  "orders": [
+    {"order_id": 1043, "status": "in_progress", "completed_at": null, "proof_valid": false}
+  ],
+  "stops": [
+    {"sequence": 1, "order_id": 1043, "type": "pickup", "latitude": 41.15, "longitude": -8.61, "status": "completed", "is_next": false},
+    {"sequence": 2, "order_id": 1043, "type": "delivery", "latitude": 41.17, "longitude": -8.63, "status": "pending", "is_next": true}
+  ],
+  "last_completed_delivery": null,
+  "progress": {
+    "completed_stops": 1,
+    "total_stops": 2,
+    "next_stop": {"sequence": 2, "order_id": 1043, "type": "delivery", "latitude": 41.17, "longitude": -8.63, "status": "pending", "is_next": true},
+    "can_finish": false
+  }
+}
+```
+
+Lifecycle changes use `POST api/courier/route-lifecycle.php` with one of these complete JSON payloads:
+
+```json
+{"action":"start_route","route_id":123}
+```
+
+Starting is accepted only for an owned `planning` route with one or more `initiated` orders, an approved Courier and route vehicle, confirmed payments with no pending payment attempt, capacity within `vehicle_types`, and no other active route. The operation changes only the route status to `active`.
+
+```json
+{"action":"confirm_pickup","route_id":123,"order_id":1043}
+```
+
+Pickup is accepted only for the next pickup stop of an active owned route when the order is still `initiated`, payment is confirmed with no pending attempt, and current persisted product weight/volume remains within vehicle capacity. It changes the order to `in_progress` and logs the transition.
+
+```json
+{"action":"prepare_delivery_completion","route_id":123,"order_id":1043}
+```
+
+This validation-only action requires the next delivery stop and an `in_progress` order. Its response is `{ "route_id": 123, "order_id": 1043, "status": "in_progress", "can_complete": false, "blockers": ["A valid photo or signature e-POD is required."] }` when proof is absent. It does not create proof or change state.
+
+```json
+{"action":"complete_delivery","route_id":123,"order_id":1043}
+```
+
+The delivery operation repeats the checks under transaction/row locks and requires a real `epods` row for that order with `proof_type` `photo` or `signature`, a non-empty `file_path`, and `submitted_at`. It also requires confirmed payment and no pending payment attempt. Until e-POD upload is implemented, an order without such a record is deliberately rejected with HTTP `409`; do not insert fabricated proof to test a successful completion.
+
+```json
+{"action":"finish_route","route_id":123}
+```
+
+Route finish is accepted only when every routed order is `completed`, each has a valid e-POD, payments have no pending attempt, and there are no cancelled/unresolved orders. It retains all `route_id` associations and logs; the Courier dashboard then reflects zero open routes and can accept a new planning route.
+
+Lifecycle payload validation errors return `422`, an unknown/other-Courier route or an order not on that route returns `404`, invalid state transitions and unmet business rules return `409`, and unexpected database failures return `500`. The authenticated session provides the Courier ID; client-supplied Courier IDs are never accepted.
+
+Transactions serialize route lifecycle operations on the Courier's user row, then lock the owned route, its orders, relevant payment rows, products and e-POD rows. Conditional status updates and status-log inserts commit together. This prevents duplicate pickup/completion logs, simultaneous incompatible transitions, and two routes starting concurrently through these endpoints. Existing route-pooling operations also lock the Courier row before assignment; vehicle change/removal operations lock the planning route and reject non-planning routes.
+
+### Browser and phpMyAdmin test procedure
+
+The seed includes active demo routes for both approved Couriers. Do not mark those routes or orders completed to create a successful demo: that would invent delivery history. Use a disposable copy of the database and create a real test order through the Client workflow, complete its payment through the configured MockGateway, and use an approved Courier/vehicle without another active route. Assign it from the Courier Dashboard, verify `Start route` becomes available, and start it. The Active Route page should show the same route ID, vehicle, stop order, pending pickup and progress after a refresh. Confirm pickup and refresh; the order should be `in_progress`, the pickup stop completed, and the next delivery stop selected.
+
+Until the e-POD stage is integrated, use **Verify e-POD for delivery** and `complete_delivery` to confirm that the backend refuses completion and no state/log changes occur. Try `finish_route` early and verify it is rejected. Test unauthorized access with a second Courier and try an order ID outside the active route; both must be rejected. Browser success messages should only follow a successful API response.
+
+In phpMyAdmin, replace route/order/Courier IDs with the values from the disposable test database and verify the backend effects with read-only queries:
+
+```sql
+SELECT route_id, courier_id, vehicle_id, status
+FROM routes
+WHERE route_id = 123;
+
+SELECT order_id, route_id, status, completed_at
+FROM orders
+WHERE route_id = 123
+ORDER BY order_id;
+
+SELECT log_id, order_id, changed_by_user_id, status_name, changed_at
+FROM order_status_log
+WHERE order_id = 1043
+ORDER BY log_id;
+
+SELECT epod_id, order_id, proof_type, file_path, submitted_at
+FROM epods
+WHERE order_id = 1043;
+```
+
+There are currently no WP3 dispatch/proposal tables or WP4 RTO/re-weighting contract in this repository. Unresolved `cancelled` orders conservatively block progress/finish; pending payment attempts block pickup, completion and route finish. When WP4 introduces persisted RTO state or actual-weight fields, its contract must be integrated into pickup, delivery and finish validation before enabling those workflows. No route-stop table or schema change is necessary for the current model; if later work permits active membership/coordinates to change, introduce a versioned persisted stop sequence with a backfill from each route's existing orders before enabling such changes. e-POD file/photo/signature upload and storage validation remain the next stage.

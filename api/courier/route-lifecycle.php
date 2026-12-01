@@ -1,0 +1,118 @@
+<?php
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/bootstrap.php';
+
+use Movio\BLL\CourierRouteLifecycleService;
+use Movio\BLL\CourierRouteMapService;
+use Movio\BLL\RoutePoolService;
+use Movio\DAL\CourierRouteLifecycleRepository;
+use Movio\DAL\CourierRouteMapRepository;
+use Movio\DAL\RoutePoolRepository;
+use Movio\Services\OsrmRouteDistance;
+
+require_once dirname(__DIR__, 2) . '/src/DAL/CourierRouteLifecycleRepository.php';
+require_once dirname(__DIR__, 2) . '/src/DAL/CourierRouteMapRepository.php';
+require_once dirname(__DIR__, 2) . '/src/DAL/RoutePoolRepository.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteLifecycleService.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteMapService.php';
+require_once dirname(__DIR__, 2) . '/src/Services/OsrmRouteDistance.php';
+
+if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true)) {
+    header('Allow: GET, POST');
+    movioRespond(405, ['error' => 'Method not allowed. Use GET or POST.']);
+}
+
+$courierId = movioRequireRole('courier');
+if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') {
+    $routeId = filter_var($_GET['route_id'] ?? null, FILTER_VALIDATE_INT);
+    if ($routeId === false || $routeId === null || $routeId < 1) {
+        movioRespond(422, ['error' => 'route_id must be a positive integer.']);
+    }
+    try {
+        $pdo = movioDatabase();
+        $service = new CourierRouteMapService(
+            new CourierRouteMapRepository($pdo),
+            new OsrmRouteDistance()
+        );
+        movioRespond(200, $service->getProgress((int) $routeId, $courierId));
+    } catch (DomainException $exception) {
+        movioRespond(404, ['error' => $exception->getMessage()]);
+    } catch (InvalidArgumentException $exception) {
+        error_log($exception->getMessage());
+        movioRespond(500, ['error' => 'The route contains invalid stored coordinates.']);
+    } catch (PDOException $exception) {
+        error_log($exception->getMessage());
+        movioRespond(500, ['error' => 'Could not load route progress.']);
+    } catch (RuntimeException $exception) {
+        error_log($exception->getMessage());
+        movioRespond(500, ['error' => 'Could not load route progress.']);
+    }
+}
+
+$request = movioReadJsonRequest();
+$action = $request['action'] ?? null;
+$routeId = filter_var($request['route_id'] ?? null, FILTER_VALIDATE_INT);
+$orderId = array_key_exists('order_id', $request)
+    ? filter_var($request['order_id'], FILTER_VALIDATE_INT)
+    : null;
+
+if (!is_string($action) || $action === '') {
+    movioRespond(422, ['error' => 'action is required.']);
+}
+if ($routeId === false || $routeId === null || $routeId < 1) {
+    movioRespond(422, ['error' => 'route_id must be a positive integer.']);
+}
+if ($orderId === false || ($orderId !== null && $orderId < 1)) {
+    movioRespond(422, ['error' => 'order_id must be a positive integer.']);
+}
+
+try {
+    $pdo = movioDatabase();
+    $service = new CourierRouteLifecycleService(
+        new CourierRouteLifecycleRepository($pdo),
+        new RoutePoolService(new RoutePoolRepository($pdo))
+    );
+    $pdo->beginTransaction();
+    $result = $service->transition(
+        $action,
+        (int) $routeId,
+        $orderId === null ? null : (int) $orderId,
+        $courierId
+    );
+    $pdo->commit();
+    movioRespond(200, $result);
+} catch (InvalidArgumentException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    movioRespond(422, ['error' => $exception->getMessage()]);
+} catch (\OutOfBoundsException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    movioRespond(404, ['error' => $exception->getMessage()]);
+} catch (DomainException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    movioRespond(409, ['error' => $exception->getMessage()]);
+} catch (OverflowException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    movioRespond(409, ['error' => $exception->getMessage()]);
+} catch (PDOException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log($exception->getMessage());
+    movioRespond(500, ['error' => 'Could not update Courier route progress.']);
+} catch (RuntimeException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log($exception->getMessage());
+    movioRespond(409, ['error' => $exception->getMessage()]);
+}

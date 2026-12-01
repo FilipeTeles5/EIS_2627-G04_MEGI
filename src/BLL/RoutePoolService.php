@@ -106,17 +106,8 @@ final class RoutePoolService
         $newCapacity = $this->repository->sumOrderProducts($orderIds);
         $totalWeight = (float) $existingCapacity['weight_kg'] + (float) $newCapacity['weight_kg'];
         $totalVolume = (float) $existingCapacity['volume_m3'] + (float) $newCapacity['volume_m3'];
-        $maxWeight = (float) $vehicle['max_weight_kg'];
-        $maxVolume = (float) $vehicle['max_vol_m3'];
 
-        if ($totalWeight > $maxWeight || $totalVolume > $maxVolume) {
-            throw new \OverflowException(
-                'The selected orders exceed the vehicle capacity: weight ' .
-                number_format($totalWeight, 3, '.', '') . '/' . number_format($maxWeight, 3, '.', '') .
-                ' kg; volume ' . number_format($totalVolume, 3, '.', '') . '/' .
-                number_format($maxVolume, 3, '.', '') . ' m³.'
-            );
-        }
+        $this->assertCapacityWithinVehicle($vehicle, $totalWeight, $totalVolume);
 
         $this->repository->assignOrders($orderIds, $routeId, $courierId);
         return [
@@ -127,6 +118,20 @@ final class RoutePoolService
             'total_weight_kg' => $totalWeight,
             'total_volume_m3' => $totalVolume,
         ];
+    }
+
+    public function assertCapacityWithinVehicle(array $vehicle, float $weight, float $volume): void
+    {
+        $maxWeight = (float) $vehicle['max_weight_kg'];
+        $maxVolume = (float) $vehicle['max_vol_m3'];
+        if ($weight > $maxWeight || $volume > $maxVolume) {
+            throw new \OverflowException(
+                'The selected orders exceed the vehicle capacity: weight ' .
+                number_format($weight, 3, '.', '') . '/' . number_format($maxWeight, 3, '.', '') .
+                ' kg; volume ' . number_format($volume, 3, '.', '') . '/' .
+                number_format($maxVolume, 3, '.', '') . ' m³.'
+            );
+        }
     }
 
     public function removeOrder(int $routeId, int $orderId, int $courierId): void

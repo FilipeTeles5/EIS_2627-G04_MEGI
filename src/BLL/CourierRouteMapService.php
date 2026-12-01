@@ -22,23 +22,9 @@ final class CourierRouteMapService
 
     public function getItinerary(int $routeId, int $courierId): array
     {
-        if ($routeId < 1 || $courierId < 1) {
-            throw new InvalidArgumentException('Route identifiers must be positive integers.');
-        }
-
-        $route = $this->repository->getOwnedRoute($routeId, $courierId);
-        if ($route === false) {
-            throw new DomainException('Route not found.');
-        }
-
-        $stops = $this->orderStops($route['orders']);
-        if ($stops === []) {
-            return [
-                'route_id' => $route['route_id'],
-                'status' => $route['status'],
-                'vehicle' => $route['vehicle'],
-                'orders' => [],
-                'stops' => [],
+        $progress = $this->getProgress($routeId, $courierId);
+        if ($progress['stops'] === []) {
+            return $progress + [
                 'geometry' => null,
                 'distance_km' => 0.0,
                 'duration_seconds' => 0.0,
@@ -47,9 +33,90 @@ final class CourierRouteMapService
 
         $coordinates = array_map(
             static fn(array $stop): array => [$stop['latitude'], $stop['longitude']],
-            $stops
+            $progress['stops']
         );
         $roadRoute = $this->osrm->route($coordinates);
+        return $progress + [
+            'geometry' => $roadRoute['geometry'],
+            'distance_km' => $roadRoute['distance_km'],
+            'duration_seconds' => $roadRoute['duration_seconds'],
+        ];
+    }
+
+    public function getProgress(int $routeId, int $courierId): array
+    {
+        if ($routeId < 1 || $courierId < 1) {
+            throw new InvalidArgumentException('Route identifiers must be positive integers.');
+        }
+        $route = $this->repository->getOwnedRoute($routeId, $courierId);
+        if ($route === false) {
+            throw new DomainException('Route not found.');
+        }
+
+        $stops = self::buildStopSequence($route['orders']);
+        $ordersById = [];
+        foreach ($route['orders'] as $order) {
+            $ordersById[(int) $order['order_id']] = $order;
+        }
+        foreach ($stops as &$stop) {
+            $order = $ordersById[$stop['order_id']];
+            if ($stop['type'] === 'pickup') {
+                $stop['status'] = in_array($order['status'], ['in_progress', 'completed'], true)
+                    ? 'completed'
+                    : ($order['status'] === 'cancelled' ? 'cancelled' : 'pending');
+            } else {
+                $stop['status'] = $order['status'] === 'completed'
+                    ? 'completed'
+                    : ($order['status'] === 'cancelled'
+                        ? 'cancelled'
+                        : ($order['status'] === 'initiated' ? 'awaiting_pickup' : 'pending'));
+            }
+        }
+        unset($stop);
+
+        $nextStopIndex = null;
+        foreach ($stops as $index => $stop) {
+            if ($stop['status'] === 'cancelled') {
+                break;
+            }
+            if ($stop['status'] !== 'completed') {
+                $nextStopIndex = $index;
+                break;
+            }
+        }
+        foreach ($stops as $index => &$stop) {
+            $stop['is_next'] = $index === $nextStopIndex;
+        }
+        unset($stop);
+
+        $allOrdersCompleted = $route['orders'] !== [];
+        $hasPaymentBlocker = false;
+        $lastCompletedDelivery = null;
+        foreach ($route['orders'] as $order) {
+            $allOrdersCompleted = $allOrdersCompleted
+                && $order['status'] === 'completed'
+                && $order['completed_at'] !== null;
+            $hasPaymentBlocker = $hasPaymentBlocker
+                || !$order['payment_confirmed']
+                || $order['payment_pending'];
+            if (
+                $order['status'] === 'completed'
+                && $order['completed_at'] !== null
+                && ($lastCompletedDelivery === null
+                    || strcmp($order['completed_at'], $lastCompletedDelivery['completed_at']) > 0)
+            ) {
+                $lastCompletedDelivery = [
+                    'order_id' => $order['order_id'],
+                    'latitude' => (float) $order['dest_lat'],
+                    'longitude' => (float) $order['dest_long'],
+                    'completed_at' => $order['completed_at'],
+                ];
+            }
+        }
+        $canFinish = $route['status'] === 'active'
+            && $allOrdersCompleted
+            && !$hasPaymentBlocker
+            && !array_filter($route['orders'], static fn(array $order): bool => !$order['proof_valid']);
 
         return [
             'route_id' => $route['route_id'],
@@ -59,17 +126,26 @@ final class CourierRouteMapService
                 static fn(array $order): array => [
                     'order_id' => $order['order_id'],
                     'status' => $order['status'],
+                    'completed_at' => $order['completed_at'],
+                    'proof_valid' => $order['proof_valid'],
                 ],
                 $route['orders']
             ),
             'stops' => $stops,
-            'geometry' => $roadRoute['geometry'],
-            'distance_km' => $roadRoute['distance_km'],
-            'duration_seconds' => $roadRoute['duration_seconds'],
+            'last_completed_delivery' => $lastCompletedDelivery,
+            'progress' => [
+                'completed_stops' => count(array_filter(
+                    $stops,
+                    static fn(array $stop): bool => $stop['status'] === 'completed'
+                )),
+                'total_stops' => count($stops),
+                'next_stop' => $nextStopIndex === null ? null : $stops[$nextStopIndex],
+                'can_finish' => $canFinish,
+            ],
         ];
     }
 
-    private function orderStops(array $orders): array
+    public static function buildStopSequence(array $orders): array
     {
         if ($orders === []) {
             return [];
@@ -89,12 +165,12 @@ final class CourierRouteMapService
             $pending[$orderId] = [
                 'order_id' => $orderId,
                 'pickup' => [
-                    $this->readCoordinate($order['origin_lat'], -90.0, 90.0, 'pickup latitude'),
-                    $this->readCoordinate($order['origin_long'], -180.0, 180.0, 'pickup longitude'),
+                    self::readCoordinate($order['origin_lat'], -90.0, 90.0, 'pickup latitude'),
+                    self::readCoordinate($order['origin_long'], -180.0, 180.0, 'pickup longitude'),
                 ],
                 'delivery' => [
-                    $this->readCoordinate($order['dest_lat'], -90.0, 90.0, 'delivery latitude'),
-                    $this->readCoordinate($order['dest_long'], -180.0, 180.0, 'delivery longitude'),
+                    self::readCoordinate($order['dest_lat'], -90.0, 90.0, 'delivery latitude'),
+                    self::readCoordinate($order['dest_long'], -180.0, 180.0, 'delivery longitude'),
                 ],
                 'picked_up' => false,
                 'delivered' => false,
@@ -104,7 +180,7 @@ final class CourierRouteMapService
         $firstOrderId = (int) array_key_first($pending);
         $pending[$firstOrderId]['picked_up'] = true;
         $stops = [];
-        $current = $this->appendStop($stops, $pending[$firstOrderId], 'pickup');
+        $current = self::appendStop($stops, $pending[$firstOrderId], 'pickup');
 
         while (true) {
             $nearestOrderId = null;
@@ -123,7 +199,7 @@ final class CourierRouteMapService
                     continue;
                 }
 
-                $distance = $this->greatCircleDistance($current, $candidate);
+                $distance = self::greatCircleDistance($current, $candidate);
                 if ($distance < $nearestDistance) {
                     $nearestDistance = $distance;
                     $nearestOrderId = $orderId;
@@ -142,13 +218,13 @@ final class CourierRouteMapService
                 $pending[$nearestOrderId]['delivered'] = true;
             }
 
-            $current = $this->appendStop($stops, $pending[$nearestOrderId], $nearestType);
+            $current = self::appendStop($stops, $pending[$nearestOrderId], $nearestType);
         }
 
         return $stops;
     }
 
-    private function appendStop(array &$stops, array $order, string $type): array
+    private static function appendStop(array &$stops, array $order, string $type): array
     {
         $coordinates = $order[$type];
         $stops[] = [
@@ -161,7 +237,7 @@ final class CourierRouteMapService
         return $coordinates;
     }
 
-    private function readCoordinate(mixed $value, float $minimum, float $maximum, string $name): float
+    private static function readCoordinate(mixed $value, float $minimum, float $maximum, string $name): float
     {
         if ((!is_int($value) && !is_float($value) && !is_string($value)) || !is_numeric($value)) {
             throw new InvalidArgumentException($name . ' is not numeric.');
@@ -174,7 +250,7 @@ final class CourierRouteMapService
         return $coordinate;
     }
 
-    private function greatCircleDistance(array $from, array $to): float
+    private static function greatCircleDistance(array $from, array $to): float
     {
         $earthRadiusKm = 6371.0088;
         $latitudeDelta = deg2rad($to[0] - $from[0]);

@@ -1387,6 +1387,7 @@ function cmsEnsureCourierRouteMap(id) {
     state = {
         map,
         layers,
+        stopMarkers: [],
         requestToken: 0,
         loadedSignature: null,
         pendingSignature: null,
@@ -1408,8 +1409,28 @@ function cmsFormatRouteDuration(seconds) {
     return hours ? hours + ' h ' + minutes + ' min' : minutes + ' min';
 }
 
+function cmsCourierStopStateLabel(stop) {
+    const stopName = stop.type === 'pickup' ? 'Pickup' : 'Delivery';
+    if (stop.status === 'completed') return stopName + ' completed';
+    if (stop.status === 'awaiting_pickup') return 'Delivery waiting for pickup';
+    if (stop.status === 'cancelled') return stopName + ' cancelled (return unresolved)';
+    return stop.is_next ? 'Next: ' + stopName.toLowerCase() + ' pending' : stopName + ' pending';
+}
+
+function cmsCourierStopPopup(stop) {
+    const popup = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = (stop.type === 'pickup' ? 'Pickup' : 'Delivery') +
+        ' · Order #' + Number(stop.order_id);
+    const status = document.createElement('div');
+    status.textContent = 'Stop ' + Number(stop.sequence) + ' · ' + cmsCourierStopStateLabel(stop);
+    popup.append(title, status);
+    return popup;
+}
+
 function cmsRenderCourierRouteMap(state, payload) {
     state.layers.clearLayers();
+    state.stopMarkers = [];
     if (!payload.stops.length) {
         state.map.setView([0, 0], 2);
         return;
@@ -1444,13 +1465,8 @@ function cmsRenderCourierRouteMap(state, payload) {
             iconAnchor: [16, 16]
         });
         const marker = L.marker([latitude, longitude], {icon}).addTo(state.layers);
-        const popup = document.createElement('div');
-        const title = document.createElement('strong');
-        title.textContent = (stop.type === 'pickup' ? 'Pickup' : 'Delivery') + ' · Order #' + orderId;
-        const sequenceText = document.createElement('div');
-        sequenceText.textContent = 'Stop ' + sequence;
-        popup.append(title, sequenceText);
-        marker.bindPopup(popup);
+        marker.bindPopup(cmsCourierStopPopup(stop));
+        state.stopMarkers[sequence - 1] = marker;
         boundsLayers.push(marker);
     });
 
@@ -1459,7 +1475,77 @@ function cmsRenderCourierRouteMap(state, payload) {
     requestAnimationFrame(() => state.map.invalidateSize({pan:false}));
 }
 
-async function cmsLoadCourierRouteMap(mapId, routeId, orderIds, summaryId) {
+function cmsUpdateCourierRouteMapProgress(mapId, payload) {
+    const state = cmsCourierRouteMaps.get(mapId);
+    if (!state || !state.payload || !payload ||
+        Number(state.payload.route_id) !== Number(payload.route_id) ||
+        !Array.isArray(payload.stops)) {
+        return;
+    }
+
+    state.payload = {
+        ...state.payload,
+        status: payload.status,
+        orders: payload.orders,
+        stops: payload.stops,
+        last_completed_delivery: payload.last_completed_delivery,
+        progress: payload.progress
+    };
+    payload.stops.forEach(stop => {
+        const marker = state.stopMarkers[Number(stop.sequence) - 1];
+        if (marker) marker.setPopupContent(cmsCourierStopPopup(stop));
+    });
+}
+
+function cmsApplyCourierOrderStatesToRouteMap(state, orderStates, routeStatus) {
+    if (!state.payload || !Array.isArray(state.payload.stops) || !Array.isArray(orderStates)) {
+        return state.payload;
+    }
+    const ordersById = new Map(orderStates.map(order => [Number(order.order_id), order]));
+    const stops = state.payload.stops.map(stop => {
+        const order = ordersById.get(Number(stop.order_id));
+        if (!order) return {...stop};
+        const status = stop.type === 'pickup'
+            ? (['in_progress', 'completed'].includes(order.status)
+                ? 'completed'
+                : order.status === 'cancelled' ? 'cancelled' : 'pending')
+            : (order.status === 'completed'
+                ? 'completed'
+                : order.status === 'cancelled'
+                    ? 'cancelled'
+                    : order.status === 'initiated' ? 'awaiting_pickup' : 'pending');
+        return {...stop, status, is_next: false};
+    });
+    let nextStopIndex = null;
+    for (let index = 0; index < stops.length; index += 1) {
+        if (stops[index].status === 'cancelled') break;
+        if (stops[index].status !== 'completed') {
+            nextStopIndex = index;
+            break;
+        }
+    }
+    stops.forEach((stop, index) => {
+        stop.is_next = index === nextStopIndex;
+    });
+    const previousProgress = state.payload.progress || {};
+    const payload = {
+        ...state.payload,
+        status: routeStatus || state.payload.status,
+        orders: orderStates,
+        stops,
+        progress: {
+            ...previousProgress,
+            completed_stops: stops.filter(stop => stop.status === 'completed').length,
+            total_stops: stops.length,
+            next_stop: nextStopIndex === null ? null : stops[nextStopIndex],
+            can_finish: false
+        }
+    };
+    cmsUpdateCourierRouteMapProgress(state.map.getContainer().id, payload);
+    return state.payload;
+}
+
+async function cmsLoadCourierRouteMap(mapId, routeId, orderIds, summaryId, orderStates = [], routeStatus = '') {
     const state = cmsEnsureCourierRouteMap(mapId);
     const summary = document.getElementById(summaryId);
     if (!state) {
@@ -1485,8 +1571,14 @@ async function cmsLoadCourierRouteMap(mapId, routeId, orderIds, summaryId) {
     }
 
     const signature = numericRouteId + ':' + normalizedOrderIds.join(',');
-    if (state.loadedSignature === signature) return state.payload;
-    if (state.pendingSignature === signature) return state.pendingPromise;
+    if (state.loadedSignature === signature) {
+        return cmsApplyCourierOrderStatesToRouteMap(state, orderStates, routeStatus);
+    }
+    if (state.pendingSignature === signature) {
+        return state.pendingPromise.then(payload =>
+            payload ? cmsApplyCourierOrderStatesToRouteMap(state, orderStates, routeStatus) : null
+        );
+    }
     state.requestToken += 1;
     const requestToken = state.requestToken;
     state.pendingSignature = signature;
@@ -1528,6 +1620,7 @@ async function cmsLoadCourierRouteMap(mapId, routeId, orderIds, summaryId) {
         cmsRenderCourierRouteMap(state, payload);
         state.loadedSignature = signature;
         state.payload = payload;
+        cmsApplyCourierOrderStatesToRouteMap(state, orderStates, routeStatus);
         if (summary) {
             summary.textContent = payload.stops.length
                 ? Number(payload.distance_km).toFixed(2) + ' km · estimated ' +
@@ -1535,7 +1628,7 @@ async function cmsLoadCourierRouteMap(mapId, routeId, orderIds, summaryId) {
                     payload.stops.length + ' stops'
                 : 'Route has no associated orders or stops.';
         }
-        return payload;
+        return state.payload;
     }).catch(error => {
         if (requestToken === state.requestToken) {
             state.layers.clearLayers();
@@ -2392,8 +2485,8 @@ async function cmsInitRoleAccess() {
                 'client-order.html': 'New orders and order history are stored in the database; courier workflow remains in preview mode.',
                 'client-orders.html': 'Your orders and payment statuses are loaded from the database; courier workflow remains in preview mode.',
                 'client.html': 'Your order and payment summary is loaded from the database.',
-                'courier.html': 'Available paid orders, dashboard counts and assignment are loaded from the database; route progress and history remain browser previews.',
-                'courier-route.html': 'Preview mode: route progress and proof-of-delivery interactions use sample data stored in this browser.',
+                'courier.html': 'Paid orders, route planning and dashboard indicators are loaded from the database. Active route progress is backend-confirmed.',
+                'courier-route.html': 'Route stops and progress are loaded from the backend. Delivery completion requires e-POD upload, which is planned for the next stage.',
                 'profile.html': 'Personal details are loaded and saved to the database. Sign-in email and account role cannot be changed here.'
             };
             const notice = document.createElement('p');
@@ -2727,9 +2820,14 @@ function cmsRenderDatabaseCourierRoute(result) {
         'Remaining: ' + remainingWeight.toFixed(3) + ' kg / ' +
         remainingVolume.toFixed(3) + ' m³.';
 
-    startRouteButton.classList.add('d-none');
-    startRouteButton.disabled = true;
+    startRouteButton.classList.toggle('d-none', route.status !== 'planning' || route.can_start !== true);
+    startRouteButton.disabled = route.status !== 'planning' || route.can_start !== true;
     createRouteButton.classList.add('d-none');
+    const viewRouteLink = document.getElementById('courierViewRouteLink');
+    viewRouteLink?.classList.remove('d-none');
+    if (route.status === 'planning' && route.start_block_reason) {
+        capacityNotice.textContent += ' Start blocked: ' + route.start_block_reason;
+    }
 
     previewList.replaceChildren();
     if (!routeOrders.length) {
@@ -3007,6 +3105,24 @@ function cmsInitCourierDashboard() {
                 console.error('Could not remove the route order.', error);
                 cmsToast(error.message || 'Could not remove the order.');
                 button.disabled = false;
+            }
+        });
+
+        startRouteButton?.addEventListener('click', async event => {
+            const route = cmsDatabaseCourierData?.route;
+            if (!route || route.status !== 'planning' || route.can_start !== true) return;
+            event.currentTarget.disabled = true;
+            try {
+                await cmsAuthRequest('api/courier/route-lifecycle.php', 'POST', {
+                    action: 'start_route',
+                    route_id: Number(route.route_id)
+                });
+                cmsToast('Route #' + route.route_id + ' started.');
+                await cmsRefreshCourierAvailableOrders();
+            } catch (error) {
+                console.error('Could not start the route.', error);
+                cmsToast(error.message || 'Could not start the route.');
+                event.currentTarget.disabled = false;
             }
         });
 
@@ -3427,7 +3543,9 @@ async function cmsRefreshCourierAvailableOrders() {
             'courierDashboardMap',
             result.current_route?.route_id || null,
             (result.route_orders || []).map(order => order.order_id),
-            'courierDashboardRouteMapSummary'
+            'courierDashboardRouteMapSummary',
+            result.route_orders || [],
+            result.current_route?.status || ''
         );
 
         if (result.assignment_block_reason) {
@@ -3621,6 +3739,7 @@ function cmsRenderCourierRoutePage(result, requestId) {
             'Vehicle capacity is shown when a route is available.';
         approvalBadge.textContent = '—';
         approvalBadge.className = 'cms-badge cms-badge-muted';
+        document.getElementById('courierRouteProgressPanel')?.classList.add('d-none');
         const empty = document.createElement('p');
         empty.className = 'text-muted mb-0';
         empty.textContent = 'There are no orders on an open route.';
@@ -3634,8 +3753,9 @@ function cmsRenderCourierRoutePage(result, requestId) {
     routeStatus.className = 'cms-badge ' +
         (route.status === 'planning' ? 'cms-badge-warning' : 'cms-badge-info');
     routeStatus.classList.remove('d-none');
-    unavailable.textContent =
-        'Route progression and proof of delivery are not enabled yet. This page is read-only.';
+    unavailable.textContent = route.status === 'planning'
+        ? 'Start this route from the Courier Dashboard before progressing its stops.'
+        : 'Loading persisted route progress...';
     unavailable.classList.remove('d-none');
 
     const vehicle = route.vehicle;
@@ -3673,46 +3793,113 @@ function cmsRenderCourierRoutePage(result, requestId) {
         'Route uses ' + usedWeight.toFixed(3) + ' of ' + maxWeight.toFixed(3) +
         ' kg and ' + usedVolume.toFixed(3) + ' of ' + maxVolume.toFixed(3) + ' m³.';
 
-    if (!routeOrders.length) {
-        const empty = document.createElement('p');
-        empty.className = 'text-muted mb-0';
-        empty.textContent = 'There are no orders on this route.';
-        orderList.appendChild(empty);
-    }
-    routeOrders.forEach(order => {
-        const card = document.createElement('div');
-        card.className = 'cms-order-card mb-3';
-        const header = document.createElement('div');
-        header.className = 'd-flex justify-content-between align-items-center';
-        const reference = document.createElement('strong');
-        reference.textContent = '#' + order.order_id;
-        const displayStatus = order.status === 'in_progress' ? 'in-progress' : order.status;
-        header.append(reference, cmsCourierOrderBadge(displayStatus));
-        const detail = document.createElement('small');
-        detail.className = 'd-block mt-1';
-        detail.textContent = Number(order.weight_kg || 0).toFixed(3) + ' kg · ' +
-            Number(order.volume_m3 || 0).toFixed(3) + ' m³';
-        card.append(header, detail);
-        orderList.appendChild(card);
-    });
+    orderList.replaceChildren();
+    const loadingStops = document.createElement('p');
+    loadingStops.className = 'text-muted mb-0';
+    loadingStops.textContent = 'Loading route stops...';
+    orderList.appendChild(loadingStops);
 
-    cmsLoadCourierRouteMap(
+    const itineraryPromise = cmsLoadCourierRouteMap(
         'courierRouteMap',
         route.route_id,
         routeOrders.map(order => order.order_id),
-        'courierRouteMapSummary'
-    ).then(payload => {
+        'courierRouteMapSummary',
+        routeOrders,
+        route.status
+    );
+    const progressPromise = route.status === 'active'
+        ? cmsAuthRequest(
+            'api/courier/route-lifecycle.php?route_id=' + encodeURIComponent(String(route.route_id)),
+            'GET'
+        ).catch(error => {
+            console.error('Could not load persisted route progress.', error);
+            return null;
+        })
+        : Promise.resolve(null);
+    Promise.all([itineraryPromise, progressPromise]).then(([itinerary, progress]) => {
         if (requestId !== cmsCourierRoutePageRequestId) return;
+        const payload = progress || itinerary;
         if (!payload) {
             stops.textContent = 'Road itinerary unavailable. See the map message for details.';
             return;
         }
+        if (progress) cmsUpdateCourierRouteMapProgress('courierRouteMap', progress);
         stops.textContent = payload.stops.length
             ? payload.stops.map(stop =>
-                (stop.type === 'pickup' ? 'Pickup' : 'Delivery') + ' #' + stop.order_id
+                (stop.type === 'pickup' ? 'Pickup' : 'Delivery') + ' #' + stop.order_id +
+                ' — ' + cmsCourierStopStateLabel(stop)
             ).join(' → ')
             : 'No orders are associated with this route.';
+        cmsRenderCourierRouteProgress(route, payload);
     });
+}
+
+function cmsRenderCourierRouteProgress(route, payload) {
+    const unavailable = document.getElementById('courierRouteUnavailable');
+    const panel = document.getElementById('courierRouteProgressPanel');
+    const completed = document.getElementById('courierRouteCompletedStops');
+    const total = document.getElementById('courierRouteTotalStops');
+    const progressBar = document.getElementById('courierRouteProgressBar');
+    const nextStop = document.getElementById('courierNextStop');
+    const confirmPickup = document.getElementById('courierConfirmPickup');
+    const prepareCompletion = document.getElementById('courierPrepareCompletion');
+    const completeDelivery = document.getElementById('courierCompleteDelivery');
+    const finishRoute = document.getElementById('courierFinishRoute');
+    if (!panel || !payload.progress) return;
+
+    completed.textContent = String(payload.progress.completed_stops);
+    total.textContent = String(payload.progress.total_stops);
+    const percent = payload.progress.total_stops
+        ? Math.round(payload.progress.completed_stops / payload.progress.total_stops * 100)
+        : 0;
+    progressBar.style.width = percent + '%';
+
+    const orderList = document.getElementById('courierRouteOrderList');
+    orderList.replaceChildren();
+    if (!payload.stops.length) {
+        const empty = document.createElement('p');
+        empty.className = 'text-muted mb-0';
+        empty.textContent = 'This route has no stops.';
+        orderList.appendChild(empty);
+    }
+    payload.stops.forEach(stop => {
+        const item = document.createElement('div');
+        item.className = 'cms-order-card mb-2';
+        const heading = document.createElement('strong');
+        heading.textContent = stop.sequence + '. ' +
+            (stop.type === 'pickup' ? 'Pickup' : 'Delivery') + ' · Order #' + stop.order_id;
+        const state = document.createElement('small');
+        state.className = 'd-block mt-1';
+        state.textContent = cmsCourierStopStateLabel(stop);
+        item.append(heading, state);
+        orderList.appendChild(item);
+    });
+
+    const active = route.status === 'active';
+    const next = payload.progress.next_stop;
+    panel.classList.toggle('d-none', !active);
+    unavailable.classList.toggle('d-none', active);
+    if (!active) {
+        unavailable.textContent = 'Start this route from the Courier Dashboard before progressing its stops.';
+    }
+    nextStop.textContent = next
+        ? (next.type === 'pickup' ? 'Pickup' : 'Delivery') + ' order #' + next.order_id
+        : (payload.progress.can_finish ? 'All stops are complete.' : 'No available next stop.');
+
+    confirmPickup.classList.toggle('d-none', !active || !next || next.type !== 'pickup');
+    if (confirmPickup.dataset.confirming !== 'true') confirmPickup.disabled = false;
+    confirmPickup.dataset.routeId = String(route.route_id);
+    confirmPickup.dataset.orderId = next && next.type === 'pickup' ? String(next.order_id) : '';
+    prepareCompletion.classList.toggle('d-none', !active || !next || next.type !== 'delivery');
+    prepareCompletion.dataset.routeId = String(route.route_id);
+    prepareCompletion.dataset.orderId = next && next.type === 'delivery' ? String(next.order_id) : '';
+    completeDelivery.classList.add('d-none');
+    finishRoute.classList.toggle('d-none', !active);
+    finishRoute.dataset.routeId = String(route.route_id);
+    finishRoute.disabled = payload.progress.can_finish !== true;
+    finishRoute.title = finishRoute.disabled
+        ? 'All orders must be delivered with valid e-POD and no outstanding payment or return.'
+        : '';
 }
 
 async function cmsLoadCourierRoutePage() {
@@ -3741,13 +3928,101 @@ async function cmsLoadCourierRoutePage() {
     }
 }
 
+function cmsInitDatabaseCourierRoute() {
+    const map = document.getElementById('courierRouteMap');
+    if (!map) return;
+
+    document.getElementById('courierConfirmPickup')?.addEventListener('click', async event => {
+        const button = event.currentTarget;
+        if (button.disabled || button.dataset.confirming === 'true') return;
+        const originalLabel = button.textContent;
+        button.dataset.confirming = 'true';
+        button.disabled = true;
+        button.textContent = 'Confirming pickup...';
+        try {
+            const result = await cmsAuthRequest('api/courier/route-lifecycle.php', 'POST', {
+                action: 'confirm_pickup',
+                route_id: Number(button.dataset.routeId),
+                order_id: Number(button.dataset.orderId)
+            });
+            cmsToast('Pickup confirmed for order #' + result.order_id + '.');
+            await cmsLoadCourierRoutePage();
+        } catch (error) {
+            console.error('Could not confirm the pickup.', error);
+            cmsToast(error.message || 'Could not confirm the pickup.');
+        } finally {
+            button.dataset.confirming = 'false';
+            button.disabled = false;
+            button.textContent = originalLabel;
+        }
+    });
+
+    document.getElementById('courierPrepareCompletion')?.addEventListener('click', async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+            const result = await cmsAuthRequest('api/courier/route-lifecycle.php', 'POST', {
+                action: 'prepare_delivery_completion',
+                route_id: Number(button.dataset.routeId),
+                order_id: Number(button.dataset.orderId)
+            });
+            const notice = document.getElementById('courierRouteUnavailable');
+            notice.textContent = result.can_complete
+                ? 'Valid e-POD confirmed. Confirm delivery to complete this order.'
+                : (result.blockers || []).join(' ') ||
+                    'A valid photo or signature e-POD is required before completion.';
+            notice.classList.remove('d-none');
+            const completeButton = document.getElementById('courierCompleteDelivery');
+            completeButton.dataset.routeId = String(result.route_id);
+            completeButton.dataset.orderId = String(result.order_id);
+            completeButton.classList.toggle('d-none', result.can_complete !== true);
+        } catch (error) {
+            console.error('Could not prepare delivery completion.', error);
+            cmsToast(error.message || 'Could not check delivery proof.');
+        } finally {
+            button.disabled = false;
+        }
+    });
+
+    document.getElementById('courierCompleteDelivery')?.addEventListener('click', async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+            const result = await cmsAuthRequest('api/courier/route-lifecycle.php', 'POST', {
+                action: 'complete_delivery',
+                route_id: Number(button.dataset.routeId),
+                order_id: Number(button.dataset.orderId)
+            });
+            cmsToast('Order #' + result.order_id + ' delivered.');
+            await cmsLoadCourierRoutePage();
+        } catch (error) {
+            console.error('Could not complete the delivery.', error);
+            cmsToast(error.message || 'Could not complete the delivery.');
+        } finally {
+            button.disabled = false;
+        }
+    });
+
+    document.getElementById('courierFinishRoute')?.addEventListener('click', async event => {
+        const button = event.currentTarget;
+        button.disabled = true;
+        try {
+            const result = await cmsAuthRequest('api/courier/route-lifecycle.php', 'POST', {
+                action: 'finish_route',
+                route_id: Number(button.dataset.routeId)
+            });
+            cmsToast('Route #' + result.route_id + ' completed.');
+            await cmsLoadCourierRoutePage();
+        } catch (error) {
+            console.error('Could not finish the route.', error);
+            cmsToast(error.message || 'Could not finish the route.');
+            button.disabled = false;
+        }
+    });
+}
+
 /*
- * Active route interaction logic:
- * - The first non-final order in the active route is the order available for interaction.
- * - Order transitions and cancellation are stored in the same courier-scoped browser data as the dashboard.
- * - The order remains In Progress until a photo or drawn signature is submitted as proof of delivery.
- * - Submitting either proof completes the order and immediately selects the next non-final order.
- * - When every route order is Completed or Cancelled, the route closes and the dashboard can create another.
+ * The legacy preview helpers below are retained for non-database demo pages.
  */
 function cmsCurrentCourierRouteOrder(operations, route) {
     if (!route) return null;
@@ -4025,6 +4300,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         await cmsLoadCourierVehiclesPage();
     }
     if (cmsPageName() === 'courier-route.html') {
+        cmsInitDatabaseCourierRoute();
         await cmsLoadCourierRoutePage();
         window.addEventListener('focus', cmsLoadCourierRoutePage);
     }
@@ -4414,7 +4690,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     cmsInitCourierDashboard();
     cmsInitCourierAvailableOrders();
 
-    // The Active Route page is read-only until server-side progress and proof workflows exist.
+    // The database-backed Active Route page handles persisted lifecycle operations above.
     await cmsInitClientOrders();
     cmsInitSignature();
 
