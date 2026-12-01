@@ -4,14 +4,11 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/bootstrap.php';
 
 use Movio\BLL\CourierRouteLifecycleService;
-use Movio\BLL\RoutePoolService;
 use Movio\DAL\CourierRouteLifecycleRepository;
-use Movio\DAL\RoutePoolRepository;
 use Movio\Services\EpodStorage;
 use Movio\Services\EpodStorageException;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierRouteLifecycleRepository.php';
-require_once dirname(__DIR__, 2) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteMapService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteLifecycleService.php';
@@ -129,7 +126,6 @@ try {
     $pdo = movioDatabase();
     $service = new CourierRouteLifecycleService(
         new CourierRouteLifecycleRepository($pdo),
-        new RoutePoolService(new RoutePoolRepository($pdo)),
         $storage
     );
     $stage = 'begin_transaction';

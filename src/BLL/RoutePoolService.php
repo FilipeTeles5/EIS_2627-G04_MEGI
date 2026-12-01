@@ -107,7 +107,7 @@ final class RoutePoolService
         $totalWeight = (float) $existingCapacity['weight_kg'] + (float) $newCapacity['weight_kg'];
         $totalVolume = (float) $existingCapacity['volume_m3'] + (float) $newCapacity['volume_m3'];
 
-        $this->assertCapacityWithinVehicle($vehicle, $totalWeight, $totalVolume);
+        self::assertCapacityWithinVehicle($vehicle, $totalWeight, $totalVolume);
 
         $this->repository->assignOrders($orderIds, $routeId, $courierId);
         return [
@@ -120,7 +120,7 @@ final class RoutePoolService
         ];
     }
 
-    public function assertCapacityWithinVehicle(array $vehicle, float $weight, float $volume): void
+    public static function assertCapacityWithinVehicle(array $vehicle, float $weight, float $volume): void
     {
         $maxWeight = (float) $vehicle['max_weight_kg'];
         $maxVolume = (float) $vehicle['max_vol_m3'];

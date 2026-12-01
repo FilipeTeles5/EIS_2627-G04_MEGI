@@ -318,36 +318,6 @@ function cmsSaveDemoOrders(orders) {
     }
 }
 
-// Synchronize courier order status and product details into the shared client/tracking preview.
-function cmsSyncCourierOrders(operations) {
-    const sharedOrders = cmsLoadDemoOrders();
-    if (!sharedOrders) return;
-    operations.orders.forEach(order => {
-        let sharedOrder = sharedOrders.find(item => item.id === order.id);
-        if (!sharedOrder) {
-            sharedOrder = {
-                id:order.id,
-                destination:order.destination || 'Not provided',
-                pickup:'FEUP',
-                attempt:order.attempt || 1,
-                products:Array.isArray(order.products) ? order.products : []
-            };
-            sharedOrders.push(sharedOrder);
-        }
-        sharedOrder.status = order.status;
-        sharedOrder.routeId = order.routeId || null;
-        sharedOrder.destination = order.destination || sharedOrder.destination;
-        sharedOrder.products = Array.isArray(order.products) ? order.products : sharedOrder.products;
-        if (order.courier) sharedOrder.courier = order.courier;
-        if (order.vehicle) sharedOrder.vehicle = order.vehicle;
-        if (order.proofFile) sharedOrder.proofFile = order.proofFile;
-        if (order.proofType) sharedOrder.proofType = order.proofType;
-        if (order.completedOn) sharedOrder.completedOn = order.completedOn;
-        if (order.completedAt) sharedOrder.completedAt = order.completedAt;
-    });
-    cmsSaveDemoOrders(sharedOrders);
-}
-
 // Format numeric product measurements for the client, courier, and tracking views.
 function cmsFormatProductMeasurement(value, unit, digits) {
     const number = Number(value);
@@ -2507,50 +2477,9 @@ async function cmsInitRoleAccess() {
     return true;
 }
 
-/*
- * Courier dashboard data and behavior:
- * - Each courier sees a separate set of assigned orders, stored under their session email.
- * - A courier can have only one route in preparation or execution at a time.
- * - Pending orders can join a route only during preparation and become Initiated when added.
- * - Starting a route locks its membership; another route can be created after all its orders are terminal.
- * - Completed orders appear in a separate history; Active Route handles transitions and proof submission.
- */
-const cmsCourierOperationsKey = 'movioDemoCourierOperations:';
-
-// Only approved vehicles are available for assignment to a courier route.
 let cmsApprovedCourierVehicles = [];
-let cmsDatabaseCurrentRouteId = null;
 let cmsDatabaseCourierData = null;
 let cmsSelectedDatabaseVehicleId = null;
-
-function cmsAvailableCourierVehicles() {
-    return cmsApprovedCourierVehicles.map(vehicle => ({
-        id: String(vehicle.vehicle_id),
-        model: vehicle.model,
-        type: vehicle.type_name,
-        maxWeightKg: Number(vehicle.max_weight_kg),
-        maxVolumeM3: Number(vehicle.max_vol_m3)
-    }));
-}
-
-function cmsCourierVehicle(vehicleId) {
-    return cmsAvailableCourierVehicles().find(vehicle => vehicle.id === vehicleId) ||
-        cmsAvailableCourierVehicles()[0] ||
-        {id:'', model:'No approved vehicle', type:'', maxWeightKg:0, maxVolumeM3:0};
-}
-
-function cmsCourierRouteCapacity(operations, route) {
-    return route.orderIds.reduce((totals, orderId) => {
-        const order = operations.orders.find(item => item.id === orderId);
-        (order?.products || []).forEach(product => {
-            const weight = Number(product.weight_kg);
-            const volume = Number(product.volume_m3);
-            totals.weight += Number.isFinite(weight) ? weight : 0;
-            totals.volume += Number.isFinite(volume) ? volume : 0;
-        });
-        return totals;
-    }, {weight:0, volume:0});
-}
 
 function cmsFormatCourierWeight(weight) {
     return Number(weight.toFixed(2)).toLocaleString('en-US');
@@ -2558,100 +2487,6 @@ function cmsFormatCourierWeight(weight) {
 
 function cmsFormatCourierVolume(volume) {
     return Number(volume.toFixed(2)).toLocaleString('en-US');
-}
-
-// Return a fresh sample dataset for a courier who has not used this dashboard before.
-function cmsDefaultCourierOperations() {
-    return {
-        nextRouteNumber: 89,
-        routes: [
-            {id:'R-88', status:'planning', orderIds:['1042','1043'], vehicleId:'48-AB-22'},
-            {id:'R-87', status:'completed', orderIds:['1039'], vehicleId:'48-AB-22'}
-        ],
-        orders: [
-            {id:'1042', destination:'Boavista', parcels:2, status:'initiated', routeId:'R-88', products:[
-                {description:'Laptop', category:'Electronics', weight_kg:2.4, volume_m3:0.03, created_at:'2026-10-03T14:20:00Z'},
-                {description:'Documents', category:'Documents', weight_kg:0.6, volume_m3:0.004, created_at:'2026-10-03T14:20:00Z'}
-            ]},
-            {id:'1043', destination:'Matosinhos', parcels:1, status:'initiated', routeId:'R-88', products:[
-                {description:'Parcel', category:'General', weight_kg:83, volume_m3:1.366, created_at:'2026-10-03T14:25:00Z'}
-            ]},
-            {id:'1044', destination:'Paranhos', parcels:1, status:'pending', routeId:null, products:[
-                {description:'Parcel', category:'General', weight_kg:1, volume_m3:0.01, created_at:'2026-10-04T09:00:00Z'}
-            ]},
-            {id:'1039', destination:'Porto', parcels:1, status:'completed', routeId:'R-87', completedOn:'02 Oct', products:[
-                {description:'Parcel', category:'General', weight_kg:1, volume_m3:0.01, created_at:'2026-10-02T10:00:00Z'}
-            ]}
-        ]
-    };
-}
-
-// Scope each browser-stored courier workflow to the signed-in demo email.
-function cmsCourierOperationsStorageKey() {
-    const email = (sessionStorage.getItem(cmsEmailKey) || 'courier@example.com').trim().toLowerCase();
-    return cmsCourierOperationsKey + encodeURIComponent(email);
-}
-
-// Load a courier's operational preview and seed it once with assigned sample orders.
-function cmsLoadCourierOperations() {
-    const key = cmsCourierOperationsStorageKey();
-    try {
-        const stored = localStorage.getItem(key);
-        if (stored === null) {
-            const initial = cmsDefaultCourierOperations();
-            localStorage.setItem(key, JSON.stringify(initial));
-            cmsSyncCourierOrders(initial);
-            return initial;
-        }
-        const operations = JSON.parse(stored);
-        const valid = operations && Array.isArray(operations.routes) && Array.isArray(operations.orders) &&
-            Number.isInteger(operations.nextRouteNumber) && operations.orders.every(order =>
-                order && typeof order.id === 'string' &&
-                ['pending','initiated','in-progress','completed','cancelled'].includes(order.status)
-            );
-        if (!valid) throw new Error('Stored Courier operations have an invalid format.');
-        operations.routes.forEach(route => {
-            if (!cmsAvailableCourierVehicles().some(vehicle => vehicle.id === route.vehicleId)) {
-                route.vehicleId = cmsAvailableCourierVehicles()[0].id;
-            }
-        });
-        const sharedOrders = cmsLoadDemoOrders() || [];
-        const sampleOrders = cmsDefaultCourierOperations().orders;
-        operations.orders.forEach(order => {
-            const sharedOrder = sharedOrders.find(item => item.id === order.id);
-            const sampleOrder = sampleOrders.find(item => item.id === order.id);
-            if (!Array.isArray(order.products) || !order.products.length) {
-                order.products = sharedOrder?.products || sampleOrder?.products || [{
-                    description:'Parcel', category:'General', weight_kg:1, volume_m3:0.01,
-                    created_at:new Date().toISOString()
-                }];
-            }
-            order.parcels = order.products.length;
-        });
-        return operations;
-    } catch (error) {
-        console.error('Could not load demo Courier operations.', error);
-        cmsToast('Could not load courier orders from this browser. Check browser storage and try again.');
-        return null;
-    }
-}
-
-// Persist a courier's current route and orders in this browser only.
-function cmsSaveCourierOperations(operations) {
-    try {
-        localStorage.setItem(cmsCourierOperationsStorageKey(), JSON.stringify(operations));
-        cmsSyncCourierOrders(operations);
-        return true;
-    } catch (error) {
-        console.error('Could not save demo Courier operations.', error);
-        cmsToast('Could not save courier route changes in this browser.');
-        return false;
-    }
-}
-
-// Find the courier's one route that is still being prepared or executed.
-function cmsCurrentCourierRoute(operations) {
-    return operations.routes.find(route => ['planning','active'].includes(route.status)) || null;
 }
 
 // Return an order's visible status label and matching dashboard badge style.
@@ -2731,61 +2566,6 @@ function cmsRenderDatabaseCourierCompletedOrders(orders) {
         cmsAppendCourierProductDisclosure(card, order, 'completed');
         completedList.appendChild(card);
     });
-}
-
-// Close a route once every associated order is Completed or Cancelled.
-function cmsCloseFinishedCourierRoutes(operations) {
-    let changed = false;
-    operations.routes.forEach(route => {
-        const allOrdersAreFinal = route.orderIds.length > 0 && route.orderIds.every(id => {
-            const order = operations.orders.find(item => item.id === id);
-            return order && ['completed','cancelled'].includes(order.status);
-        });
-        if (['planning','active'].includes(route.status) && allOrdersAreFinal) {
-            route.status = 'completed';
-            changed = true;
-        }
-    });
-    if (changed) cmsSaveCourierOperations(operations);
-}
-
-// Add selected Pending orders to a route and transition them to Initiated.
-function cmsAddCourierOrdersToRoute(operations, route, orderIds) {
-    if (!route || route.status !== 'planning') {
-        cmsToast('Orders can only be added while the route is in preparation.');
-        return false;
-    }
-    const orders = orderIds.map(id => operations.orders.find(order => order.id === id));
-    if (!orders.length || orders.some(order => !order || order.status !== 'pending')) {
-        cmsToast('Select one or more pending orders assigned to you.');
-        return false;
-    }
-    orders.forEach(order => {
-        order.status = 'initiated';
-        order.routeId = route.id;
-        route.orderIds.push(order.id);
-    });
-    if (!cmsSaveCourierOperations(operations)) return false;
-    return true;
-}
-
-// Return an order to the pending list while its route is still being prepared.
-function cmsRemoveCourierOrderFromRoute(operations, route, orderId) {
-    if (!route || route.status !== 'planning') {
-        cmsToast('Orders can only be removed while the route is in preparation.');
-        return false;
-    }
-    const order = operations.orders.find(item => item.id === orderId);
-    if (!order || order.routeId !== route.id || order.status !== 'initiated' ||
-        !route.orderIds.includes(orderId)) {
-        cmsToast('This order is not available to remove from the current route.');
-        return false;
-    }
-    route.orderIds = route.orderIds.filter(id => id !== orderId);
-    order.status = 'pending';
-    order.routeId = null;
-    if (!cmsSaveCourierOperations(operations)) return false;
-    return true;
 }
 
 // Render route state, routed orders, pending assignments, summary counts, and completed history.
@@ -2926,213 +2706,14 @@ function cmsRenderDatabaseCourierRoute(result) {
 }
 
 function cmsRenderCourierDashboard() {
-    if (cmsDatabaseCourierData) {
-        cmsRenderDatabaseCourierRoute(cmsDatabaseCourierData);
-        cmsUpdatePoolSelection(cmsDatabaseCourierData);
-        return;
-    }
-    if (document.getElementById('courierAvailableOrders')) return;
-    const pendingList = document.getElementById('courierPendingOrders');
-    if (!pendingList) return;
-    const operations = cmsLoadCourierOperations();
-    if (!operations) return;
-    cmsCloseFinishedCourierRoutes(operations);
-
-    const route = cmsCurrentCourierRoute(operations);
-    const routeOrders = route
-        ? route.orderIds.map(id => operations.orders.find(order => order.id === id)).filter(Boolean)
-        : [];
-    const unroutedOrders = operations.orders.filter(order =>
-        ['pending','cancelled'].includes(order.status) && !order.routeId
-    );
-    const routableOrders = unroutedOrders.filter(order => order.status === 'pending');
-    const completedOrders = operations.orders.filter(order => order.status === 'completed');
-
-    document.getElementById('courierActiveRouteCount').textContent = route ? '1' : '0';
-    document.getElementById('courierRouteOrderCount').textContent = String(routeOrders.length);
-    document.getElementById('courierCompletedOrderCount').textContent = String(completedOrders.length);
-
-    const routeTitle = document.getElementById('courierRouteTitle');
-    const routeReference = document.getElementById('courierRouteReference');
-    const routeStatus = document.getElementById('courierRouteStatus');
-    const routeDetails = document.getElementById('courierRouteDetails');
-    const noRouteMessage = document.getElementById('courierNoRouteMessage');
-    const routeReferences = document.getElementById('courierRouteOrderReferences');
-    const routeRule = document.getElementById('courierRouteRule');
-    const routeVehicle = document.getElementById('courierRouteVehicle');
-    const routeVehicleType = document.getElementById('courierRouteVehicleType');
-    const capacityNotice = document.getElementById('courierRouteCapacityNotice');
-    const startRouteButton = document.getElementById('startCourierRoute');
-    const createRouteButton = document.getElementById('createCourierRoute');
-
-    const availableVehicles = cmsAvailableCourierVehicles();
-    routeVehicle.replaceChildren(...availableVehicles.map(vehicle => {
-        const option = document.createElement('option');
-        option.value = vehicle.id;
-        option.textContent = vehicle.id + ' · ' + vehicle.model;
-        return option;
-    }));
-
-    if (route) {
-        const preparing = route.status === 'planning';
-        const assignedVehicle = cmsCourierVehicle(route.vehicleId);
-        routeTitle.textContent = preparing ? 'Route in preparation' : 'Route in progress';
-        routeReference.textContent = 'Route #' + route.id;
-        routeStatus.textContent = preparing ? 'In preparation' : 'Active';
-        routeStatus.className = 'cms-badge ' + (preparing ? 'cms-badge-warning' : 'cms-badge-info');
-        routeStatus.classList.remove('d-none');
-        routeDetails.classList.remove('d-none');
-        noRouteMessage.classList.add('d-none');
-        routeReferences.textContent = routeOrders.length
-            ? routeOrders.map(order => '#' + order.id).join(' · ')
-            : 'No orders yet';
-        routeRule.textContent = preparing
-            ? 'Orders can still be added'
-            : 'Membership is locked during execution';
-        routeVehicle.value = assignedVehicle.id;
-        routeVehicleType.textContent = assignedVehicle.type;
-        routeVehicle.disabled = !preparing;
-        const totals = cmsCourierRouteCapacity(operations, route);
-        const weightExceeded = totals.weight > assignedVehicle.maxWeightKg;
-        const volumeExceeded = totals.volume > assignedVehicle.maxVolumeM3;
-        const capacitySufficient = !weightExceeded && !volumeExceeded;
-        capacityNotice.className = 'cms-alert mt-3 mb-0 ' +
-            (capacitySufficient ? 'cms-alert-success' : 'cms-alert-danger');
-        capacityNotice.textContent = capacitySufficient
-            ? 'Vehicle capacity is sufficient: ' + cmsFormatCourierWeight(totals.weight) +
-                ' / ' + cmsFormatCourierWeight(assignedVehicle.maxWeightKg) + ' kg; ' +
-                cmsFormatCourierVolume(totals.volume) + ' / ' +
-                cmsFormatCourierVolume(assignedVehicle.maxVolumeM3) + ' m³.'
-            : 'Vehicle capacity exceeded: weight ' + cmsFormatCourierWeight(totals.weight) +
-                ' / ' + cmsFormatCourierWeight(assignedVehicle.maxWeightKg) + ' kg (' +
-                (weightExceeded ? 'weight limit exceeded' : 'within limit') + '); volume ' +
-                cmsFormatCourierVolume(totals.volume) + ' / ' +
-                cmsFormatCourierVolume(assignedVehicle.maxVolumeM3) + ' m³ (' +
-                (volumeExceeded ? 'volume limit exceeded' : 'within limit') + ').';
-        startRouteButton.classList.toggle('d-none', !preparing);
-        startRouteButton.disabled = routeOrders.length === 0 || !capacitySufficient;
-        createRouteButton.classList.add('d-none');
-    } else {
-        routeTitle.textContent = 'No active route';
-        routeReference.textContent = 'Create a route, then add pending orders';
-        routeStatus.classList.add('d-none');
-        routeDetails.classList.add('d-none');
-        noRouteMessage.classList.remove('d-none');
-        startRouteButton.classList.add('d-none');
-        routeVehicle.disabled = true;
-        capacityNotice.classList.add('d-none');
-        createRouteButton.classList.toggle('d-none', routableOrders.length === 0);
-    }
-
-    const routeOrderList = document.getElementById('courierRouteOrders');
-    routeOrderList.replaceChildren();
-    if (!routeOrders.length) {
-        const empty = document.createElement('p');
-        empty.className = 'text-muted mb-0';
-        empty.textContent = route ? 'No orders have been added to this route yet.' : 'There are no orders on a route.';
-        routeOrderList.appendChild(empty);
-    }
-    routeOrders.forEach(order => {
-        const card = document.createElement('div');
-        card.className = 'cms-order-card mb-3';
-        const header = document.createElement('div');
-        header.className = 'd-flex justify-content-between align-items-center';
-        const reference = document.createElement('strong');
-        reference.textContent = '#' + order.id;
-        header.append(reference, cmsCourierOrderBadge(order.status));
-        const detail = document.createElement('small');
-        detail.textContent = order.destination + ' · ' + order.parcels + (order.parcels === 1 ? ' parcel' : ' parcels');
-        card.append(header, detail, cmsBuildProductTable(order.products));
-        if (route?.status === 'planning') {
-            const actionContainer = document.createElement('div');
-            actionContainer.className = 'text-right mt-2';
-            const removeButton = document.createElement('button');
-            removeButton.type = 'button';
-            removeButton.className = 'btn btn-sm btn-outline-danger';
-            removeButton.dataset.removeCourierOrder = order.id;
-            removeButton.textContent = 'Remove from route';
-            actionContainer.appendChild(removeButton);
-            card.appendChild(actionContainer);
-        }
-        routeOrderList.appendChild(card);
-    });
-
-    pendingList.replaceChildren();
-    if (!unroutedOrders.length) {
-        const empty = document.createElement('p');
-        empty.className = 'text-muted mb-0';
-        empty.textContent = 'There are no pending or returned orders assigned to you.';
-        pendingList.appendChild(empty);
-    }
-    unroutedOrders.forEach(order => {
-        const card = document.createElement('div');
-        card.className = 'cms-order-card mb-3';
-        const header = document.createElement('div');
-        header.className = 'd-flex justify-content-between align-items-center';
-        const reference = document.createElement('strong');
-        reference.textContent = '#' + order.id;
-        header.append(reference, cmsCourierOrderBadge(order.status));
-        const detail = document.createElement('small');
-        detail.textContent = order.destination + ' · ' + order.parcels + (order.parcels === 1 ? ' parcel' : ' parcels');
-        card.append(header, detail);
-
-        if (order.status === 'cancelled') {
-            const note = document.createElement('small');
-            note.className = 'd-block text-muted mt-2';
-            note.textContent = 'Cancelled and returned to your order list; it cannot be added to a route.';
-            card.appendChild(note);
-        } else if (route?.status === 'planning') {
-            const actionContainer = document.createElement('div');
-            actionContainer.className = 'text-right mt-2';
-            const addButton = document.createElement('button');
-            addButton.type = 'button';
-            addButton.className = 'btn btn-sm btn-outline-primary';
-            addButton.dataset.addCourierOrder = order.id;
-            addButton.textContent = 'Add to current route';
-            actionContainer.appendChild(addButton);
-            card.appendChild(actionContainer);
-        } else if (route?.status === 'active') {
-            const note = document.createElement('small');
-            note.className = 'd-block text-muted mt-2';
-            note.textContent = 'Available for the next route';
-            card.appendChild(note);
-        } else {
-            const note = document.createElement('small');
-            note.className = 'd-block text-muted mt-2';
-            note.textContent = 'Create a route to add this order.';
-            card.appendChild(note);
-        }
-        cmsAppendCourierProductDisclosure(card, order, 'unrouted');
-        pendingList.appendChild(card);
-    });
-    const completedList = document.getElementById('courierCompletedOrders');
-    completedList.replaceChildren();
-    if (!completedOrders.length) {
-        const empty = document.createElement('p');
-        empty.className = 'text-muted mb-0';
-        empty.textContent = 'No completed orders yet.';
-        completedList.appendChild(empty);
-    }
-    completedOrders.forEach(order => {
-        const card = document.createElement('div');
-        card.className = 'cms-order-card mb-3';
-        const header = document.createElement('div');
-        header.className = 'd-flex justify-content-between align-items-center';
-        const reference = document.createElement('strong');
-        reference.textContent = '#' + order.id;
-        header.append(reference, cmsCourierOrderBadge(order.status));
-        const detail = document.createElement('small');
-        detail.textContent = order.destination + (order.completedOn ? ' · Completed ' + order.completedOn : '');
-        card.append(header, detail);
-        cmsAppendCourierProductDisclosure(card, order, 'completed');
-        completedList.appendChild(card);
-    });
+    if (!cmsDatabaseCourierData) return;
+    cmsRenderDatabaseCourierRoute(cmsDatabaseCourierData);
+    cmsUpdatePoolSelection(cmsDatabaseCourierData);
 }
 
-// Bind route creation and order association controls on the courier dashboard only.
+// Bind database-backed route and order controls on the Courier dashboard.
 function cmsInitCourierDashboard() {
-    const pendingList = document.getElementById('courierPendingOrders');
-    if (!pendingList) return;
+    if (!document.getElementById('courierAvailableOrders')) return;
     const routeOrderList = document.getElementById('courierRouteOrders');
     const routeVehicle = document.getElementById('courierRouteVehicle');
     document.getElementById('courierCompletedOrders')?.addEventListener('click', event => {
@@ -3140,203 +2721,90 @@ function cmsInitCourierDashboard() {
         if (productToggle) cmsToggleCourierProductDisclosure(event.currentTarget, productToggle);
     });
 
-    if (document.getElementById('courierAvailableOrders')) {
-        const createRouteButton = document.getElementById('createCourierRoute');
-        const startRouteButton = document.getElementById('startCourierRoute');
-        const viewRouteLink = document.getElementById('courierViewRouteLink');
-        createRouteButton?.classList.add('d-none');
-        startRouteButton?.classList.add('d-none');
-        if (startRouteButton) startRouteButton.disabled = true;
-        viewRouteLink?.classList.add('d-none');
+    const createRouteButton = document.getElementById('createCourierRoute');
+    const startRouteButton = document.getElementById('startCourierRoute');
+    const viewRouteLink = document.getElementById('courierViewRouteLink');
+    createRouteButton?.classList.add('d-none');
+    startRouteButton?.classList.add('d-none');
+    if (startRouteButton) startRouteButton.disabled = true;
+    viewRouteLink?.classList.add('d-none');
 
-        routeOrderList?.addEventListener('click', async event => {
-            const button = event.target.closest('[data-remove-database-route-order]');
-            if (!button || !cmsDatabaseCourierData?.route) return;
-            button.disabled = true;
-            try {
-                await cmsAuthRequest('api/courier/orders.php', 'POST', {
-                    action: 'remove_route_order',
-                    route_id: cmsDatabaseCourierData.route.route_id,
-                    order_id: Number(button.dataset.removeDatabaseRouteOrder)
-                });
-                cmsToast('Order #' + button.dataset.removeDatabaseRouteOrder +
-                    ' removed from the planning route.');
-                await cmsRefreshCourierAvailableOrders();
-            } catch (error) {
-                console.error('Could not remove the route order.', error);
-                cmsToast(error.message || 'Could not remove the order.');
-                button.disabled = false;
-            }
-        });
+    routeOrderList?.addEventListener('click', async event => {
+        const button = event.target.closest('[data-remove-database-route-order]');
+        if (!button || !cmsDatabaseCourierData?.route) return;
+        button.disabled = true;
+        try {
+            await cmsAuthRequest('api/courier/orders.php', 'POST', {
+                action: 'remove_route_order',
+                route_id: cmsDatabaseCourierData.route.route_id,
+                order_id: Number(button.dataset.removeDatabaseRouteOrder)
+            });
+            cmsToast('Order #' + button.dataset.removeDatabaseRouteOrder +
+                ' removed from the planning route.');
+            await cmsRefreshCourierAvailableOrders();
+        } catch (error) {
+            console.error('Could not remove the route order.', error);
+            cmsToast(error.message || 'Could not remove the order.');
+            button.disabled = false;
+        }
+    });
 
-        startRouteButton?.addEventListener('click', async event => {
-            const route = cmsDatabaseCourierData?.route;
-            if (!route || route.status !== 'planning' || route.can_start !== true) return;
-            event.currentTarget.disabled = true;
-            try {
-                await cmsAuthRequest('api/courier/route-lifecycle.php', 'POST', {
-                    action: 'start_route',
-                    route_id: Number(route.route_id)
-                });
-                cmsToast('Route #' + route.route_id + ' started.');
-                await cmsRefreshCourierAvailableOrders();
-            } catch (error) {
-                console.error('Could not start the route.', error);
-                cmsToast(error.message || 'Could not start the route.');
-                event.currentTarget.disabled = false;
-            }
-        });
+    startRouteButton?.addEventListener('click', async event => {
+        const route = cmsDatabaseCourierData?.route;
+        if (!route || route.status !== 'planning' || route.can_start !== true) return;
+        event.currentTarget.disabled = true;
+        try {
+            await cmsAuthRequest('api/courier/route-lifecycle.php', 'POST', {
+                action: 'start_route',
+                route_id: Number(route.route_id)
+            });
+            cmsToast('Route #' + route.route_id + ' started.');
+            await cmsRefreshCourierAvailableOrders();
+        } catch (error) {
+            console.error('Could not start the route.', error);
+            cmsToast(error.message || 'Could not start the route.');
+            event.currentTarget.disabled = false;
+        }
+    });
 
-        routeVehicle.addEventListener('change', async () => {
-            const selectedVehicleId = Number(routeVehicle.value);
-            const vehicle = cmsApprovedCourierVehicles.find(item =>
-                Number(item.vehicle_id) === selectedVehicleId
-            );
-            if (!vehicle) {
-                cmsToast('Select an approved vehicle belonging to your account.');
-                cmsRenderCourierDashboard();
-                return;
-            }
-
-            const route = cmsDatabaseCourierData?.route;
-            if (!route) {
-                cmsSelectedDatabaseVehicleId = selectedVehicleId;
-                cmsRenderDatabaseCourierRoute(cmsDatabaseCourierData);
-                cmsUpdatePoolSelection(cmsDatabaseCourierData);
-                return;
-            }
-            if (route.status !== 'planning') {
-                cmsToast('The vehicle cannot be changed after route execution starts.');
-                cmsRenderCourierDashboard();
-                return;
-            }
-
-            try {
-                await cmsAuthRequest('api/courier/orders.php', 'POST', {
-                    action: 'set_route_vehicle',
-                    route_id: Number(route.route_id),
-                    vehicle_id: selectedVehicleId
-                });
-                cmsSelectedDatabaseVehicleId = selectedVehicleId;
-                await cmsRefreshCourierAvailableOrders();
-                cmsToast('Route vehicle updated to ' + vehicle.license_plate + '.');
-            } catch (error) {
-                console.error('Could not update the route vehicle.', error);
-                cmsToast(error.message || 'Could not update the route vehicle.');
-                cmsRenderCourierDashboard();
-            }
-        });
-        return;
-    }
-
-    cmsRenderCourierDashboard();
-
-    routeVehicle.addEventListener('change', async () => {
-        const operations = cmsLoadCourierOperations();
-        const route = operations && cmsCurrentCourierRoute(operations);
-        const vehicle = cmsAvailableCourierVehicles().find(item => item.id === routeVehicle.value);
-        if (!operations || !route || route.status !== 'planning' || !vehicle) {
-            cmsToast('Choose an available vehicle while the route is in preparation.');
+    routeVehicle?.addEventListener('change', async () => {
+        const selectedVehicleId = Number(routeVehicle.value);
+        const vehicle = cmsApprovedCourierVehicles.find(item =>
+            Number(item.vehicle_id) === selectedVehicleId
+        );
+        if (!vehicle) {
+            cmsToast('Select an approved vehicle belonging to your account.');
             cmsRenderCourierDashboard();
             return;
         }
-        if (cmsDatabaseCurrentRouteId !== null) {
-            try {
-                const result = await cmsAuthRequest('api/courier/orders.php', 'POST', {
-                    action: 'set_route_vehicle',
-                    route_id: cmsDatabaseCurrentRouteId,
-                    vehicle_id: Number(vehicle.id)
-                });
-                route.vehicleId = vehicle.id;
-                cmsSaveCourierOperations(operations);
-                cmsRenderCourierDashboard();
-                await cmsRefreshCourierAvailableOrders();
-                cmsToast('Route vehicle updated to ' + result.vehicle.license_plate + '.');
-            } catch (error) {
-                cmsToast(error.message || 'Could not update the route vehicle.');
-                cmsRenderCourierDashboard();
-            }
-        } else {
-            route.vehicleId = vehicle.id;
-            if (cmsSaveCourierOperations(operations)) {
-                cmsRenderCourierDashboard();
-                cmsToast('Vehicle selected for the next route.');
-            }
-        }
-    });
 
-    routeOrderList.addEventListener('click', event => {
-        const button = event.target.closest('[data-remove-courier-order]');
-        if (!button) return;
-        const operations = cmsLoadCourierOperations();
-        const route = operations && cmsCurrentCourierRoute(operations);
-        const orderId = button.dataset.removeCourierOrder;
-        if (operations && cmsRemoveCourierOrderFromRoute(operations, route, orderId)) {
+        const route = cmsDatabaseCourierData?.route;
+        if (!route) {
+            cmsSelectedDatabaseVehicleId = selectedVehicleId;
+            cmsRenderDatabaseCourierRoute(cmsDatabaseCourierData);
+            cmsUpdatePoolSelection(cmsDatabaseCourierData);
+            return;
+        }
+        if (route.status !== 'planning') {
+            cmsToast('The vehicle cannot be changed after route execution starts.');
             cmsRenderCourierDashboard();
-            cmsToast('Order #' + orderId + ' returned to the pending orders list.');
-        }
-    });
-
-    pendingList.addEventListener('click', event => {
-        const productToggle = event.target.closest('[data-courier-product-toggle]');
-        if (productToggle) {
-            cmsToggleCourierProductDisclosure(pendingList, productToggle);
             return;
         }
-        const button = event.target.closest('[data-add-courier-order]');
-        if (!button) return;
-        const operations = cmsLoadCourierOperations();
-        const route = operations && cmsCurrentCourierRoute(operations);
-        if (operations && cmsAddCourierOrdersToRoute(operations, route, [button.dataset.addCourierOrder])) {
+
+        try {
+            await cmsAuthRequest('api/courier/orders.php', 'POST', {
+                action: 'set_route_vehicle',
+                route_id: Number(route.route_id),
+                vehicle_id: selectedVehicleId
+            });
+            cmsSelectedDatabaseVehicleId = selectedVehicleId;
+            await cmsRefreshCourierAvailableOrders();
+            cmsToast('Route vehicle updated to ' + vehicle.license_plate + '.');
+        } catch (error) {
+            console.error('Could not update the route vehicle.', error);
+            cmsToast(error.message || 'Could not update the route vehicle.');
             cmsRenderCourierDashboard();
-            cmsToast('Order #' + button.dataset.addCourierOrder + ' added to the route as Initiated.');
         }
-    });
-
-    document.getElementById('createCourierRoute')?.addEventListener('click', () => {
-        const operations = cmsLoadCourierOperations();
-        if (!operations || cmsCurrentCourierRoute(operations)) return;
-        if (!operations.orders.some(order => order.status === 'pending' && !order.routeId)) {
-            cmsToast('There are no pending orders available for a new route.');
-            return;
-        }
-        const routeId = 'R-' + operations.nextRouteNumber++;
-        const route = {id:routeId, status:'planning', orderIds:[], vehicleId:cmsAvailableCourierVehicles()[0].id};
-        operations.routes.push(route);
-        if (!cmsSaveCourierOperations(operations)) return;
-        cmsRenderCourierDashboard();
-        cmsToast('Route #' + routeId + ' created. Add pending orders from the list.');
-    });
-
-    document.getElementById('startCourierRoute')?.addEventListener('click', () => {
-        const operations = cmsLoadCourierOperations();
-        const route = operations && cmsCurrentCourierRoute(operations);
-        if (!operations || !route || route.status !== 'planning' || !route.orderIds.length) return;
-        const vehicle = cmsCourierVehicle(route.vehicleId);
-        const totals = cmsCourierRouteCapacity(operations, route);
-        const exceededLimits = [];
-        if (totals.weight > vehicle.maxWeightKg) {
-            exceededLimits.push('weight ' + cmsFormatCourierWeight(totals.weight) + ' kg exceeds ' +
-                vehicle.id + ' limit of ' + cmsFormatCourierWeight(vehicle.maxWeightKg) + ' kg');
-        }
-        if (totals.volume > vehicle.maxVolumeM3) {
-            exceededLimits.push('volume ' + cmsFormatCourierVolume(totals.volume) + ' m³ exceeds ' +
-                vehicle.id + ' limit of ' + cmsFormatCourierVolume(vehicle.maxVolumeM3) + ' m³');
-        }
-        if (exceededLimits.length) {
-            cmsToast('Cannot start route: ' + exceededLimits.join('; ') + '.');
-            return;
-        }
-        route.status = 'active';
-        if (!cmsSaveCourierOperations(operations)) return;
-        cmsRenderCourierDashboard();
-        cmsToast('Route started. No more orders can be added to it.');
-    });
-
-    // Keep this courier's dashboard current if another tab updates the same demo workflow.
-    const storageKey = cmsCourierOperationsStorageKey();
-    window.addEventListener('storage', event => {
-        if (event.key === storageKey) cmsRenderCourierDashboard();
     });
 }
 
@@ -3590,9 +3058,6 @@ async function cmsRefreshCourierAvailableOrders() {
             ? result.approved_vehicles
             : [];
         cmsDatabaseCourierData = result;
-        cmsDatabaseCurrentRouteId = result.current_route?.route_id
-            ? Number(result.current_route.route_id)
-            : null;
         cmsRenderCourierDashboard();
 
         document.getElementById('courierActiveRouteCount').textContent =
@@ -3668,7 +3133,6 @@ async function cmsRefreshCourierAvailableOrders() {
         if (requestId !== cmsCourierDashboardRequestId) return;
         console.error('Could not load paid Courier orders.', error);
         cmsDatabaseCourierData = null;
-        cmsDatabaseCurrentRouteId = null;
         cmsApprovedCourierVehicles = [];
         cmsLoadCourierRouteMap(
             'courierDashboardMap',
@@ -4228,26 +3692,6 @@ function cmsInitDatabaseCourierRoute() {
     });
 }
 
-/*
- * The legacy preview helpers below are retained for non-database demo pages.
- */
-function cmsCurrentCourierRouteOrder(operations, route) {
-    if (!route) return null;
-    return route.orderIds
-        .map(id => operations.orders.find(order => order.id === id))
-        .find(order => order && !['completed','cancelled'].includes(order.status)) || null;
-}
-
-function cmsClearCourierProof() {
-    const fileInput = document.getElementById('deliveryPhoto');
-    const canvas = document.getElementById('signaturePad');
-    if (fileInput) fileInput.value = '';
-    if (canvas) {
-        canvas.clearSignature?.();
-        canvas.dataset.signatureDrawn = 'false';
-    }
-}
-
 function cmsUpdateDatabaseEpodSubmitButton() {
     const panel = document.getElementById('courierEpodPanel');
     const submit = document.getElementById('courierSubmitDeliveryProof');
@@ -4292,236 +3736,6 @@ function cmsClearDatabaseCourierProof() {
     document.getElementById('signaturePad')?.clearSignature?.();
     cmsSetDatabaseEpodMessage('', false);
     cmsUpdateDatabaseEpodSubmitButton();
-}
-
-// Render the current route, its order list, and controls for its first unfinished order.
-function cmsRenderCourierRoute(operations) {
-    const activeRoute = cmsCurrentCourierRoute(operations);
-    const displayRoute = activeRoute || operations.routes[operations.routes.length - 1] || null;
-    const routeOrders = displayRoute
-        ? displayRoute.orderIds.map(id => operations.orders.find(order => order.id === id)).filter(Boolean)
-        : [];
-    const currentOrder = activeRoute?.status === 'active'
-        ? cmsCurrentCourierRouteOrder(operations, activeRoute)
-        : null;
-
-    const title = document.getElementById('courierActiveRouteTitle');
-    const stops = document.getElementById('courierRouteStops');
-    const routeStatus = document.getElementById('courierActiveRouteStatus');
-    const orderPanel = document.getElementById('activeOrderPanel');
-    const unavailable = document.getElementById('courierRouteUnavailable');
-    const proofPanel = document.getElementById('proofPanel');
-    const advance = document.getElementById('advanceStatus');
-    const cancel = document.getElementById('cancelDelivery');
-    const previousOrderId = proofPanel.dataset.currentOrderId || '';
-    const currentOrderId = currentOrder ? currentOrder.id : '';
-    if (previousOrderId && previousOrderId !== currentOrderId) cmsClearCourierProof();
-    proofPanel.dataset.currentOrderId = currentOrderId;
-
-    title.textContent = activeRoute ? 'Active Route #' + activeRoute.id : 'No active route';
-    stops.textContent = displayRoute
-        ? ['FEUP', ...routeOrders.map(order => 'Order #' + order.id)].join(' → ')
-        : 'No route selected';
-    if (activeRoute) {
-        routeStatus.textContent = activeRoute.status === 'active' ? 'Active' : 'In preparation';
-        routeStatus.className = 'cms-badge ' + (activeRoute.status === 'active' ? 'cms-badge-info' : 'cms-badge-warning');
-        routeStatus.classList.remove('d-none');
-    } else {
-        routeStatus.classList.add('d-none');
-    }
-
-    if (displayRoute) {
-        const vehicle = cmsCourierVehicle(displayRoute.vehicleId);
-        const totals = cmsCourierRouteCapacity(operations, displayRoute);
-        const assignedVehicle = document.getElementById('courierAssignedVehicle');
-        document.getElementById('courierAssignedVehicleRegistration').textContent = vehicle.id;
-        assignedVehicle.textContent = vehicle.id + ' · ' + vehicle.model;
-        document.getElementById('courierVehicleUsedWeight').textContent = cmsFormatCourierWeight(totals.weight);
-        document.getElementById('courierVehicleMaxWeight').textContent = cmsFormatCourierWeight(vehicle.maxWeightKg);
-        document.getElementById('courierVehicleUsedVolume').textContent = cmsFormatCourierVolume(totals.volume);
-        document.getElementById('courierVehicleMaxVolume').textContent = cmsFormatCourierVolume(vehicle.maxVolumeM3);
-        document.getElementById('courierVehicleWeightCapacity').style.width =
-            Math.min(100, totals.weight / vehicle.maxWeightKg * 100) + '%';
-        document.getElementById('courierVehicleVolumeCapacity').style.width =
-            Math.min(100, totals.volume / vehicle.maxVolumeM3 * 100) + '%';
-        const weightExceeded = totals.weight > vehicle.maxWeightKg;
-        const volumeExceeded = totals.volume > vehicle.maxVolumeM3;
-        const capacityNotice = document.getElementById('courierVehicleCapacityNotice');
-        capacityNotice.className = 'cms-alert mb-0 ' +
-            (weightExceeded || volumeExceeded ? 'cms-alert-danger' : 'cms-alert-success');
-        document.getElementById('courierVehicleCapacityTitle').textContent =
-            weightExceeded || volumeExceeded ? 'Vehicle capacity exceeded' : 'Vehicle capacity is suitable';
-        document.getElementById('courierVehicleCapacityDetails').textContent =
-            (weightExceeded ? 'Weight limit exceeded. ' : '') +
-            (volumeExceeded ? 'Volume limit exceeded. ' : '') +
-            'Route uses ' + cmsFormatCourierWeight(totals.weight) + ' of ' +
-            cmsFormatCourierWeight(vehicle.maxWeightKg) + ' kg and ' +
-            cmsFormatCourierVolume(totals.volume) + ' of ' +
-            cmsFormatCourierVolume(vehicle.maxVolumeM3) + ' m³.';
-    }
-
-    const routeOrderList = document.getElementById('courierRouteOrderList');
-    routeOrderList.replaceChildren();
-    if (!routeOrders.length) {
-        const empty = document.createElement('p');
-        empty.className = 'text-muted mb-0';
-        empty.textContent = 'There are no orders on this route.';
-        routeOrderList.appendChild(empty);
-    }
-    routeOrders.forEach(order => {
-        const card = document.createElement('div');
-        card.className = 'cms-order-card mb-3';
-        const header = document.createElement('div');
-        header.className = 'd-flex justify-content-between align-items-center';
-        const reference = document.createElement('strong');
-        reference.textContent = '#' + order.id;
-        header.append(reference, cmsCourierOrderBadge(order.status));
-        const detail = document.createElement('small');
-        detail.textContent = order.destination + ' · ' + order.parcels + (order.parcels === 1 ? ' parcel' : ' parcels');
-        card.append(header, detail);
-        cmsAppendCourierProductDisclosure(card, order, 'route');
-        if (order.proofFile) {
-            const proof = document.createElement('small');
-            proof.className = 'd-block text-muted';
-            proof.textContent = order.proofType === 'signature'
-                ? 'Proof: Digital signature'
-                : 'Proof file: ' + order.proofFile;
-            card.appendChild(proof);
-        }
-        routeOrderList.appendChild(card);
-    });
-
-    if (!currentOrder) {
-        orderPanel.classList.add('d-none');
-        proofPanel.classList.add('d-none');
-        unavailable.classList.remove('d-none');
-        unavailable.textContent = activeRoute
-            ? 'Start this route from the Courier Dashboard before updating its orders.'
-            : 'There is no active route. Prepare and start a route from the Courier Dashboard.';
-        return;
-    }
-
-    orderPanel.classList.remove('d-none');
-    unavailable.classList.add('d-none');
-    document.getElementById('currentOrderTitle').textContent = 'Current order #' + currentOrder.id;
-    document.getElementById('currentOrderPickup').textContent = 'FEUP';
-    document.getElementById('currentOrderDestination').textContent = currentOrder.destination;
-    document.getElementById('currentOrderAttempt').textContent = String(currentOrder.attempt || 1);
-    document.getElementById('currentOrderItems').textContent = String(currentOrder.parcels);
-    cmsRenderProductRows(document.getElementById('currentOrderProducts'), currentOrder.products);
-
-    const status = document.getElementById('orderStatus');
-    const badge = cmsCourierOrderBadge(currentOrder.status);
-    status.textContent = badge.textContent;
-    status.className = badge.className;
-    status.dataset.status = currentOrder.status;
-
-    const proofRequired = Boolean(currentOrder.proofRequired);
-    proofPanel.classList.toggle('d-none', !proofRequired);
-    advance.disabled = proofRequired;
-    advance.textContent = currentOrder.status === 'initiated'
-        ? 'Start delivery'
-        : proofRequired ? 'Proof required' : 'Request delivery proof';
-    cancel.disabled = false;
-
-    const currentStep = currentOrder.status === 'initiated' ? 0 : proofRequired ? 2 : 1;
-    const timeline = document.getElementById('courierOrderTimeline');
-    [...timeline.children].forEach((item, index) => {
-        item.classList.toggle('current', index === currentStep);
-        item.classList.toggle('upcoming', index > currentStep);
-        item.classList.toggle('done', index < currentStep);
-    });
-}
-
-// Attach persistent order controls and simulated proof submission on the Active Route page.
-function cmsInitCourierRoute() {
-    const advance = document.getElementById('advanceStatus');
-    if (!advance) return;
-    const operations = cmsLoadCourierOperations();
-    if (!operations) return;
-    cmsCloseFinishedCourierRoutes(operations);
-    cmsRenderCourierRoute(operations);
-
-    document.getElementById('courierRouteOrderList')?.addEventListener('click', event => {
-        const productToggle = event.target.closest('[data-courier-product-toggle]');
-        if (productToggle) cmsToggleCourierProductDisclosure(event.currentTarget, productToggle);
-    });
-
-    advance.addEventListener('click', () => {
-        const currentOperations = cmsLoadCourierOperations();
-        const route = currentOperations && cmsCurrentCourierRoute(currentOperations);
-        const order = route && cmsCurrentCourierRouteOrder(currentOperations, route);
-        if (!currentOperations || !route || route.status !== 'active' || !order) return;
-        if (order.status === 'initiated') {
-            order.status = 'in-progress';
-            if (!cmsSaveCourierOperations(currentOperations)) return;
-            cmsRenderCourierRoute(currentOperations);
-            cmsToast('Order #' + order.id + ' is now In Progress.');
-            return;
-        }
-        if (order.status === 'in-progress') {
-            order.proofRequired = true;
-            if (!cmsSaveCourierOperations(currentOperations)) return;
-            cmsRenderCourierRoute(currentOperations);
-            cmsToast('Choose a photo or draw a signature to complete order #' + order.id + '.');
-        }
-    });
-
-    document.getElementById('cancelDelivery')?.addEventListener('click', () => {
-        const currentOperations = cmsLoadCourierOperations();
-        const route = currentOperations && cmsCurrentCourierRoute(currentOperations);
-        const order = route && cmsCurrentCourierRouteOrder(currentOperations, route);
-        if (!currentOperations || !route || route.status !== 'active' || !order) return;
-        order.status = 'cancelled';
-        order.routeId = null;
-        route.orderIds = route.orderIds.filter(id => id !== order.id);
-        if (!route.orderIds.length) route.status = 'completed';
-        delete order.proofRequired;
-        if (!cmsSaveCourierOperations(currentOperations)) return;
-        cmsCloseFinishedCourierRoutes(currentOperations);
-        cmsClearCourierProof();
-        cmsRenderCourierRoute(currentOperations);
-        cmsToast('Order #' + order.id + ' was cancelled and returned to your order list.');
-    });
-
-    document.getElementById('submitProof')?.addEventListener('click', () => {
-        const fileInput = document.getElementById('deliveryPhoto');
-        const file = fileInput?.files?.[0];
-        const hasPhoto = Boolean(file && file.type.startsWith('image/'));
-        const canvas = document.getElementById('signaturePad');
-        const hasSignature = canvas?.dataset.signatureDrawn === 'true';
-        if (!hasPhoto && !hasSignature) {
-            cmsToast('Choose a valid photo or draw a signature before completing this order.');
-            return;
-        }
-        const currentOperations = cmsLoadCourierOperations();
-        const route = currentOperations && cmsCurrentCourierRoute(currentOperations);
-        const order = route && cmsCurrentCourierRouteOrder(currentOperations, route);
-        if (!currentOperations || !route || route.status !== 'active' || !order || !order.proofRequired) {
-            cmsToast('The active order is not ready for proof submission.');
-            return;
-        }
-        order.status = 'completed';
-        order.proofType = hasPhoto ? 'photo' : 'signature';
-        order.proofFile = hasPhoto ? file.name : 'Digital signature';
-        order.completedAt = new Date().toISOString();
-        order.completedOn = new Date().toLocaleDateString('en-GB', {day:'2-digit', month:'short'});
-        delete order.proofRequired;
-        if (!cmsSaveCourierOperations(currentOperations)) return;
-        cmsCloseFinishedCourierRoutes(currentOperations);
-        fileInput.value = '';
-        canvas?.clearSignature?.();
-        cmsRenderCourierRoute(currentOperations);
-        cmsToast('Order #' + order.id + ' completed.');
-    });
-
-    // Synchronize route details if another browser tab updates the courier's demo orders.
-    const storageKey = cmsCourierOperationsStorageKey();
-    window.addEventListener('storage', event => {
-        if (event.key !== storageKey) return;
-        const updatedOperations = cmsLoadCourierOperations();
-        if (updatedOperations) cmsRenderCourierRoute(updatedOperations);
-    });
 }
 
 // Initialize access control, account flows, counters, and page-specific preview controls.

@@ -102,6 +102,7 @@ final class EpodStorage
             }
             $extension = 'png';
         }
+        $this->assertGdImageDecodes($path, $mimeType, $width, $height);
 
         return [
             'mime_type' => $mimeType,
@@ -109,6 +110,37 @@ final class EpodStorage
             'width' => $width,
             'height' => $height,
         ];
+    }
+
+    private function assertGdImageDecodes(string $path, string $mimeType, int $width, int $height): void
+    {
+        if (!extension_loaded('gd') || !function_exists('imagecreatefromstring')) {
+            return;
+        }
+
+        $gdInfo = gd_info();
+        $supportsFormat = $mimeType === 'image/jpeg'
+            ? ($gdInfo['JPEG Support'] ?? false)
+            : ($gdInfo['PNG Support'] ?? false);
+        if (!$supportsFormat) {
+            return;
+        }
+
+        $bytes = @file_get_contents($path);
+        if (!is_string($bytes)) {
+            throw new InvalidArgumentException('The proof image could not be read for decoding.');
+        }
+        $image = @imagecreatefromstring($bytes);
+        if ($image === false) {
+            throw new InvalidArgumentException('The proof image could not be fully decoded.');
+        }
+
+        $decodedWidth = imagesx($image);
+        $decodedHeight = imagesy($image);
+        imagedestroy($image);
+        if ($decodedWidth !== $width || $decodedHeight !== $height) {
+            throw new InvalidArgumentException('The decoded proof image dimensions do not match its header.');
+        }
     }
 
     public function isValidStoredProof(string $relativePath, string $proofType): bool

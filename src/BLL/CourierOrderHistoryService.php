@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Movio\BLL;
 
+use InvalidArgumentException;
 use Movio\DAL\CourierOrderHistoryRepository;
 
 final class CourierOrderHistoryService
@@ -51,5 +52,25 @@ final class CourierOrderHistoryService
         unset($delivery);
 
         return array_values($deliveries);
+    }
+
+    public function getLastCompletedDelivery(int $courierId): ?array
+    {
+        if ($courierId < 1) {
+            throw new InvalidArgumentException('Courier identifiers must be positive integers.');
+        }
+
+        $delivery = $this->repository->getLastCompletedDelivery($courierId);
+        if ($delivery === false) {
+            return null;
+        }
+
+        return [
+            'order_id' => (int) $delivery['order_id'],
+            'route_id' => (int) $delivery['route_id'],
+            'completed_at' => (string) $delivery['completed_at'],
+            'latitude' => (float) $delivery['latitude'],
+            'longitude' => (float) $delivery['longitude'],
+        ];
     }
 }

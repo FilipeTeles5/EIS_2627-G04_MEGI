@@ -1,0 +1,163 @@
+<?php
+declare(strict_types=1);
+
+require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
+require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
+require_once dirname(__DIR__) . '/src/Services/EpodStorageException.php';
+require_once dirname(__DIR__) . '/src/Services/EpodStorage.php';
+require_once dirname(__DIR__) . '/src/BLL/CourierRouteMapService.php';
+
+if (!extension_loaded('fileinfo') || !extension_loaded('zlib')) {
+    fwrite(STDERR, "Tests require the PHP fileinfo and zlib extensions.\n");
+    exit(1);
+}
+
+$passed = 0;
+$failures = [];
+$temporaryFiles = [];
+$test = static function (string $name, callable $assertion) use (&$passed, &$failures): void {
+    try {
+        $assertion();
+        $passed++;
+        echo "PASS: {$name}\n";
+    } catch (Throwable $exception) {
+        $failures[] = $name . ': ' . $exception->getMessage();
+        fwrite(STDERR, "FAIL: {$name}: {$exception->getMessage()}\n");
+    }
+};
+$assertThrows = static function (string $expectedClass, callable $operation): void {
+    try {
+        $operation();
+    } catch (Throwable $exception) {
+        if ($exception instanceof $expectedClass) {
+            return;
+        }
+        throw $exception;
+    }
+    throw new RuntimeException('Expected ' . $expectedClass . ' to be thrown.');
+};
+$makePng = static function (int $width, int $height, callable $pixel): string {
+    $scanlines = '';
+    for ($y = 0; $y < $height; $y++) {
+        $scanlines .= "\0";
+        for ($x = 0; $x < $width; $x++) {
+            $scanlines .= pack('C4', ...$pixel($x, $y));
+        }
+    }
+
+    $chunk = static function (string $type, string $data): string {
+        return pack('N', strlen($data)) . $type . $data .
+            pack('H*', hash('crc32b', $type . $data));
+    };
+
+    return "\x89PNG\r\n\x1A\n" .
+        $chunk('IHDR', pack('NNC5', $width, $height, 8, 6, 0, 0, 0)) .
+        $chunk('IDAT', gzcompress($scanlines)) .
+        $chunk('IEND', '');
+};
+$writeTemporaryFile = static function (string $bytes) use (&$temporaryFiles): string {
+    $path = tempnam(sys_get_temp_dir(), 'movio-wp2-');
+    if ($path === false || file_put_contents($path, $bytes) === false) {
+        throw new RuntimeException('Could not create temporary test image.');
+    }
+    $temporaryFiles[] = $path;
+    return $path;
+};
+
+$vehicle = ['max_weight_kg' => 100, 'max_vol_m3' => 0.5];
+$test('weight capacity accepts values within the limit', static function () use ($vehicle): void {
+    \Movio\BLL\RoutePoolService::assertCapacityWithinVehicle($vehicle, 99.9, 0.4);
+});
+$test('weight and volume capacities accept their exact limits', static function () use ($vehicle): void {
+    \Movio\BLL\RoutePoolService::assertCapacityWithinVehicle($vehicle, 100, 0.5);
+});
+$test('weight capacity rejects values above the limit', static function () use ($assertThrows, $vehicle): void {
+    $assertThrows(OverflowException::class, static function () use ($vehicle): void {
+        \Movio\BLL\RoutePoolService::assertCapacityWithinVehicle($vehicle, 100.001, 0.4);
+    });
+});
+$test('volume capacity rejects values above the limit', static function () use ($assertThrows, $vehicle): void {
+    $assertThrows(OverflowException::class, static function () use ($vehicle): void {
+        \Movio\BLL\RoutePoolService::assertCapacityWithinVehicle($vehicle, 100, 0.501);
+    });
+});
+$orders = [
+    ['order_id' => 12, 'origin_lat' => 41.01, 'origin_long' => -8.61, 'dest_lat' => 41.04, 'dest_long' => -8.60],
+    ['order_id' => 10, 'origin_lat' => 41.00, 'origin_long' => -8.60, 'dest_lat' => 41.03, 'dest_long' => -8.59],
+    ['order_id' => 11, 'origin_lat' => 41.02, 'origin_long' => -8.62, 'dest_lat' => 41.05, 'dest_long' => -8.58],
+];
+$test('stop sequence is stable regardless of input order', static function () use ($orders): void {
+    $sequence = \Movio\BLL\CourierRouteMapService::buildStopSequence($orders);
+    $reversedSequence = \Movio\BLL\CourierRouteMapService::buildStopSequence(array_reverse($orders));
+    if ($sequence !== $reversedSequence) {
+        throw new RuntimeException('Equivalent route memberships produced different sequences.');
+    }
+});
+$test('every order pickup precedes its delivery', static function () use ($orders): void {
+    $sequence = \Movio\BLL\CourierRouteMapService::buildStopSequence($orders);
+    foreach ($orders as $order) {
+        $pickup = null;
+        $delivery = null;
+        foreach ($sequence as $index => $stop) {
+            if ($stop['order_id'] === $order['order_id'] && $stop['type'] === 'pickup') {
+                $pickup = $index;
+            }
+            if ($stop['order_id'] === $order['order_id'] && $stop['type'] === 'delivery') {
+                $delivery = $index;
+            }
+        }
+        if ($pickup === null || $delivery === null || $pickup >= $delivery) {
+            throw new RuntimeException('An order delivery was sequenced before its pickup.');
+        }
+    }
+});
+
+$storage = new \Movio\Services\EpodStorage();
+$opaquePixel = static fn(int $x, int $y): array => [255, 255, 255, 255];
+$inkPixel = static fn(int $x, int $y): array =>
+    abs($x - $y) <= 1 ? [0, 0, 0, 255] : [255, 255, 255, 255];
+$validPhotoPath = $writeTemporaryFile($makePng(2, 2, $opaquePixel));
+$validSignaturePath = $writeTemporaryFile($makePng(16, 16, $inkPixel));
+$blankSignaturePath = $writeTemporaryFile($makePng(16, 16, $opaquePixel));
+$test('valid PNG photo passes e-POD validation', static function () use ($storage, $validPhotoPath): void {
+    $image = $storage->validateImageFile($validPhotoPath, 'photo');
+    if ($image['mime_type'] !== 'image/png' || $image['extension'] !== 'png') {
+        throw new RuntimeException('The validated image metadata is incorrect.');
+    }
+});
+$test('non-empty PNG signature passes e-POD validation', static function () use ($storage, $validSignaturePath): void {
+    $storage->validateImageFile($validSignaturePath, 'signature');
+});
+$test('blank signature is rejected', static function () use ($assertThrows, $storage, $blankSignaturePath): void {
+    $assertThrows(InvalidArgumentException::class, static function () use ($storage, $blankSignaturePath): void {
+        $storage->validateImageFile($blankSignaturePath, 'signature');
+    });
+});
+$test('truncated PNG is rejected', static function () use (
+    $assertThrows,
+    $storage,
+    $validPhotoPath,
+    $writeTemporaryFile
+): void {
+    $truncatedPath = $writeTemporaryFile(substr((string) file_get_contents($validPhotoPath), 0, 20));
+    $assertThrows(InvalidArgumentException::class, static function () use ($storage, $truncatedPath): void {
+        $storage->validateImageFile($truncatedPath, 'photo');
+    });
+});
+$test('image larger than 5 MB is rejected before decoding', static function () use ($assertThrows, $storage, $writeTemporaryFile): void {
+    $oversizedPath = $writeTemporaryFile(str_repeat('x', 5 * 1024 * 1024 + 1));
+    $assertThrows(InvalidArgumentException::class, static function () use ($storage, $oversizedPath): void {
+        $storage->validateImageFile($oversizedPath, 'photo');
+    });
+});
+
+foreach ($temporaryFiles as $temporaryFile) {
+    if (is_file($temporaryFile) && !@unlink($temporaryFile)) {
+        $failures[] = 'Could not remove temporary test file: ' . $temporaryFile;
+    }
+}
+
+echo sprintf("\n%d tests passed; %d failed.\n", $passed, count($failures));
+if ($failures !== []) {
+    exit(1);
+}

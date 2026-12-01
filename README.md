@@ -15,7 +15,7 @@ Movio brings customers, couriers and delivery teams together to manage the deliv
 
 Login and registration use the PHP API and the MySQL/MariaDB `users` table. PHP keeps the authenticated `user_id` and `role` in a server-side session; the browser's `sessionStorage` only caches display details. Staff applications are saved with `approved_status = 'pending'`; an Admin can review them in **Users and staff**. Pending and rejected accounts cannot sign in.
 
-To try the account flow, import the schema and seed, sign in with the demo Admin account below, and open **Users and staff** to review Staff applications. The Profile page loads the signed-in account and saves its name, username, phone and optional Portuguese NIF to the database; email and role remain read-only, and the NIF is not copied to browser storage. Submitting `client-order.html` creates an order and its products through the PHP API, then starts the MockGateway checkout. The Client dashboard and **My Orders** load the signed-in Client's orders and latest payment statuses from the database. The Admin dashboard loads order, route and payment summaries; its account counts and pricing are also database-backed. Courier route planning, lifecycle actions, e-POD capture and OSRM route maps use the database. Vehicle registration, document uploads and Staff workflows remain browser demonstrations. If checkout cannot be started, the order remains pending and can be retried from **My Orders**. Client-side page checks are for navigation only—the PHP APIs enforce roles for backend operations.
+To try the account flow, import the schema and seed, sign in with the demo Admin account below, and open **Users and staff** to review Staff applications. The Profile page loads the signed-in account and saves its name, username, phone and optional Portuguese NIF to the database; email and role remain read-only, and the NIF is not copied to browser storage. Submitting `client-order.html` creates an order and its products through the PHP API, then starts the MockGateway checkout. The Client dashboard and **My Orders** load the signed-in Client's orders and latest payment statuses from the database. The Admin dashboard loads order, route and payment summaries; its account counts and pricing are also database-backed. Courier vehicle registration, route planning, lifecycle actions, e-POD capture and OSRM route maps use the PHP/MySQL backend. Vehicle document uploads and Staff workflows remain browser demonstrations. If checkout cannot be started, the order remains pending and can be retried from **My Orders**. Client-side page checks are for navigation only—the PHP APIs enforce roles for backend operations.
 
 The public tracking page accepts the sample order references `1042`, `1031` and `1028`. It displays recorded example details only; it does not query live shipments or a backend. Other references return a not-found message.
 
@@ -44,6 +44,30 @@ The seed accounts use fictional names, reserved `.test` email addresses, masked 
 Courier order listings must use the `courier_available_orders` view (or apply its confirmed-payment condition) so pending or failed payments never expose an order to a courier. `GET api/courier/orders.php` lists eligible orders for the signed-in Courier; `POST` with an `order_id` assigns one transactionally to the Courier's planning route, creating one with the first approved vehicle when needed. Assignment is blocked during an active route and checked against vehicle capacity. `POST api/pricing/quote.php` accepts pickup/delivery coordinates and product weights/volumes and returns a quote using the PDF formula: `Fee_base + (OSRM distance in km × Rate_km) + (max(total actual kg, total volume in m³ × 200) × Rate_kg)`. The seed rates match the PDF example; order totals and payment amounts are sample records.
 
 Serve the site through XAMPP Apache (or another PHP server) to use the live quote on `client-order.html`; opening the HTML directly with `file://` cannot call the PHP endpoint. PHP's cURL extension is required for OSRM routing. Set `OSRM_BASE_URL` to override the default public OSRM endpoint.
+
+### PHP requirements
+
+The backend requires **PHP 8.1 or newer**. Configure these extensions in the PHP runtime used by Apache:
+
+- Required: `pdo_mysql` for MySQL/MariaDB, `curl` for OSRM and MockGateway requests, `fileinfo` and `zlib` for e-POD image validation.
+- Recommended: `gd` with JPEG and PNG support. When available, e-POD validation fully decodes supported images and confirms their decoded dimensions. GD is optional: without it, PNGs still undergo chunk, CRC and decompressed-scanline validation, while JPEGs are checked by MIME type, dimensions and file markers but are not fully pixel-decoded.
+- Enable PHP `file_uploads`; use `upload_max_filesize=5M` and `post_max_size=6M` for e-POD uploads.
+
+The project has no Composer or test-framework dependency. Run its database-independent PHP CLI checks from the repository root with:
+
+```powershell
+& "C:\xampp\php\php.exe" tests\php-cli.php
+```
+
+The checks cover weight/volume capacity limits, stable route-stop ordering and pickup-before-delivery, PNG validation, blank-signature rejection and the e-POD upload-size limit. They use temporary files only and do not connect to or alter MySQL. The test runner requires `fileinfo` and `zlib`; it does not require GD.
+
+### WP2 scope and integration status
+
+Implemented WP2 functionality includes vehicle-type capacity checks, approved-vehicle selection, paid-order pooling/removal, OSRM multi-stop maps, transactional route and order transitions, persisted photo/signature e-POD, completed-delivery history and a reusable backend lookup for a Courier's latest completed delivery across routes. The latest-delivery lookup is an internal BLL/DAL operation, not a public endpoint; it returns no data when there is no completed delivery.
+
+Mutating route/order operations require an approved Courier and an approved, owned vehicle where applicable. If a Courier becomes unapproved while an active route exists, route progress can still be read by its authenticated owner, but mutations are rejected. The appropriate operational policy for resolving that active route is intentionally unspecified and needs agreement with the WP3 owner; this implementation does not invent a reassignment or completion path.
+
+WP3 dispatch proposals/acceptance and WP4 actual-weight/re-weighing and Return-to-Origin (RTO) state are not implemented or assumed by WP2. The relevant integration points are the eligible-order query and route-pooling assignment for WP3, and pickup capacity/payment checks plus delivery/finish blockers for WP4. Agree on persisted fields and transition contracts with those owners before adding behavior. Until then, unresolved cancellations conservatively block normal route completion.
 
 ## Multi-stop Courier route maps
 
@@ -385,7 +409,7 @@ SetEnv EPOD_STORAGE_DIR "C:/xampp/private/movio-epods"
 
 Keep the directory outside `htdocs`; the API rejects a configured directory inside `DOCUMENT_ROOT`. Grant the Apache service identity read/write/modify access to the private directory and limit access for other Windows accounts. On Linux, create the directory with restrictive permissions (the application requests mode `0700` for a new directory and `0600` for stored files). Enable PHP `file_uploads`, `fileinfo`, `zlib` and `pdo_mysql`; set `upload_max_filesize=5M` and `post_max_size=6M` in the PHP configuration used by Apache, then restart it. The application rejects empty files, files above 5 MB, images wider/taller than 4096 pixels or above 8 megapixels, mismatched MIME/image formats, and unsupported proof types. Photos accept JPEG or PNG; signatures accept PNG only. Signature PNG data is decoded and must contain enough visible non-white strokes to distinguish it from a blank canvas. This content check does not verify the recipient's identity or the legal authenticity of a signature.
 
-PNG validation checks chunk CRCs, decompressed scanline length and filter bytes. JPEG validation currently checks Fileinfo MIME, image dimensions and SOI/EOI markers; the local XAMPP PHP build has no GD or Imagick decoder for full JPEG pixel decoding. Enable a server-side image decoder and add full JPEG decoding before treating this validation as sufficient for a high-assurance production deployment.
+PNG validation checks chunk CRCs, decompressed scanline length and filter bytes. When GD is installed and supports the uploaded format, the validator also decodes the complete image and confirms its dimensions. GD is recommended for every development and deployment environment but is not made mandatory by this project. Without GD, JPEG validation checks Fileinfo MIME, dimensions and SOI/EOI markers rather than fully decoding JPEG pixels; consider requiring a decoder for a high-assurance production deployment.
 
 The authenticated Courier endpoint is `POST api/courier/epod.php` with `multipart/form-data`:
 

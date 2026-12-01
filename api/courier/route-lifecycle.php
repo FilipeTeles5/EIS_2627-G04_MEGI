@@ -5,16 +5,13 @@ require_once dirname(__DIR__) . '/bootstrap.php';
 
 use Movio\BLL\CourierRouteLifecycleService;
 use Movio\BLL\CourierRouteMapService;
-use Movio\BLL\RoutePoolService;
 use Movio\DAL\CourierRouteLifecycleRepository;
 use Movio\DAL\CourierRouteMapRepository;
-use Movio\DAL\RoutePoolRepository;
 use Movio\Services\EpodStorage;
 use Movio\Services\OsrmRouteDistance;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierRouteLifecycleRepository.php';
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierRouteMapRepository.php';
-require_once dirname(__DIR__, 2) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteLifecycleService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteMapService.php';
@@ -76,7 +73,6 @@ try {
     $pdo = movioDatabase();
     $service = new CourierRouteLifecycleService(
         new CourierRouteLifecycleRepository($pdo),
-        new RoutePoolService(new RoutePoolRepository($pdo)),
         new EpodStorage()
     );
     $pdo->beginTransaction();

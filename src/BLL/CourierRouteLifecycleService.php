@@ -12,16 +12,13 @@ use RuntimeException;
 final class CourierRouteLifecycleService
 {
     private CourierRouteLifecycleRepository $repository;
-    private RoutePoolService $routePool;
     private EpodStorage $epodStorage;
 
     public function __construct(
         CourierRouteLifecycleRepository $repository,
-        RoutePoolService $routePool,
         EpodStorage $epodStorage
     ) {
         $this->repository = $repository;
-        $this->routePool = $routePool;
         $this->epodStorage = $epodStorage;
     }
 
@@ -154,7 +151,7 @@ final class CourierRouteLifecycleService
         }
 
         $capacity = $this->repository->getRouteCapacityForUpdate($routeId);
-        $this->routePool->assertCapacityWithinVehicle(
+        RoutePoolService::assertCapacityWithinVehicle(
             $route,
             $capacity['weight_kg'],
             $capacity['volume_m3']
@@ -270,7 +267,7 @@ final class CourierRouteLifecycleService
             throw new DomainException('The order must have a confirmed payment and no pending payment.');
         }
         $capacity = $this->repository->getRouteCapacityForUpdate($routeId);
-        $this->routePool->assertCapacityWithinVehicle(
+        RoutePoolService::assertCapacityWithinVehicle(
             $route,
             $capacity['weight_kg'],
             $capacity['volume_m3']

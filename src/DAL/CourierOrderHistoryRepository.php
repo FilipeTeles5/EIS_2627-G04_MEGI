@@ -38,4 +38,25 @@ final class CourierOrderHistoryRepository
         ]);
         return $statement->fetchAll();
     }
+
+    public function getLastCompletedDelivery(int $courierId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT completed.order_id, completed.route_id, completed.completed_at,
+                    completed.dest_lat AS latitude, completed.dest_long AS longitude
+             FROM orders AS completed
+             INNER JOIN routes AS assigned_route
+                 ON assigned_route.route_id = completed.route_id
+             WHERE assigned_route.courier_id = :courier_id
+               AND completed.status = :status
+               AND completed.completed_at IS NOT NULL
+             ORDER BY completed.completed_at DESC, completed.order_id DESC
+             LIMIT 1'
+        );
+        $statement->execute([
+            'courier_id' => $courierId,
+            'status' => 'completed',
+        ]);
+        return $statement->fetch();
+    }
 }
