@@ -41,7 +41,7 @@ The seed password is public and must only be used with the illustrative local da
 
 The seed accounts use fictional names, reserved `.test` email addresses, masked phone numbers and no NIFs. Vehicle registrations and proof-file paths are placeholders, not real documents or identifiers.
 
-Courier access is limited to the Courier's own vehicles, routes and orders already assigned to those routes. The unassigned paid-order queue is not returned by `GET api/courier/orders.php`; Courier requests to claim unassigned orders are rejected with HTTP 403 before any write. The existing route-pooling service remains in the codebase, but it is not exposed as a Courier assignment endpoint; WP3 must define an authorized dispatch role and proposal/assignment flow. `POST api/pricing/quote.php` accepts pickup/delivery coordinates and product weights/volumes and returns a quote using the PDF formula: `Fee_base + (OSRM distance in km × Rate_km) + (max(total actual kg, total volume in m³ × 200) × Rate_kg)`. The seed rates match the PDF example; order totals and payment amounts are sample records.
+Courier access is limited to the Courier's own vehicles, routes and orders already assigned to those routes. The unassigned paid-order queue is not returned by `GET api/courier/orders.php`; Courier requests to claim unassigned orders are rejected with HTTP 403 before any write. WP3 now has internal delivery-proposal persistence and state logic, but no dispatch API, authorized dispatch role or Courier interface; unassigned orders remain unavailable to Couriers. `POST api/pricing/quote.php` accepts pickup/delivery coordinates and product weights/volumes and returns a quote using the PDF formula: `Fee_base + (OSRM distance in km × Rate_km) + (max(total actual kg, total volume in m³ × 200) × Rate_kg)`. The seed rates match the PDF example; order totals and payment amounts are sample records.
 
 Serve the site through XAMPP Apache (or another PHP server) to use the live quote on `client-order.html`; opening the HTML directly with `file://` cannot call the PHP endpoint. Apache must have `mod_rewrite` enabled and allow `.htaccess` overrides for the private-page session and role check. PHP's cURL extension is required for OSRM routing. Set `OSRM_BASE_URL` to override the default public OSRM endpoint.
 
@@ -67,7 +67,7 @@ Implemented WP2 functionality includes vehicle-type capacity checks, approved-ve
 
 Mutating route/order operations require an approved Courier and an approved, owned vehicle where applicable. If a Courier becomes unapproved while an active route exists, route progress can still be read by its authenticated owner, but mutations are rejected. The appropriate operational policy for resolving that active route is intentionally unspecified and needs agreement with the WP3 owner; this implementation does not invent a reassignment or completion path.
 
-WP3 dispatch proposals/acceptance and WP4 actual-weight/re-weighing and Return-to-Origin (RTO) state are not implemented or assumed by WP2. The eligible-order query and route-pooling service are integration points for a future authorized dispatch flow; agree on roles, persisted fields and transition contracts before exposing them. Pickup capacity/payment checks plus delivery/finish blockers are the WP4 integration points. Until then, unresolved cancellations conservatively block normal route completion.
+WP3 proposal persistence is implemented as an internal BLL/DAL service; the API, dispatch role, proximity algorithm and route assignment after acceptance are not implemented. The eligible-order query and route-pooling service remain integration points for the next dispatch phase. WP4 actual-weight/re-weighing and Return-to-Origin (RTO) state are not implemented. Pickup capacity/payment checks plus delivery/finish blockers are the WP4 integration points. Until then, unresolved cancellations conservatively block normal route completion.
 
 ## Multi-stop Courier route maps
 
@@ -182,6 +182,8 @@ In the gateway builder, use `http://127.0.0.1/movio/client-orders.html` as the r
 MockGateway gateways and their transactions belong to the account that created them; GitHub access does not grant MockGateway access. Shared workspaces are not currently available, and sharing an account login is the platform's only sharing option, which it discourages. For group work, each teammate and the professor should create their own test gateway using the same schema and response templates above, then set their own local slug and API key. The code and gateway contract are shared in this repository; credentials are not. See the [MockGateway FAQ](https://mockgateway.com/faq).
 
 If you imported `database/schema.sql` before the `checkout_url` field was added to payments, run `database/migrations/001_add_payment_checkout_url.sql` once. Fresh installations should import only the current schema and seed files.
+
+Existing databases must also run `database/migrations/003_create_delivery_proposals.sql` once to add the WP3 proposal table. Fresh installations receive the table from `database/schema.sql`.
 
 ## Vehicle-type capacity migration
 
@@ -366,7 +368,7 @@ FROM epods
 WHERE order_id = 1043;
 ```
 
-There are currently no WP3 dispatch/proposal tables or WP4 RTO/re-weighting contract in this repository. Unresolved `cancelled` orders conservatively block progress/finish; pending payment attempts block pickup, completion and route finish. When WP4 introduces persisted RTO state or actual-weight fields, its contract must be integrated into pickup, delivery and finish validation before enabling those workflows. No route-stop table or schema change is necessary for the current model; if later work permits active membership/coordinates to change, introduce a versioned persisted stop sequence with a backfill from each route's existing orders before enabling such changes.
+WP3 proposals are stored in `delivery_proposals`; WP4 RTO/re-weighting is not implemented. Unresolved `cancelled` orders conservatively block progress/finish; pending payment attempts block pickup, completion and route finish. When WP4 introduces persisted RTO state or actual-weight fields, its contract must be integrated into pickup, delivery and finish validation before enabling those workflows. No route-stop table or schema change is necessary for the current model; if later work permits active membership/coordinates to change, introduce a versioned persisted stop sequence with a backfill from each route's existing orders before enabling such changes.
 
 ## Electronic proof of delivery (e-POD)
 
@@ -459,4 +461,29 @@ WHERE route_id = 123;
 
 Check that `file_path` is a generated filename rather than an absolute path, and that the same filename exists only in the private storage directory. Use invalid MIME data, a blank signature, an oversized image, an order owned by another Courier, an out-of-sequence delivery, and a duplicate upload to verify errors do not change the order status or add a second history entry. After all orders have valid proofs, **Finish route** becomes available; finish it and verify the route status is `completed`, all order associations and status history remain, and the Courier dashboard shows the updated counts. Do not manually insert proof rows or perform successful-completion tests against seeded active routes.
 
-WP3 dispatch/proposals and WP4 RTO/re-weighting are not implemented in the current repository. Cancelled or return-unresolved orders continue to block normal delivery progression and route finish. When WP4 adds persisted RTO/actual-weight rules, its contract must be integrated into the upload-and-complete validation before those cases are enabled.
+WP3 delivery-proposal persistence is implemented, but dispatch authorization, proximity allocation and route assignment after acceptance remain future work. WP4 RTO/re-weighting is not implemented. Cancelled or return-unresolved orders continue to block normal delivery progression and route finish. When WP4 adds persisted RTO/actual-weight rules, its contract must be integrated into the upload-and-complete validation before those cases are enabled.
+
+## WP3 delivery proposal persistence
+
+`delivery_proposals` records each proposal's order, Courier, creation time, generated expiry time and state (`pending`, `accepted`, `rejected` or `expired`). It has foreign keys to `orders.order_id` and `users.user_id`; the BLL only creates proposals for approved Couriers and orders with confirmed payment that are still pending and unassigned. Payment and route information are validated from the existing tables and are not duplicated in the proposal row.
+
+The database calculates `expires_at` as exactly 60 seconds after `created_at`. A stored generated pending marker and unique `(order_id, pending_marker)` index allow only one pending proposal for an order while retaining any number of accepted, rejected or expired proposals. The BLL expires overdue proposals when reading or changing proposal state, returns the unique Courier IDs already contacted for an order, and permits another proposal after rejection or expiry. Once accepted, no further proposal is created for that order. Acceptance only records `accepted`: the order remains pending and unassigned until a later dispatch phase performs assignment.
+
+For an existing database created before this table existed, in phpMyAdmin select `movio`, open **SQL**, and execute the complete `database/migrations/003_create_delivery_proposals.sql` file once. Skip the migration if `delivery_proposals` already exists; fresh installations receive the table from `database/schema.sql`. Confirm the table and constraints with:
+
+```sql
+SHOW CREATE TABLE delivery_proposals;
+SELECT TABLE_NAME, COLUMN_NAME, CONSTRAINT_NAME, REFERENCED_TABLE_NAME, REFERENCED_COLUMN_NAME
+FROM information_schema.KEY_COLUMN_USAGE
+WHERE TABLE_SCHEMA = 'movio'
+  AND TABLE_NAME = 'delivery_proposals'
+ORDER BY CONSTRAINT_NAME;
+```
+
+The state logic is in `src/BLL/DeliveryProposalService.php`; prepared PDO statements and row locking are in `src/DAL/DeliveryProposalRepository.php`. No public endpoint or Courier UI is added in this phase. Run the database-backed check after applying the migration:
+
+```powershell
+& "C:\xampp\php\php.exe" tests\wp3-delivery-proposals-db.php
+```
+
+The test uses an existing paid, pending, unassigned order and two approved Couriers, checks expiry and sequential states, and rolls back every inserted or updated row. It does not assign or otherwise change the order.
