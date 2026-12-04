@@ -50,6 +50,7 @@
   <div class="container">
     <div class="cms-panel cms-login-card p-4 p-md-5">
       <div class="text-center mb-4"><h6 class="text-primary text-uppercase font-weight-bold">Account access</h6><h2>Sign in to Movio</h2></div>
+      <p id="loginAccessNotice" class="cms-alert cms-alert-warning d-none" role="alert">Your current account does not have access to that service. Sign in with an account that has the required role.</p>
       <!-- Sign-in form for a database-backed Movio account. -->
       <form id="loginForm" novalidate>
         <div class="form-group"><label for="loginEmail">Email</label><input id="loginEmail" name="email" autocomplete="username" required type="email" class="form-control p-4" placeholder="name@example.com"><div class="invalid-feedback">Enter a valid email address.</div></div>
@@ -102,6 +103,6 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js"></script>
+<script src="js/cms.js?role-access=20261204-v1"></script>
 </body>
 </html>

@@ -2331,6 +2331,8 @@ function cmsShowRegisterMessage(message) {
 // Restore the identity from the PHP session before applying page-level navigation.
 async function cmsInitRoleAccess() {
     const page = cmsPageName();
+    const loginAccessDenied = page === 'login.html' &&
+        new URLSearchParams(window.location.search).get('access') === 'denied';
     let role = null;
     try {
         const response = await cmsAuthRequest('api/auth/session.php', 'GET');
@@ -2352,8 +2354,13 @@ async function cmsInitRoleAccess() {
         cmsRoles[key].pages.includes(page)
     );
 
-    if (protectedRole && (!role || role !== protectedRole)) {
+    if (protectedRole && !role) {
         window.location.replace('login.html');
+        return false;
+    }
+
+    if (protectedRole && role !== protectedRole) {
+        window.location.replace('login.html?access=denied');
         return false;
     }
 
@@ -2367,9 +2374,13 @@ async function cmsInitRoleAccess() {
         return false;
     }
 
-    if ((page === 'login.html' || page === 'register.html') && role) {
+    if ((page === 'login.html' || page === 'register.html') && role && !loginAccessDenied) {
         window.location.replace(cmsRoleHome(role));
         return false;
+    }
+
+    if (loginAccessDenied) {
+        document.getElementById('loginAccessNotice')?.classList.remove('d-none');
     }
 
     document.querySelectorAll('[data-demo-logout]').forEach(button => {
@@ -2428,17 +2439,6 @@ async function cmsInitRoleAccess() {
             link.innerHTML = 'My workspace<i class="fa fa-arrow-right ml-2"></i>';
         }
     });
-
-    if (role) {
-        document.querySelectorAll('[data-role-content]').forEach(card => {
-            const visible = card.dataset.roleContent === role;
-            card.classList.toggle('d-none', !visible);
-            if (visible) {
-                const link = card.querySelector('a');
-                if (link) link.href = cmsRoleHome(role);
-            }
-        });
-    }
 
     window.addEventListener('storage', event => {
         if (event.key !== cmsProfilesKey || !role) return;

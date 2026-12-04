@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
+require_once dirname(__DIR__) . '/src/DAL/AuthRepository.php';
+require_once dirname(__DIR__) . '/src/BLL/AuthService.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorage.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierRouteMapService.php';
@@ -25,6 +27,67 @@ $test = static function (string $name, callable $assertion) use (&$passed, &$fai
         fwrite(STDERR, "FAIL: {$name}: {$exception->getMessage()}\n");
     }
 };
+
+class MovioTestAuthRepository extends \Movio\DAL\AuthRepository
+{
+    public array|false $account = false;
+    public string $savedPasswordHash = '';
+
+    public function __construct()
+    {
+    }
+
+    public function findByEmail(string $email): array|false
+    {
+        return $this->account;
+    }
+
+    public function createAccount(array $account, string $passwordHash): int
+    {
+        $this->savedPasswordHash = $passwordHash;
+        $this->account = $account + [
+            'user_id' => 42,
+            'password_hash' => $passwordHash,
+        ];
+        return 42;
+    }
+}
+
+$authRepository = new MovioTestAuthRepository();
+$authService = new \Movio\BLL\AuthService($authRepository);
+$test('registration stores a password hash and returns no password', static function () use (
+    $authRepository,
+    $authService
+): void {
+    $user = $authService->register([
+        'username' => 'cms-test',
+        'email' => 'cms-test@example.test',
+        'name' => 'CMS Test',
+        'phone' => '123456789',
+        'nif' => '245118321',
+        'role' => 'client',
+        'approved_status' => 'approved',
+        'review_comment' => null,
+    ], 'TestPassword123');
+    if (
+        $authRepository->savedPasswordHash === 'TestPassword123' ||
+        !password_verify('TestPassword123', $authRepository->savedPasswordHash) ||
+        array_key_exists('password_hash', $user)
+    ) {
+        throw new RuntimeException('Registration did not safely hash or omit the password.');
+    }
+});
+$test('login verifies the password hash', static function () use ($authRepository, $authService): void {
+    $user = $authService->authenticate('cms-test@example.test', 'TestPassword123');
+    if ($user === false || $user['user_id'] !== 42 || array_key_exists('password_hash', $user)) {
+        throw new RuntimeException('Valid credentials did not return a safe account.');
+    }
+});
+$test('login rejects an incorrect password', static function () use ($authService): void {
+    if ($authService->authenticate('cms-test@example.test', 'incorrect') !== false) {
+        throw new RuntimeException('An incorrect password was accepted.');
+    }
+});
 $assertThrows = static function (string $expectedClass, callable $operation): void {
     try {
         $operation();

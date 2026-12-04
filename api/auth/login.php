@@ -3,6 +3,12 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
+use Movio\BLL\AuthService;
+use Movio\DAL\AuthRepository;
+
+require_once dirname(__DIR__, 2) . '/src/DAL/AuthRepository.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/AuthService.php';
+
 // Verify credentials, enforce account approval, and establish the PHP session.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     header('Allow: POST');
@@ -23,14 +29,8 @@ if (!filter_var($email, FILTER_VALIDATE_EMAIL) || $password === '' || strlen($pa
 
 try {
     $pdo = movioDatabase();
-    $statement = $pdo->prepare(
-        'SELECT user_id, username, password_hash, email, name, role, approved_status
-         FROM users
-         WHERE email = :email'
-    );
-    $statement->execute(['email' => $email]);
-    $user = $statement->fetch();
-    if ($user === false || !password_verify($password, $user['password_hash'])) {
+    $user = (new AuthService(new AuthRepository($pdo)))->authenticate($email, $password);
+    if ($user === false) {
         movioRespond(401, ['error' => 'The email or password is incorrect.']);
     }
 
@@ -50,7 +50,7 @@ try {
 
     movioRespond(200, [
         'user' => [
-            'user_id' => (int) $user['user_id'],
+            'user_id' => $user['user_id'],
             'username' => $user['username'],
             'name' => $user['name'],
             'email' => $user['email'],

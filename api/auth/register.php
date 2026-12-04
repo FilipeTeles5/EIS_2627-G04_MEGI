@@ -3,6 +3,12 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
+use Movio\BLL\AuthService;
+use Movio\DAL\AuthRepository;
+
+require_once dirname(__DIR__, 2) . '/src/DAL/AuthRepository.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/AuthService.php';
+
 // Validate and create a Client/Courier account or a pending Staff application.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     header('Allow: POST');
@@ -60,22 +66,11 @@ if (str_contains($password, "\0")) {
 
 $approvedStatus = $role === 'staff' ? 'pending' : 'approved';
 $reviewComment = $role === 'staff' ? 'Application awaiting review.' : null;
-$passwordHash = password_hash($password, PASSWORD_DEFAULT);
-if (!is_string($passwordHash)) {
-    movioRespond(500, ['error' => 'Could not secure the account password.']);
-}
 
 try {
     $pdo = movioDatabase();
-    $statement = $pdo->prepare(
-        'INSERT INTO users
-            (username, password_hash, email, name, phone, nif, role, approved_status, review_comment)
-         VALUES
-            (:username, :password_hash, :email, :name, :phone, :nif, :role, :approved_status, :review_comment)'
-    );
-    $statement->execute([
+    $user = (new AuthService(new AuthRepository($pdo)))->register([
         'username' => $username,
-        'password_hash' => $passwordHash,
         'email' => $email,
         'name' => $name,
         'phone' => $phone,
@@ -83,15 +78,7 @@ try {
         'role' => $role,
         'approved_status' => $approvedStatus,
         'review_comment' => $reviewComment,
-    ]);
-
-    $user = [
-        'user_id' => (int) $pdo->lastInsertId(),
-        'username' => $username,
-        'name' => $name,
-        'email' => $email,
-        'role' => $role,
-    ];
+    ], $password);
 
     if ($role === 'staff') {
         movioRespond(202, [
@@ -109,4 +96,7 @@ try {
 
     error_log($exception->getMessage());
     movioRespond(500, ['error' => 'Could not create the account.']);
+} catch (RuntimeException $exception) {
+    error_log($exception->getMessage());
+    movioRespond(500, ['error' => 'Could not secure the account password.']);
 }

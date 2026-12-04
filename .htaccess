@@ -1,0 +1,2 @@
+RewriteEngine On
+RewriteRule ^(client(?:-order|-orders)?|courier(?:-route|-vehicles)?|staff(?:-approvals|-notifications)?|admin(?:-users)?|profile|workspace)\.html$ api/private-page.php?page=$1.html [END,QSA]
