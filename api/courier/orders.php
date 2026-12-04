@@ -9,6 +9,7 @@ use Movio\BLL\RoutePoolService;
 use Movio\DAL\CourierOrderHistoryRepository;
 use Movio\DAL\CourierVehicleRepository;
 use Movio\DAL\RoutePoolRepository;
+use Movio\Services\VehicleDocumentStorage;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierOrderHistoryRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierOrderHistoryService.php';
@@ -16,6 +17,7 @@ require_once dirname(__DIR__, 2) . '/src/DAL/CourierVehicleRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierVehicleService.php';
 require_once dirname(__DIR__, 2) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
+require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
 
 // Return this Courier's route data/history and update only routes the Courier owns.
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
@@ -28,33 +30,15 @@ $courierId = movioRequireRole('courier');
 function movioCourierVehicle(
     PDO $pdo,
     int $courierId,
-    ?int $vehicleId = null,
-    bool $forUpdate = false
+    VehicleDocumentStorage $documentStorage,
+    ?int $vehicleId = null
 ): array|false
 {
-    // Find an approved vehicle belonging to this Courier, optionally locking it for assignment.
-    $sql = 'SELECT vehicles.vehicle_id, vehicles.model, vehicles.license_plate,
-                   vehicles.approval_status,
-                   vehicle_types.type_name,
-                   vehicle_types.max_weight_kg AS max_weight_kg,
-                   vehicle_types.max_vol_m3 AS max_vol_m3
-            FROM vehicles
-            INNER JOIN vehicle_types
-                ON vehicle_types.type_id = vehicles.type_id
-            WHERE vehicles.courier_id = :courier_id
-              AND vehicles.approval_status = :approval_status';
-    $parameters = ['courier_id' => $courierId, 'approval_status' => 'approved'];
+    $service = new CourierVehicleService(new CourierVehicleRepository($pdo), $documentStorage);
     if ($vehicleId !== null) {
-        $sql .= ' AND vehicles.vehicle_id = :vehicle_id';
-        $parameters['vehicle_id'] = $vehicleId;
+        return $service->getApprovedVehicle($courierId, $vehicleId);
     }
-    $sql .= ' ORDER BY vehicle_id LIMIT 1';
-    if ($forUpdate) {
-        $sql .= ' FOR UPDATE';
-    }
-    $statement = $pdo->prepare($sql);
-    $statement->execute($parameters);
-    return $statement->fetch();
+    return $service->getApprovedVehicles($courierId)[0] ?? false;
 }
 
 try {
@@ -100,26 +84,21 @@ try {
             $currentRouteOrderCount = (int) $routeOrderCountStatement->fetchColumn();
         }
 
-        $vehicleCountStatement = $pdo->prepare(
-            'SELECT COUNT(*) FROM vehicles
-             WHERE courier_id = :courier_id AND approval_status = :approval_status'
-        );
-        $vehicleCountStatement->execute([
-            'courier_id' => $courierId,
-            'approval_status' => 'approved',
-        ]);
-        $approvedVehicleCount = (int) $vehicleCountStatement->fetchColumn();
-
         $completedOrders = (new CourierOrderHistoryService(
             new CourierOrderHistoryRepository($pdo)
         ))->getCompletedDeliveries($courierId);
         $completedOrderCount = count($completedOrders);
 
-        $vehicle = $currentRoute !== null
-            ? movioCourierVehicle($pdo, $courierId, (int) $currentRoute['vehicle_id'])
-            : movioCourierVehicle($pdo, $courierId);
-        $vehicleService = new CourierVehicleService(new CourierVehicleRepository($pdo));
+        $documentStorage = new VehicleDocumentStorage();
+        $vehicleService = new CourierVehicleService(
+            new CourierVehicleRepository($pdo),
+            $documentStorage
+        );
         $approvedVehicles = $vehicleService->getApprovedVehicles($courierId);
+        $approvedVehicleCount = count($approvedVehicles);
+        $vehicle = $currentRoute !== null
+            ? movioCourierVehicle($pdo, $courierId, $documentStorage, (int) $currentRoute['vehicle_id'])
+            : ($approvedVehicles[0] ?? false);
         $orders = [];
 
         $routeDetails = null;
@@ -266,7 +245,10 @@ try {
         }
 
         $pdo->beginTransaction();
-        $poolService = new RoutePoolService(new RoutePoolRepository($pdo));
+        $poolService = new RoutePoolService(
+            new RoutePoolRepository($pdo),
+            new VehicleDocumentStorage()
+        );
         try {
             $poolService->requireApprovedCourier($courierId);
         } catch (DomainException $exception) {
@@ -291,7 +273,10 @@ try {
             movioRespond(409, ['error' => 'The vehicle cannot be changed after route execution starts.']);
         }
 
-        $vehicleService = new CourierVehicleService(new CourierVehicleRepository($pdo));
+        $vehicleService = new CourierVehicleService(
+            new CourierVehicleRepository($pdo),
+            new VehicleDocumentStorage()
+        );
         $vehicle = $vehicleService->getApprovedVehicle($courierId, (int) $vehicleId);
         if ($vehicle === false) {
             $pdo->rollBack();
@@ -350,7 +335,10 @@ try {
         }
 
         $pdo->beginTransaction();
-        $poolService = new RoutePoolService(new RoutePoolRepository($pdo));
+        $poolService = new RoutePoolService(
+            new RoutePoolRepository($pdo),
+            new VehicleDocumentStorage()
+        );
         $poolService->removeOrder((int) $routeId, (int) $orderId, $courierId);
         $pdo->commit();
         movioRespond(200, [

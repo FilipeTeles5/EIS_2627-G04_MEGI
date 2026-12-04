@@ -7,19 +7,23 @@ use DomainException;
 use InvalidArgumentException;
 use Movio\DAL\CourierRouteLifecycleRepository;
 use Movio\Services\EpodStorage;
+use Movio\Services\VehicleDocumentStorage;
 use RuntimeException;
 
 final class CourierRouteLifecycleService
 {
     private CourierRouteLifecycleRepository $repository;
     private EpodStorage $epodStorage;
+    private VehicleDocumentStorage $vehicleDocumentStorage;
 
     public function __construct(
         CourierRouteLifecycleRepository $repository,
-        EpodStorage $epodStorage
+        EpodStorage $epodStorage,
+        ?VehicleDocumentStorage $vehicleDocumentStorage = null
     ) {
         $this->repository = $repository;
         $this->epodStorage = $epodStorage;
+        $this->vehicleDocumentStorage = $vehicleDocumentStorage ?? new VehicleDocumentStorage();
     }
 
     public function completeDeliveryWithProof(
@@ -126,6 +130,23 @@ final class CourierRouteLifecycleService
         }
         if ($route['vehicle_approval_status'] !== 'approved') {
             throw new DomainException('The route vehicle must be approved.');
+        }
+        if (!$this->vehicleDocumentStorage->isDocumentEligible(
+            is_string($route['insurance_expiry_date'] ?? null)
+                ? $route['insurance_expiry_date']
+                : null,
+            is_string($route['insurance_expiry_doc'] ?? null)
+                ? $route['insurance_expiry_doc']
+                : null
+        ) || !$this->vehicleDocumentStorage->isDocumentEligible(
+            is_string($route['inspection_expiry_date'] ?? null)
+                ? $route['inspection_expiry_date']
+                : null,
+            is_string($route['inspection_expiry_doc'] ?? null)
+                ? $route['inspection_expiry_doc']
+                : null
+        )) {
+            throw new DomainException('The route vehicle needs valid, unexpired insurance and inspection documents.');
         }
         if ($this->repository->getOtherActiveRoutesForUpdate($courierId, $routeId) !== []) {
             throw new DomainException('Finish the other active route before starting this route.');

@@ -37,6 +37,8 @@ final class CourierRouteLifecycleRepository
         $statement = $this->pdo->prepare(
             'SELECT route.route_id, route.status, route.vehicle_id,
                     vehicle.approval_status AS vehicle_approval_status,
+                    vehicle.insurance_expiry_date, vehicle.inspection_expiry_date,
+                    vehicle.insurance_expiry_doc, vehicle.inspection_expiry_doc,
                     vehicle.type_id, vehicle_type.type_name,
                     vehicle_type.max_weight_kg, vehicle_type.max_vol_m3
              FROM routes AS route

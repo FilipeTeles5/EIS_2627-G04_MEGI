@@ -18,6 +18,7 @@ require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteMapService.php';
 require_once dirname(__DIR__, 2) . '/src/Services/OsrmRouteDistance.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorage.php';
+require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
 
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true)) {
     header('Allow: GET, POST');

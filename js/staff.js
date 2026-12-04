@@ -1,11 +1,13 @@
-// Courier account decisions use the PHP API; vehicle review remains a prototype.
+// Account and vehicle review decisions use the PHP API.
 
 let staffCourierApplications = [];
-const staffReviewedVehicleIds = [];
+let staffVehicles = [];
+let staffVehicleApplications = [];
+let staffVehicleDecisionHistory = [];
 
 // Convert a YYYY-MM-DD string into a local Date object (no time zone shift).
 function staffParseDate(value) {
-    const parts = value.split('-');
+    const parts = String(value).slice(0, 10).split('-');
     return new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]));
 }
 
@@ -45,11 +47,14 @@ function staffStatusBadge(status) {
     const styles = {
         pending: 'cms-badge-warning',
         approved: 'cms-badge-success',
-        rejected: 'cms-badge-danger'
+        rejected: 'cms-badge-danger',
+        revalidation: 'cms-badge-danger'
     };
     const badge = document.createElement('span');
     badge.className = 'cms-badge ' + (styles[status] || 'cms-badge-warning');
-    badge.textContent = status.charAt(0).toUpperCase() + status.slice(1);
+    badge.textContent = status === 'revalidation'
+        ? 'Revalidation required'
+        : status.charAt(0).toUpperCase() + status.slice(1);
     return badge;
 }
 
@@ -214,210 +219,190 @@ async function staffApplyCourierDecision(userId, status, comment) {
 
 // ---------- Vehicle reviews ----------
 
-// Documents expiring within this number of days are flagged as "expiring soon".
-const staffExpiryWarningDays = 30;
+const staffDocumentBadge = {
+    valid: ['Valid', 'cms-badge-success'],
+    expiring: ['Expiring soon', 'cms-badge-warning'],
+    expired: ['Expired', 'cms-badge-danger'],
+    missing: ['Missing', 'cms-badge-danger'],
+    invalid: ['Invalid file', 'cms-badge-danger']
+};
 
-// Return how many whole days remain until a YYYY-MM-DD date (negative if it has passed).
-function staffDaysUntil(value) {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const millisecondsPerDay = 24 * 60 * 60 * 1000;
-    return Math.round((staffParseDate(value) - today) / millisecondsPerDay);
-}
-
-// Classify an insurance or inspection expiry date as missing, expired, expiring or valid.
-function staffDocumentStatus(expiryDate) {
-    if (!expiryDate) {
-        return { key: 'missing', label: 'Missing', style: 'cms-badge-danger' };
-    }
-    const days = staffDaysUntil(expiryDate);
-    if (days < 0) {
-        return { key: 'expired', label: 'Expired', style: 'cms-badge-danger' };
-    }
-    if (days <= staffExpiryWarningDays) {
-        const label = days === 0 ? 'Expires today' : 'Expires in ' + days + (days === 1 ? ' day' : ' days');
-        return { key: 'expiring', label: label, style: 'cms-badge-warning' };
-    }
-    return { key: 'valid', label: 'Valid', style: 'cms-badge-success' };
-}
-
-// Build a table cell with the document alert badge and the expiry date underneath.
-function staffDocumentCell(expiryDate) {
+function staffDocumentCell(vehicle, documentType) {
+    const isInsurance = documentType === 'insurance';
+    const expiryDate = vehicle[isInsurance ? 'insurance_expiry_date' : 'inspection_expiry_date'];
+    const status = vehicle[isInsurance ? 'insurance_document_status' : 'inspection_document_status'];
     const cell = document.createElement('td');
-    const status = staffDocumentStatus(expiryDate);
-
+    const [label, style] = staffDocumentBadge[status] || staffDocumentBadge.invalid;
     const badge = document.createElement('span');
-    badge.className = 'cms-badge ' + status.style;
-    badge.textContent = status.label;
+    badge.className = 'cms-badge ' + style;
+    badge.textContent = label;
     cell.appendChild(badge);
 
-    if (expiryDate) {
-        const date = document.createElement('small');
-        date.className = 'd-block text-muted mt-1';
-        date.textContent = staffFormatFullDate(expiryDate);
-        cell.appendChild(date);
+    const date = document.createElement('small');
+    date.className = 'd-block text-muted mt-1';
+    date.textContent = staffFormatFullDate(expiryDate);
+    cell.appendChild(date);
+
+    if (status !== 'missing' && status !== 'invalid') {
+        const link = document.createElement('a');
+        link.className = 'd-block small mt-1';
+        link.href = 'api/staff/vehicle-document.php?vehicle_id=' +
+            encodeURIComponent(vehicle.vehicle_id) + '&type=' + documentType;
+        link.textContent = 'Download document';
+        link.setAttribute('aria-label', 'Download ' + documentType + ' document for ' + vehicle.license_plate);
+        cell.appendChild(link);
     }
     return cell;
 }
 
-// Return the reason a vehicle cannot be approved, or an empty string if it can.
-// Business rule: a vehicle needs valid insurance and inspection before it can be used.
 function staffVehicleApprovalBlock(vehicle) {
     const problems = [];
-    const insurance = staffDocumentStatus(vehicle.insurance_expiry_date).key;
-    const inspection = staffDocumentStatus(vehicle.inspection_expiry_date).key;
-
-    if (insurance === 'expired' || insurance === 'missing') {
-        problems.push('insurance ' + insurance);
-    }
-    if (inspection === 'expired' || inspection === 'missing') {
-        problems.push('inspection ' + inspection);
-    }
-    if (problems.length === 0) {
-        return '';
-    }
-    return 'Cannot approve: ' + problems.join(', ') + '.';
+    [['insurance', vehicle.insurance_document_status],
+        ['inspection', vehicle.inspection_document_status]].forEach(([name, status]) => {
+        if (!['valid', 'expiring'].includes(status)) {
+            problems.push(name + ' ' + status);
+        }
+    });
+    return problems.length ? 'Cannot approve: ' + problems.join(', ') + '.' : '';
 }
 
-// Return the type name (Bike, Moto, Van, Truck) for a vehicle_type_id.
-function staffVehicleTypeName(typeId) {
-    const type = movioData.vehicleTypes.find(item => item.vehicle_type_id === typeId);
-    return type ? type.type_name : '-';
+function staffRefreshDashboardAfterVehicleLoad() {
+    staffRenderNotifications();
+    staffRenderDashboard();
 }
 
-// Render vehicles that are pending, plus the ones decided during this visit.
 function staffRenderVehicleReviews() {
     const body = document.getElementById('vehicleReviewsBody');
-    if (!body) {
-        return;
-    }
-    body.innerHTML = '';
+    if (!body) return;
+    body.replaceChildren();
 
-    const vehicles = movioData.vehicles.filter(vehicle =>
-        vehicle.approval_status === 'pending' || staffReviewedVehicleIds.includes(vehicle.vehicle_id)
-    );
-
-    if (vehicles.length === 0) {
-        staffEmptyRow(body, 'No vehicles awaiting review.', 6);
+    if (staffVehicleApplications.length === 0) {
+        staffEmptyRow(body, 'No vehicles awaiting review or revalidation.', 8);
         return;
     }
 
-    vehicles.forEach(vehicle => {
+    staffVehicleApplications.forEach(vehicle => {
         const row = document.createElement('tr');
+        row.dataset.vehicleId = String(vehicle.vehicle_id);
+        row.appendChild(staffCell(vehicle.courier_name + ' (' + vehicle.courier_email + ')'));
         row.appendChild(staffCell(vehicle.license_plate + ' - ' + vehicle.model));
-        row.appendChild(staffCell(staffVehicleTypeName(vehicle.vehicle_type_id)));
-        row.appendChild(staffDocumentCell(vehicle.insurance_expiry_date));
-        row.appendChild(staffDocumentCell(vehicle.inspection_expiry_date));
-        staffAppendDecisionCells(row, vehicle.approval_status, vehicle.vehicle_id, staffVehicleApprovalBlock(vehicle));
+        row.appendChild(staffCell(vehicle.type_name));
+        row.appendChild(staffDocumentCell(vehicle, 'insurance'));
+        row.appendChild(staffDocumentCell(vehicle, 'inspection'));
+        row.appendChild(staffCell(staffFormatFullDate(vehicle.documents_updated_at)));
+        const displayStatus = vehicle.approval_status === 'approved' && !vehicle.documents_eligible
+            ? 'revalidation'
+            : vehicle.approval_status;
+        const blockReason = staffVehicleApprovalBlock(vehicle);
+        staffAppendDecisionCells(row, displayStatus, vehicle.vehicle_id, blockReason);
         body.appendChild(row);
     });
 }
 
-// Handle a click on Approve or Reject for one pending vehicle.
-// Approve is refused when documents are invalid; Reject asks for a mandatory reason.
-function staffDecideVehicle(vehicleId, action) {
-    const vehicle = movioData.vehicles.find(item => item.vehicle_id === vehicleId);
-    if (!vehicle || vehicle.approval_status !== 'pending') {
-        return;
-    }
-    if (action === 'reject') {
-        staffOpenRejectModal('vehicle', vehicleId, 'Vehicle: ' + vehicle.license_plate + ' - ' + vehicle.model);
-        return;
-    }
-    // Check the rule again here, so approval is refused even if the button is enabled by hand.
-    const blockReason = staffVehicleApprovalBlock(vehicle);
-    if (blockReason) {
-        cmsToast(blockReason);
-        return;
-    }
-    staffApplyVehicleDecision(vehicle, 'approved', 'Insurance and inspection documents checked and valid.');
-}
-
-// Save the vehicle decision, record it in the audit history and refresh both tables.
-function staffApplyVehicleDecision(vehicle, status, comment) {
-    vehicle.approval_status = status;
-    staffAddVehicleAudit(vehicle.vehicle_id, status, comment);
-    staffReviewedVehicleIds.push(vehicle.vehicle_id);
-    staffRenderVehicleReviews();
-    staffRenderDecisionHistory();
-    cmsToast(vehicle.license_plate + (status === 'approved' ? ' approved.' : ' rejected.'));
-}
-
-// ---------- Decision history (VEHICLE_AUDIT) ----------
-
-// Identify the signed-in Staff member from the demo session kept by js/cms.js.
-function staffCurrentReviewer() {
-    let email = '';
-    let name = '';
-    try {
-        email = sessionStorage.getItem('movioDemoEmail') || '';
-        name = sessionStorage.getItem('movioDemoName') || '';
-    } catch (error) {
-        // Session storage can be blocked by the browser; the reviewer is then shown as "Staff".
-    }
-    const user = movioData.users.find(item =>
-        item.role === 'staff' && item.email.toLowerCase() === email.toLowerCase()
-    );
-    return {
-        user_id: user ? user.user_id : null,
-        name: user ? user.name : (name || 'Staff')
-    };
-}
-
-// Add one decision to the audit history: who decided, when, what and why.
-function staffAddVehicleAudit(vehicleId, decision, comment) {
-    const reviewer = staffCurrentReviewer();
-    const lastId = movioData.vehicleAudit.reduce((max, item) => Math.max(max, item.audit_id), 0);
-    movioData.vehicleAudit.push({
-        audit_id: lastId + 1,
-        vehicle_id: vehicleId,
-        staff_user_id: reviewer.user_id,
-        reviewer_name: reviewer.name,
-        decision: decision,
-        comment: comment,
-        decided_at: movioDateFromToday(0)
-    });
-}
-
-// Return the name shown in the "Reviewed by" column for an audit record.
-function staffReviewerName(record) {
-    const user = movioData.users.find(item => item.user_id === record.staff_user_id);
-    if (user) {
-        return user.name;
-    }
-    return record.reviewer_name || 'Staff';
-}
-
-// Render the audit history, newest decision first.
 function staffRenderDecisionHistory() {
     const body = document.getElementById('decisionHistoryBody');
-    if (!body) {
-        return;
-    }
-    body.innerHTML = '';
-
-    const records = movioData.vehicleAudit.slice().sort((a, b) =>
-        b.decided_at.localeCompare(a.decided_at) || b.audit_id - a.audit_id
-    );
-
-    if (records.length === 0) {
+    if (!body) return;
+    body.replaceChildren();
+    if (staffVehicleDecisionHistory.length === 0) {
         staffEmptyRow(body, 'No vehicle decisions recorded yet.', 6);
         return;
     }
 
-    records.forEach(record => {
-        const vehicle = movioData.vehicles.find(item => item.vehicle_id === record.vehicle_id);
+    staffVehicleDecisionHistory.forEach(record => {
         const row = document.createElement('tr');
         row.appendChild(staffCell('#A-' + record.audit_id));
-        row.appendChild(staffCell(vehicle ? vehicle.license_plate : '-'));
-        row.appendChild(staffCell(staffReviewerName(record)));
-        row.appendChild(staffCell(staffFormatDate(record.decided_at)));
+        row.appendChild(staffCell(record.license_plate));
+        row.appendChild(staffCell(record.reviewer_name));
+        row.appendChild(staffCell(staffFormatDate(record.audit_date)));
         const decisionCell = document.createElement('td');
         decisionCell.appendChild(staffStatusBadge(record.decision));
         row.appendChild(decisionCell);
-        row.appendChild(staffCell(record.comment));
+        row.appendChild(staffCell(record.comments || '-'));
         body.appendChild(row);
     });
+}
+
+async function staffRefreshVehicleApplications() {
+    const body = document.getElementById('vehicleReviewsBody');
+    try {
+        const result = await cmsAuthRequest('api/staff/vehicle-applications.php', 'GET');
+        if (!Array.isArray(result.vehicles) || !Array.isArray(result.applications) ||
+            !Array.isArray(result.history) || result.vehicles.some(vehicle =>
+                !vehicle ||
+                !Number.isSafeInteger(Number(vehicle.vehicle_id)) ||
+                typeof vehicle.approval_status !== 'string' ||
+                typeof vehicle.insurance_document_status !== 'string' ||
+                typeof vehicle.inspection_document_status !== 'string'
+            )) {
+            throw new Error('The server returned invalid vehicle review data.');
+        }
+        staffVehicles = result.vehicles;
+        staffVehicleApplications = result.applications;
+        staffVehicleDecisionHistory = result.history;
+        staffRenderVehicleReviews();
+        staffRenderDecisionHistory();
+        staffRefreshDashboardAfterVehicleLoad();
+        return true;
+    } catch (error) {
+        console.error('Could not load vehicle reviews.', error);
+        staffVehicles = [];
+        staffVehicleApplications = [];
+        staffVehicleDecisionHistory = [];
+        if (body) {
+            body.replaceChildren();
+            staffEmptyRow(body, 'Could not load vehicle reviews.', 8);
+        }
+        staffRenderDecisionHistory();
+        staffRefreshDashboardAfterVehicleLoad();
+        cmsToast(error.message || 'Could not load vehicle reviews.');
+        return false;
+    }
+}
+
+function staffDecideVehicle(vehicleId, action) {
+    const vehicle = staffVehicleApplications.find(item =>
+        Number(item.vehicle_id) === vehicleId && item.approval_status === 'pending'
+    );
+    if (!vehicle) return;
+    if (action === 'reject') {
+        staffOpenRejectModal(
+            'vehicle',
+            vehicleId,
+            'Vehicle: ' + vehicle.license_plate + ' - ' + vehicle.model
+        );
+        return;
+    }
+    void staffApplyVehicleDecision(vehicleId, 'approved', '');
+}
+
+async function staffApplyVehicleDecision(vehicleId, decision, comment) {
+    const row = document.querySelector(
+        '#vehicleReviewsBody tr[data-vehicle-id="' + vehicleId + '"]'
+    );
+    row?.querySelectorAll('button[data-action]').forEach(button => {
+        button.disabled = true;
+    });
+    try {
+        await cmsAuthRequest('api/staff/vehicle-applications.php', 'PUT', {
+            vehicle_id: vehicleId,
+            decision,
+            review_comment: comment
+        });
+        const refreshed = await staffRefreshVehicleApplications();
+        cmsToast(!refreshed
+            ? 'Decision saved, but the vehicle list could not be refreshed.'
+            : decision === 'approved'
+                ? 'Vehicle approved.'
+                : 'Vehicle rejected.');
+        return true;
+    } catch (error) {
+        console.error('Could not save the vehicle decision.', error);
+        cmsToast(error.message || 'Could not save the vehicle decision.');
+        row?.querySelectorAll('button[data-action]').forEach(button => {
+            button.disabled = false;
+        });
+        return false;
+    }
 }
 
 // ---------- Rejection reason modal ----------
@@ -462,9 +447,15 @@ async function staffSubmitRejectReason(event) {
             return;
         }
     } else if (staffPendingReject && staffPendingReject.type === 'vehicle') {
-        const vehicle = movioData.vehicles.find(item => item.vehicle_id === staffPendingReject.id);
-        if (vehicle && vehicle.approval_status === 'pending') {
-            staffApplyVehicleDecision(vehicle, 'rejected', reason);
+        if (submitButton) submitButton.disabled = true;
+        const updated = await staffApplyVehicleDecision(
+            staffPendingReject.id,
+            'rejected',
+            reason
+        );
+        if (!updated) {
+            if (submitButton) submitButton.disabled = false;
+            return;
         }
     }
 
@@ -485,45 +476,51 @@ const staffSeverityOrder = { danger: 0, warning: 1, success: 2 };
 function staffBuildNotifications() {
     const notifications = [];
 
-    movioData.vehicles.forEach(vehicle => {
-        // Rejected vehicles are no longer in service, so they do not generate alerts.
-        if (vehicle.approval_status === 'rejected') {
-            return;
-        }
+    staffVehicles.forEach(vehicle => {
         const vehicleLabel = vehicle.license_plate + ' - ' + vehicle.model;
         const documents = [
-            { key: 'insurance', name: 'Insurance', date: vehicle.insurance_expiry_date },
-            { key: 'inspection', name: 'Inspection', date: vehicle.inspection_expiry_date }
+            {
+                key: 'insurance',
+                name: 'Insurance',
+                date: vehicle.insurance_expiry_date,
+                status: vehicle.insurance_document_status
+            },
+            {
+                key: 'inspection',
+                name: 'Inspection',
+                date: vehicle.inspection_expiry_date,
+                status: vehicle.inspection_document_status
+            }
         ];
 
         documents.forEach(doc => {
-            const status = staffDocumentStatus(doc.date);
-            if (status.key === 'expired' || status.key === 'missing') {
+            if (['expired', 'missing', 'invalid'].includes(doc.status)) {
                 notifications.push({
                     id: 'vehicle-' + vehicle.vehicle_id + '-' + doc.key,
                     severity: 'danger',
-                    title: doc.name + ' ' + status.key + ' - Vehicle ' + vehicleLabel,
-                    message: 'Do not assign this vehicle until a valid ' + doc.key + ' certificate is provided.',
-                    date: doc.date || vehicle.created_at
+                    title: doc.name + ' ' + doc.status + ' - Vehicle ' + vehicleLabel,
+                    message: 'This vehicle cannot be assigned until Staff validates a current ' +
+                        doc.key + ' document.',
+                    date: doc.date || vehicle.documents_updated_at || vehicle.created_at
                 });
             }
-            if (status.key === 'expiring') {
+            if (doc.status === 'expiring') {
                 notifications.push({
                     id: 'vehicle-' + vehicle.vehicle_id + '-' + doc.key,
                     severity: 'warning',
                     title: doc.name + ' expiring soon - Vehicle ' + vehicleLabel,
-                    message: status.label + '. Ask the courier to upload a renewed certificate.',
-                    date: movioDateFromToday(0)
+                    message: 'Ask the courier to upload a renewed certificate before it expires.',
+                    date: doc.date
                 });
             }
         });
 
-        if (vehicle.documents_updated_at) {
+        if (vehicle.approval_status === 'pending' && vehicle.documents_updated_at) {
             notifications.push({
                 id: 'vehicle-' + vehicle.vehicle_id + '-upload',
-                severity: 'success',
-                title: 'New certificate uploaded - Vehicle ' + vehicleLabel,
-                message: 'The courier uploaded updated documents. Review them in Courier and vehicle reviews.',
+                severity: 'warning',
+                title: 'Vehicle documents awaiting review - ' + vehicleLabel,
+                message: 'The courier submitted vehicle documents. Review them in Courier and vehicle reviews.',
                 date: vehicle.documents_updated_at
             });
         }
@@ -632,19 +629,15 @@ function staffRenderDashboard() {
     }
 
     const pendingCouriers = staffCourierApplications.length;
-    const pendingVehicles = movioData.vehicles.filter(vehicle =>
+    const pendingVehicles = staffVehicleApplications.filter(vehicle =>
         vehicle.approval_status === 'pending'
     ).length;
 
-    // Count each expired or missing document, ignoring vehicles that were rejected.
+    // Count expired, missing or invalid documents reported by the backend.
     let invalidDocuments = 0;
-    movioData.vehicles.forEach(vehicle => {
-        if (vehicle.approval_status === 'rejected') {
-            return;
-        }
-        [vehicle.insurance_expiry_date, vehicle.inspection_expiry_date].forEach(date => {
-            const key = staffDocumentStatus(date).key;
-            if (key === 'expired' || key === 'missing') {
+    staffVehicles.forEach(vehicle => {
+        [vehicle.insurance_document_status, vehicle.inspection_document_status].forEach(status => {
+            if (['expired', 'missing', 'invalid'].includes(status)) {
                 invalidDocuments++;
             }
         });
@@ -709,8 +702,13 @@ document.addEventListener('DOMContentLoaded', () => {
     ) {
         void staffRefreshCourierApplications();
     }
-    staffRenderVehicleReviews();
-    staffRenderDecisionHistory();
+    if (
+        document.getElementById('vehicleReviewsBody') ||
+        document.getElementById('kpiPendingVehicles') ||
+        document.getElementById('staffNotificationsList')
+    ) {
+        void staffRefreshVehicleApplications();
+    }
     staffRenderNotifications();
     staffRenderDashboard();
     staffBindDecisionButtons('courierApplicationsBody', staffDecideCourier);

@@ -41,9 +41,11 @@ final class CourierVehicleRepository
             'SELECT vehicles.vehicle_id, vehicles.license_plate, vehicles.model,
                     vehicles.type_id, vehicle_types.type_name,
                     vehicle_types.max_weight_kg, vehicle_types.max_vol_m3,
+                    vehicles.approval_status,
                     vehicles.insurance_expiry_date, vehicles.inspection_expiry_date,
                     vehicles.insurance_expiry_doc, vehicles.inspection_expiry_doc,
-                    vehicles.approval_status AS approval_status
+                    vehicles.approval_status AS approval_status,
+                    vehicles.documents_updated_at
              FROM vehicles
              INNER JOIN vehicle_types ON vehicle_types.type_id = vehicles.type_id
              WHERE vehicles.courier_id = :courier_id
@@ -74,16 +76,19 @@ final class CourierVehicleRepository
         float $maxWeightKg,
         float $maxVolumeM3,
         ?string $insuranceExpiryDate,
-        ?string $inspectionExpiryDate
+        ?string $inspectionExpiryDate,
+        string $insuranceDocument,
+        string $inspectionDocument
     ): int {
         $statement = $this->pdo->prepare(
             'INSERT INTO vehicles
                 (courier_id, type_id, license_plate, model, max_weight_kg, max_vol_m3,
                  insurance_expiry_date, inspection_expiry_date, insurance_expiry_doc,
-                 inspection_expiry_doc, approval_status)
+                 inspection_expiry_doc, approval_status, documents_updated_at)
              VALUES
                 (:courier_id, :type_id, :license_plate, :model, :max_weight_kg, :max_vol_m3,
-                 :insurance_expiry_date, :inspection_expiry_date, NULL, NULL, :approval_status)'
+                 :insurance_expiry_date, :inspection_expiry_date, :insurance_expiry_doc,
+                 :inspection_expiry_doc, :approval_status, CURRENT_TIMESTAMP)'
         );
         $statement->execute([
             'courier_id' => $courierId,
@@ -94,9 +99,72 @@ final class CourierVehicleRepository
             'max_vol_m3' => number_format($maxVolumeM3, 3, '.', ''),
             'insurance_expiry_date' => $insuranceExpiryDate,
             'inspection_expiry_date' => $inspectionExpiryDate,
+            'insurance_expiry_doc' => $insuranceDocument,
+            'inspection_expiry_doc' => $inspectionDocument,
             'approval_status' => 'pending',
         ]);
         return (int) $this->pdo->lastInsertId();
+    }
+
+    public function getVehicleForCourierForUpdate(int $courierId, int $vehicleId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT vehicle_id, approval_status, insurance_expiry_date, inspection_expiry_date,
+                    insurance_expiry_doc, inspection_expiry_doc
+             FROM vehicles
+             WHERE vehicle_id = :vehicle_id AND courier_id = :courier_id
+             FOR UPDATE'
+        );
+        $statement->execute([
+            'vehicle_id' => $vehicleId,
+            'courier_id' => $courierId,
+        ]);
+        return $statement->fetch();
+    }
+
+    public function hasActiveRoute(int $vehicleId): bool
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT route_id
+             FROM routes
+             WHERE vehicle_id = :vehicle_id AND status = :status
+             LIMIT 1
+             FOR UPDATE'
+        );
+        $statement->execute([
+            'vehicle_id' => $vehicleId,
+            'status' => 'active',
+        ]);
+        return $statement->fetchColumn() !== false;
+    }
+
+    public function updateVehicleDocuments(
+        int $courierId,
+        int $vehicleId,
+        string $insuranceExpiryDate,
+        string $inspectionExpiryDate,
+        ?string $insuranceDocument,
+        ?string $inspectionDocument
+    ): void {
+        $statement = $this->pdo->prepare(
+            'UPDATE vehicles
+             SET insurance_expiry_date = :insurance_expiry_date,
+                 inspection_expiry_date = :inspection_expiry_date,
+                 insurance_expiry_doc = COALESCE(:insurance_expiry_doc, insurance_expiry_doc),
+                 inspection_expiry_doc = COALESCE(:inspection_expiry_doc, inspection_expiry_doc),
+                 approval_status = :approval_status,
+                 documents_updated_at = CURRENT_TIMESTAMP
+             WHERE vehicle_id = :vehicle_id AND courier_id = :courier_id'
+        );
+        $statement->execute([
+            'insurance_expiry_date' => $insuranceExpiryDate,
+            'inspection_expiry_date' => $inspectionExpiryDate,
+            'insurance_expiry_doc' => $insuranceDocument,
+            'inspection_expiry_doc' => $inspectionDocument,
+            'approval_status' => 'pending',
+            'vehicle_id' => $vehicleId,
+            'courier_id' => $courierId,
+        ]);
     }
 
     public function getApprovedVehicle(int $courierId, int $vehicleId): array|false
@@ -104,12 +172,19 @@ final class CourierVehicleRepository
         $statement = $this->pdo->prepare(
             'SELECT vehicles.vehicle_id, vehicles.license_plate, vehicles.model,
                     vehicles.type_id, vehicle_types.type_name,
-                    vehicle_types.max_weight_kg, vehicle_types.max_vol_m3
+                    vehicle_types.max_weight_kg, vehicle_types.max_vol_m3,
+                    vehicles.approval_status,
+                    vehicles.insurance_expiry_date, vehicles.inspection_expiry_date,
+                    vehicles.insurance_expiry_doc, vehicles.inspection_expiry_doc
              FROM vehicles
              INNER JOIN vehicle_types ON vehicle_types.type_id = vehicles.type_id
              WHERE vehicles.vehicle_id = :vehicle_id
                AND vehicles.courier_id = :courier_id
-               AND vehicles.approval_status = :approval_status'
+               AND vehicles.approval_status = :approval_status
+               AND vehicles.insurance_expiry_date >= CURRENT_DATE
+               AND vehicles.inspection_expiry_date >= CURRENT_DATE
+               AND vehicles.insurance_expiry_doc IS NOT NULL
+               AND vehicles.inspection_expiry_doc IS NOT NULL'
         );
         $statement->execute([
             'vehicle_id' => $vehicleId,
@@ -124,11 +199,17 @@ final class CourierVehicleRepository
         $statement = $this->pdo->prepare(
             'SELECT vehicles.vehicle_id, vehicles.license_plate, vehicles.model,
                     vehicles.type_id, vehicle_types.type_name,
-                    vehicle_types.max_weight_kg, vehicle_types.max_vol_m3
+                    vehicle_types.max_weight_kg, vehicle_types.max_vol_m3,
+                    vehicles.insurance_expiry_date, vehicles.inspection_expiry_date,
+                    vehicles.insurance_expiry_doc, vehicles.inspection_expiry_doc
              FROM vehicles
              INNER JOIN vehicle_types ON vehicle_types.type_id = vehicles.type_id
              WHERE vehicles.courier_id = :courier_id
                AND vehicles.approval_status = :approval_status
+               AND vehicles.insurance_expiry_date >= CURRENT_DATE
+               AND vehicles.inspection_expiry_date >= CURRENT_DATE
+               AND vehicles.insurance_expiry_doc IS NOT NULL
+               AND vehicles.inspection_expiry_doc IS NOT NULL
              ORDER BY vehicles.vehicle_id'
         );
         $statement->execute([

@@ -5,26 +5,49 @@ namespace Movio\BLL;
 
 use InvalidArgumentException;
 use Movio\DAL\CourierVehicleRepository;
+use Movio\Services\VehicleDocumentStorage;
 use RuntimeException;
+use Throwable;
 
 final class CourierVehicleService
 {
     private CourierVehicleRepository $repository;
+    private VehicleDocumentStorage $documentStorage;
 
-    public function __construct(CourierVehicleRepository $repository)
+    public function __construct(
+        CourierVehicleRepository $repository,
+        ?VehicleDocumentStorage $documentStorage = null
+    )
     {
         $this->repository = $repository;
+        $this->documentStorage = $documentStorage ?? new VehicleDocumentStorage();
     }
 
     public function getVehicleData(int $courierId): array
     {
+        $vehicles = $this->repository->getVehiclesByCourier($courierId);
+        foreach ($vehicles as &$vehicle) {
+            $vehicle['insurance_document_status'] = $this->documentStorage->documentStatus(
+                $vehicle['insurance_expiry_date'],
+                $vehicle['insurance_expiry_doc']
+            );
+            $vehicle['inspection_document_status'] = $this->documentStorage->documentStatus(
+                $vehicle['inspection_expiry_date'],
+                $vehicle['inspection_expiry_doc']
+            );
+            $vehicle['documents_eligible'] =
+                in_array($vehicle['insurance_document_status'], ['valid', 'expiring'], true) &&
+                in_array($vehicle['inspection_document_status'], ['valid', 'expiring'], true);
+        }
+        unset($vehicle);
+
         return [
-            'vehicles' => $this->repository->getVehiclesByCourier($courierId),
+            'vehicles' => $vehicles,
             'vehicle_types' => $this->repository->getTypes(),
         ];
     }
 
-    public function registerVehicle(int $courierId, array $request): array
+    public function registerVehicle(int $courierId, array $request, array $uploads): array
     {
         $licensePlate = strtoupper(trim((string) ($request['license_plate'] ?? '')));
         $model = trim((string) ($request['model'] ?? ''));
@@ -51,17 +74,34 @@ final class CourierVehicleService
         $insuranceExpiry = $this->validateExpiryDate($request['insurance_expiry_date'] ?? null, 'insurance_expiry_date');
         $inspectionExpiry = $this->validateExpiryDate($request['inspection_expiry_date'] ?? null, 'inspection_expiry_date');
 
-        $vehicleId = $this->repository->insertVehicle(
-            $courierId,
-            (int) $typeId,
-            $licensePlate,
-            $model,
-            (float) $type['max_weight_kg'],
-            (float) $type['max_vol_m3'],
-            $insuranceExpiry,
-            $inspectionExpiry
-        );
+        $storedDocuments = [];
+        try {
+            $insuranceDocument = $this->documentStorage->storeUploadedDocument(
+                $uploads['insurance_document'] ?? null
+            );
+            $storedDocuments[] = $insuranceDocument;
+            $inspectionDocument = $this->documentStorage->storeUploadedDocument(
+                $uploads['inspection_document'] ?? null
+            );
+            $storedDocuments[] = $inspectionDocument;
+            $vehicleId = $this->repository->insertVehicle(
+                $courierId,
+                (int) $typeId,
+                $licensePlate,
+                $model,
+                (float) $type['max_weight_kg'],
+                (float) $type['max_vol_m3'],
+                $insuranceExpiry,
+                $inspectionExpiry,
+                $insuranceDocument,
+                $inspectionDocument
+            );
+        } catch (Throwable $exception) {
+            $this->cleanupDocuments($storedDocuments);
+            throw $exception;
+        }
         if ($vehicleId < 1) {
+            $this->cleanupDocuments($storedDocuments);
             throw new RuntimeException('The vehicle could not be registered.');
         }
 
@@ -77,17 +117,123 @@ final class CourierVehicleService
             'insurance_expiry_date' => $insuranceExpiry,
             'inspection_expiry_date' => $inspectionExpiry,
             'approval_status' => 'pending',
+            '_new_document_refs' => $storedDocuments,
+        ];
+    }
+
+    public function updateVehicleDocuments(
+        int $courierId,
+        array $request,
+        array $uploads
+    ): array {
+        $vehicleId = filter_var($request['vehicle_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($vehicleId === false || $vehicleId === null || $vehicleId < 1) {
+            throw new InvalidArgumentException('vehicle_id must be a positive integer.');
+        }
+
+        $insuranceExpiry = $this->validateExpiryDate(
+            $request['insurance_expiry_date'] ?? null,
+            'insurance_expiry_date'
+        );
+        $inspectionExpiry = $this->validateExpiryDate(
+            $request['inspection_expiry_date'] ?? null,
+            'inspection_expiry_date'
+        );
+        $vehicle = $this->repository->getVehicleForCourierForUpdate($courierId, (int) $vehicleId);
+        if ($vehicle === false) {
+            throw new \OutOfBoundsException('Vehicle not found.');
+        }
+        if ($this->repository->hasActiveRoute((int) $vehicleId)) {
+            throw new \DomainException('Vehicle documents cannot be updated while the vehicle is on an active route.');
+        }
+
+        $storedDocuments = [];
+        try {
+            $insuranceDocument = $this->documentStorage->storeUploadedDocument(
+                $uploads['insurance_document'] ?? null,
+                false
+            );
+            if ($insuranceDocument !== null) {
+                $storedDocuments[] = $insuranceDocument;
+            }
+            $inspectionDocument = $this->documentStorage->storeUploadedDocument(
+                $uploads['inspection_document'] ?? null,
+                false
+            );
+            if ($inspectionDocument !== null) {
+                $storedDocuments[] = $inspectionDocument;
+            }
+            if ($storedDocuments === []) {
+                throw new InvalidArgumentException('Upload at least one updated insurance or inspection document.');
+            }
+
+            $this->repository->updateVehicleDocuments(
+                $courierId,
+                (int) $vehicleId,
+                $insuranceExpiry,
+                $inspectionExpiry,
+                $insuranceDocument,
+                $inspectionDocument
+            );
+        } catch (Throwable $exception) {
+            $this->cleanupDocuments($storedDocuments);
+            throw $exception;
+        }
+
+        $oldDocuments = [];
+        if ($insuranceDocument !== null && is_string($vehicle['insurance_expiry_doc']) &&
+            preg_match('/\A[a-f0-9]{64}\.(?:pdf|jpg|png)\z/D', $vehicle['insurance_expiry_doc'])) {
+            $oldDocuments[] = $vehicle['insurance_expiry_doc'];
+        }
+        if ($inspectionDocument !== null && is_string($vehicle['inspection_expiry_doc']) &&
+            preg_match('/\A[a-f0-9]{64}\.(?:pdf|jpg|png)\z/D', $vehicle['inspection_expiry_doc'])) {
+            $oldDocuments[] = $vehicle['inspection_expiry_doc'];
+        }
+
+        return [
+            'vehicle_id' => (int) $vehicleId,
+            'approval_status' => 'pending',
+            '_new_document_refs' => $storedDocuments,
+            '_old_document_refs' => $oldDocuments,
         ];
     }
 
     public function getApprovedVehicles(int $courierId): array
     {
-        return $this->repository->getApprovedVehicles($courierId);
+        return array_values(array_filter(
+            $this->repository->getApprovedVehicles($courierId),
+            fn(array $vehicle): bool => $this->hasValidDocuments($vehicle)
+        ));
     }
 
     public function getApprovedVehicle(int $courierId, int $vehicleId): array|false
     {
-        return $this->repository->getApprovedVehicle($courierId, $vehicleId);
+        $vehicle = $this->repository->getApprovedVehicle($courierId, $vehicleId);
+        return $vehicle !== false && $this->hasValidDocuments($vehicle) ? $vehicle : false;
+    }
+
+    public function documentStatus(?string $expiryDate, ?string $filename): string
+    {
+        return $this->documentStorage->documentStatus($expiryDate, $filename);
+    }
+
+    public function hasValidDocuments(array $vehicle): bool
+    {
+        return $this->documentStorage->isDocumentEligible(
+            is_string($vehicle['insurance_expiry_date'] ?? null)
+                ? $vehicle['insurance_expiry_date']
+                : null,
+            is_string($vehicle['insurance_expiry_doc'] ?? null)
+                ? $vehicle['insurance_expiry_doc']
+                : null
+        ) && $this->documentStorage->isDocumentEligible(
+            is_string($vehicle['inspection_expiry_date'] ?? null)
+                ? $vehicle['inspection_expiry_date']
+                : null,
+            is_string($vehicle['inspection_expiry_doc'] ?? null)
+                ? $vehicle['inspection_expiry_doc']
+                : null
+        );
     }
 
     private function validateExpiryDate(mixed $value, string $fieldName): ?string
@@ -108,5 +254,16 @@ final class CourierVehicleService
             throw new InvalidArgumentException($fieldName . ' must be today or later.');
         }
         return $value;
+    }
+
+    private function cleanupDocuments(array $filenames): void
+    {
+        foreach ($filenames as $filename) {
+            try {
+                $this->documentStorage->deleteStoredDocument($filename);
+            } catch (Throwable $exception) {
+                error_log($exception->getMessage());
+            }
+        }
     }
 }

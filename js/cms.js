@@ -2810,6 +2810,7 @@ function cmsInitCourierDashboard() {
 
 async function cmsLoadCourierVehiclesPage() {
     const form = document.getElementById('vehicleForm');
+    const updateForm = document.getElementById('vehicleDocumentsForm');
     const tableBody = document.getElementById('courierVehiclesTableBody');
     if (!form || !tableBody) return;
 
@@ -2823,7 +2824,7 @@ async function cmsLoadCourierVehiclesPage() {
         if (!result.vehicles.length) {
             const row = document.createElement('tr');
             const cell = document.createElement('td');
-            cell.colSpan = 10;
+            cell.colSpan = 11;
             cell.className = 'text-muted';
             cell.textContent = 'No vehicles registered yet.';
             row.appendChild(cell);
@@ -2832,38 +2833,78 @@ async function cmsLoadCourierVehiclesPage() {
             result.vehicles.forEach(vehicle => {
                 const row = document.createElement('tr');
                 const status = String(vehicle.approval_status).toLowerCase();
-                const statusClass = status === 'approved'
+                const statusClass = status === 'approved' && vehicle.documents_eligible
                     ? 'cms-badge-success'
                     : status === 'rejected'
                         ? 'cms-badge-danger'
                         : 'cms-badge-warning';
-                const statusLabel = status.charAt(0).toUpperCase() + status.slice(1);
+                const statusLabel = status === 'approved' && !vehicle.documents_eligible
+                    ? 'Documents invalid'
+                    : status.charAt(0).toUpperCase() + status.slice(1);
                 const formatDate = value => value
-                    ? new Date(value + 'T00:00:00').toLocaleDateString('en-GB', {
+                    ? new Date(String(value).replace(' ', 'T')).toLocaleDateString('en-GB', {
                         day: '2-digit', month: 'short', year: 'numeric'
                     })
                     : 'Not provided';
+                const appendDocumentCell = (documentStatus, expiryDate) => {
+                    const cell = document.createElement('td');
+                    const labels = {
+                        valid: ['Valid', 'cms-badge-success'],
+                        expiring: ['Expiring soon', 'cms-badge-warning'],
+                        expired: ['Expired', 'cms-badge-danger'],
+                        missing: ['Missing', 'cms-badge-danger'],
+                        invalid: ['Invalid file', 'cms-badge-danger']
+                    };
+                    const [label, badgeClass] = labels[documentStatus] || labels.invalid;
+                    const badge = document.createElement('span');
+                    badge.className = 'cms-badge ' + badgeClass;
+                    badge.textContent = label;
+                    cell.appendChild(badge);
+                    cell.appendChild(document.createElement('br'));
+                    const details = document.createElement('small');
+                    details.className = 'text-muted';
+                    details.textContent = formatDate(expiryDate);
+                    cell.appendChild(details);
+                    return cell;
+                };
                 [
                     vehicle.license_plate,
                     vehicle.model,
                     vehicle.type_name,
                     Number(vehicle.max_weight_kg).toFixed(3) + ' kg',
-                    Number(vehicle.max_vol_m3).toFixed(3) + ' m³',
-                    formatDate(vehicle.insurance_expiry_date),
-                    vehicle.insurance_expiry_doc || 'Not uploaded',
-                    formatDate(vehicle.inspection_expiry_date),
-                    vehicle.inspection_expiry_doc || 'Not uploaded'
+                    Number(vehicle.max_vol_m3).toFixed(3) + ' m³'
                 ].forEach(value => {
                     const cell = document.createElement('td');
                     cell.textContent = value;
                     row.appendChild(cell);
                 });
+                row.appendChild(appendDocumentCell(
+                    vehicle.insurance_document_status,
+                    vehicle.insurance_expiry_date
+                ));
+                const insuranceFile = document.createElement('td');
+                insuranceFile.textContent = ['valid', 'expiring', 'expired'].includes(vehicle.insurance_document_status)
+                    ? 'Document on file'
+                    : 'Unavailable';
+                row.appendChild(insuranceFile);
+                row.appendChild(appendDocumentCell(
+                    vehicle.inspection_document_status,
+                    vehicle.inspection_expiry_date
+                ));
+                const inspectionFile = document.createElement('td');
+                inspectionFile.textContent = ['valid', 'expiring', 'expired'].includes(vehicle.inspection_document_status)
+                    ? 'Document on file'
+                    : 'Unavailable';
+                row.appendChild(inspectionFile);
                 const statusCell = document.createElement('td');
                 const badge = document.createElement('span');
                 badge.className = 'cms-badge ' + statusClass;
                 badge.textContent = statusLabel;
                 statusCell.appendChild(badge);
                 row.appendChild(statusCell);
+                const updatedCell = document.createElement('td');
+                updatedCell.textContent = formatDate(vehicle.documents_updated_at);
+                row.appendChild(updatedCell);
                 tableBody.appendChild(row);
             });
         }
@@ -2889,12 +2930,41 @@ async function cmsLoadCourierVehiclesPage() {
             form.elements.max_weight_kg.value = selected?.dataset.maxWeight || '';
             form.elements.max_vol_m3.value = selected?.dataset.maxVolume || '';
         };
+
+        if (updateForm) {
+            const vehicleSelect = updateForm.elements.vehicle_id;
+            const previousVehicleId = vehicleSelect.value;
+            vehicleSelect.replaceChildren();
+            const updatePlaceholder = document.createElement('option');
+            updatePlaceholder.value = '';
+            updatePlaceholder.textContent = result.vehicles.length ? 'Select a vehicle' : 'No vehicles registered';
+            vehicleSelect.appendChild(updatePlaceholder);
+            result.vehicles.forEach(vehicle => {
+                const option = document.createElement('option');
+                option.value = String(vehicle.vehicle_id);
+                option.textContent = vehicle.license_plate + ' - ' + vehicle.model;
+                vehicleSelect.appendChild(option);
+            });
+            vehicleSelect.disabled = result.vehicles.length === 0;
+            if (result.vehicles.some(vehicle => String(vehicle.vehicle_id) === previousVehicleId)) {
+                vehicleSelect.value = previousVehicleId;
+            }
+            const fillUpdateDates = () => {
+                const vehicle = result.vehicles.find(item =>
+                    String(item.vehicle_id) === vehicleSelect.value
+                );
+                updateForm.elements.insurance_expiry_date.value = vehicle?.insurance_expiry_date || '';
+                updateForm.elements.inspection_expiry_date.value = vehicle?.inspection_expiry_date || '';
+            };
+            vehicleSelect.onchange = fillUpdateDates;
+            fillUpdateDates();
+        }
     } catch (error) {
         console.error('Could not load Courier vehicles.', error);
         tableBody.textContent = '';
         const row = document.createElement('tr');
         const cell = document.createElement('td');
-        cell.colSpan = 10;
+        cell.colSpan = 11;
         cell.className = 'text-danger';
         cell.textContent = error.message || 'Could not load vehicles.';
         row.appendChild(cell);
@@ -2924,13 +2994,20 @@ async function cmsSubmitCourierVehicle(event) {
     const submitButton = form.querySelector('button[type="submit"]');
     if (submitButton) submitButton.disabled = true;
     try {
-        const result = await cmsAuthRequest('api/courier/vehicles.php', 'POST', {
-            license_plate: form.elements.license_plate.value.trim(),
-            model: form.elements.model.value.trim(),
-            type_id: Number(form.elements.type_id.value),
-            insurance_expiry_date: form.elements.insurance_expiry_date.value,
-            inspection_expiry_date: form.elements.inspection_expiry_date.value
+        const payload = new FormData();
+        [
+            'license_plate',
+            'model',
+            'type_id',
+            'insurance_expiry_date',
+            'inspection_expiry_date',
+            'insurance_document',
+            'inspection_document'
+        ].forEach(name => {
+            const field = form.elements[name];
+            payload.append(name, field.type === 'file' ? field.files[0] : field.value.trim());
         });
+        const result = await cmsAuthRequest('api/courier/vehicles.php', 'POST', payload);
         cmsToast(result.message || 'Vehicle submitted for review.');
         form.reset();
         form.elements.max_weight_kg.value = '';
@@ -2939,6 +3016,39 @@ async function cmsSubmitCourierVehicle(event) {
     } catch (error) {
         console.error('Could not register the vehicle.', error);
         cmsToast(error.message || 'Could not register the vehicle.');
+    } finally {
+        if (submitButton) submitButton.disabled = false;
+    }
+}
+
+async function cmsSubmitCourierVehicleDocuments(event) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!cmsValidate(form)) return;
+    if (!form.elements.insurance_document.files.length &&
+        !form.elements.inspection_document.files.length) {
+        cmsToast('Upload at least one updated document.');
+        return;
+    }
+
+    const submitButton = form.querySelector('button[type="submit"]');
+    if (submitButton) submitButton.disabled = true;
+    try {
+        const payload = new FormData();
+        ['vehicle_id', 'insurance_expiry_date', 'inspection_expiry_date'].forEach(name => {
+            payload.append(name, form.elements[name].value);
+        });
+        ['insurance_document', 'inspection_document'].forEach(name => {
+            const file = form.elements[name].files[0];
+            if (file) payload.append(name, file);
+        });
+        const result = await cmsAuthRequest('api/courier/vehicles.php', 'POST', payload);
+        cmsToast(result.message || 'Updated documents submitted for review.');
+        form.reset();
+        await cmsLoadCourierVehiclesPage();
+    } catch (error) {
+        console.error('Could not update vehicle documents.', error);
+        cmsToast(error.message || 'Could not update vehicle documents.');
     } finally {
         if (submitButton) submitButton.disabled = false;
     }
@@ -4193,6 +4303,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     // Vehicle registration
     const vehicleForm = document.getElementById('vehicleForm');
+    const vehicleDocumentsForm = document.getElementById('vehicleDocumentsForm');
     const setVehicleExpiryDateMinimums = () => {
         const today = new Date();
         const todayValue = [
@@ -4200,13 +4311,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             String(today.getMonth() + 1).padStart(2, '0'),
             String(today.getDate()).padStart(2, '0')
         ].join('-');
-        ['insurance_expiry_date', 'inspection_expiry_date'].forEach(name => {
-            vehicleForm.elements[name].min = todayValue;
+        [vehicleForm, vehicleDocumentsForm].filter(Boolean).forEach(form => {
+            ['insurance_expiry_date', 'inspection_expiry_date'].forEach(name => {
+                form.elements[name].min = todayValue;
+            });
         });
     };
-    if (vehicleForm) setVehicleExpiryDateMinimums();
+    if (vehicleForm || vehicleDocumentsForm) setVehicleExpiryDateMinimums();
     // Submit vehicle registrations to the PHP/PDO backend.
     vehicleForm?.addEventListener('submit', cmsSubmitCourierVehicle);
+    vehicleDocumentsForm?.addEventListener('submit', cmsSubmitCourierVehicleDocuments);
 
     // Admin profile
     const profileForm = document.getElementById('adminProfileForm');

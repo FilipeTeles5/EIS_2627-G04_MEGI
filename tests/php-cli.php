@@ -7,6 +7,7 @@ require_once dirname(__DIR__) . '/src/DAL/AuthRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/AuthService.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorage.php';
+require_once dirname(__DIR__) . '/src/Services/VehicleDocumentStorage.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierRouteMapService.php';
 require_once dirname(__DIR__) . '/api/bootstrap.php';
 
@@ -18,6 +19,7 @@ if (!extension_loaded('fileinfo') || !extension_loaded('zlib')) {
 $passed = 0;
 $failures = [];
 $temporaryFiles = [];
+$temporaryDirectories = [];
 $test = static function (string $name, callable $assertion) use (&$passed, &$failures): void {
     try {
         $assertion();
@@ -286,14 +288,77 @@ $test('image larger than 5 MB is rejected before decoding', static function () u
     });
 });
 
+$previousVehicleDocumentsDir = getenv('VEHICLE_DOCUMENTS_DIR');
+$vehicleDocumentDirectory = sys_get_temp_dir() . DIRECTORY_SEPARATOR .
+    'movio-vehicle-doc-test-' . bin2hex(random_bytes(8));
+if (!@mkdir($vehicleDocumentDirectory, 0700, true)) {
+    throw new RuntimeException('Could not create temporary vehicle-document storage.');
+}
+$temporaryDirectories[] = $vehicleDocumentDirectory;
+$vehicleDocumentFilename = str_repeat('a', 64) . '.pdf';
+$vehicleDocumentPath = $vehicleDocumentDirectory . DIRECTORY_SEPARATOR . $vehicleDocumentFilename;
+if (file_put_contents(
+    $vehicleDocumentPath,
+    "%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n"
+) === false) {
+    throw new RuntimeException('Could not create the temporary PDF vehicle document.');
+}
+$temporaryFiles[] = $vehicleDocumentPath;
+putenv('VEHICLE_DOCUMENTS_DIR=' . $vehicleDocumentDirectory);
+$vehicleDocumentStorage = new \Movio\Services\VehicleDocumentStorage();
+$vehicleDocumentExpiry = (new DateTimeImmutable('today'))->modify('+90 days')->format('Y-m-d');
+$test('valid private PDF vehicle documents are eligible', static function () use (
+    $vehicleDocumentStorage,
+    $vehicleDocumentFilename,
+    $vehicleDocumentExpiry
+): void {
+    if (!$vehicleDocumentStorage->isDocumentEligible($vehicleDocumentExpiry, $vehicleDocumentFilename) ||
+        $vehicleDocumentStorage->documentStatus($vehicleDocumentExpiry, $vehicleDocumentFilename) !== 'valid') {
+        throw new RuntimeException('A valid stored vehicle document was not accepted.');
+    }
+});
+$test('expired vehicle documents are not eligible', static function () use (
+    $vehicleDocumentStorage,
+    $vehicleDocumentFilename
+): void {
+    $expiredDate = (new DateTimeImmutable('yesterday'))->format('Y-m-d');
+    if ($vehicleDocumentStorage->isDocumentEligible($expiredDate, $vehicleDocumentFilename) ||
+        $vehicleDocumentStorage->documentStatus($expiredDate, $vehicleDocumentFilename) !== 'expired') {
+        throw new RuntimeException('An expired vehicle document remained eligible.');
+    }
+});
+$test('vehicle document references cannot escape private storage', static function () use (
+    $vehicleDocumentStorage
+): void {
+    if ($vehicleDocumentStorage->inspectStoredDocument('../../outside.pdf') !== false) {
+        throw new RuntimeException('An unsafe vehicle document reference was accepted.');
+    }
+});
+
+if ($previousVehicleDocumentsDir === false) {
+    putenv('VEHICLE_DOCUMENTS_DIR');
+} else {
+    putenv('VEHICLE_DOCUMENTS_DIR=' . $previousVehicleDocumentsDir);
+}
 foreach ($temporaryFiles as $temporaryFile) {
     if (is_file($temporaryFile) && !@unlink($temporaryFile)) {
-        $failures[] = 'Could not remove temporary test file: ' . $temporaryFile;
+        $message = 'Could not remove temporary test file: ' . $temporaryFile;
+        $failures[] = $message;
+        fwrite(STDERR, "FAIL: {$message}\n");
+    }
+}
+foreach ($temporaryDirectories as $temporaryDirectory) {
+    if (is_dir($temporaryDirectory) && !@rmdir($temporaryDirectory)) {
+        $message = 'Could not remove temporary test directory: ' . $temporaryDirectory;
+        $failures[] = $message;
+        fwrite(STDERR, "FAIL: {$message}\n");
     }
 }
 
 if (session_status() === PHP_SESSION_ACTIVE && !session_destroy()) {
-    $failures[] = 'Could not destroy the test session.';
+    $message = 'Could not destroy the test session.';
+    $failures[] = $message;
+    fwrite(STDERR, "FAIL: {$message}\n");
 }
 
 echo sprintf("\n%d tests passed; %d failed.\n", $passed, count($failures));

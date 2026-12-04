@@ -1,0 +1,112 @@
+<?php
+declare(strict_types=1);
+
+namespace Movio\DAL;
+
+use PDO;
+
+final class StaffVehicleReviewRepository
+{
+    private PDO $pdo;
+
+    public function __construct(PDO $pdo)
+    {
+        $this->pdo = $pdo;
+    }
+
+    public function getVehiclesForReview(): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT vehicle.vehicle_id, vehicle.courier_id, courier.name AS courier_name,
+                    courier.email AS courier_email, vehicle.license_plate, vehicle.model,
+                    vehicle.type_id, vehicle_type.type_name,
+                    vehicle.insurance_expiry_date, vehicle.inspection_expiry_date,
+                    vehicle.insurance_expiry_doc, vehicle.inspection_expiry_doc,
+                    vehicle.approval_status, vehicle.documents_updated_at, vehicle.created_at
+             FROM vehicles AS vehicle
+             INNER JOIN users AS courier ON courier.user_id = vehicle.courier_id
+             INNER JOIN vehicle_types AS vehicle_type ON vehicle_type.type_id = vehicle.type_id
+             WHERE vehicle.approval_status <> :rejected_status
+             ORDER BY vehicle.created_at DESC, vehicle.vehicle_id DESC'
+        );
+        $statement->execute(['rejected_status' => 'rejected']);
+        return $statement->fetchAll();
+    }
+
+    public function getDecisionHistory(): array
+    {
+        $statement = $this->pdo->query(
+            'SELECT audit.audit_id, audit.vehicle_id, vehicle.license_plate,
+                    vehicle.model, reviewer.name AS reviewer_name,
+                    audit.audit_date, audit.decision, audit.comments
+             FROM vehicle_audit AS audit
+             INNER JOIN vehicles AS vehicle ON vehicle.vehicle_id = audit.vehicle_id
+             INNER JOIN users AS reviewer ON reviewer.user_id = audit.staff_id
+             ORDER BY audit.audit_date DESC, audit.audit_id DESC'
+        );
+        return $statement->fetchAll();
+    }
+
+    public function getVehicleForDecision(int $vehicleId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT vehicle_id, approval_status, insurance_expiry_date,
+                    inspection_expiry_date, insurance_expiry_doc, inspection_expiry_doc
+             FROM vehicles
+             WHERE vehicle_id = :vehicle_id
+             FOR UPDATE'
+        );
+        $statement->execute(['vehicle_id' => $vehicleId]);
+        return $statement->fetch();
+    }
+
+    public function applyDecision(int $vehicleId, string $decision): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE vehicles
+             SET approval_status = :decision
+             WHERE vehicle_id = :vehicle_id AND approval_status = :pending_status'
+        );
+        $statement->execute([
+            'decision' => $decision,
+            'vehicle_id' => $vehicleId,
+            'pending_status' => 'pending',
+        ]);
+        return $statement->rowCount() === 1;
+    }
+
+    public function addAudit(int $vehicleId, int $staffId, string $decision, string $comment): void
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO vehicle_audit (vehicle_id, staff_id, decision, comments)
+             VALUES (:vehicle_id, :staff_id, :decision, :comments)'
+        );
+        $statement->execute([
+            'vehicle_id' => $vehicleId,
+            'staff_id' => $staffId,
+            'decision' => $decision,
+            'comments' => $comment,
+        ]);
+    }
+
+    public function getDocumentReference(int $vehicleId, string $documentType): string|null|false
+    {
+        $column = match ($documentType) {
+            'insurance' => 'insurance_expiry_doc',
+            'inspection' => 'inspection_expiry_doc',
+            default => false,
+        };
+        if ($column === false) {
+            return false;
+        }
+
+        $statement = $this->pdo->prepare(
+            'SELECT ' . $column . '
+             FROM vehicles
+             WHERE vehicle_id = :vehicle_id'
+        );
+        $statement->execute(['vehicle_id' => $vehicleId]);
+        $reference = $statement->fetchColumn();
+        return $reference === false || $reference === null ? $reference : (string) $reference;
+    }
+}
