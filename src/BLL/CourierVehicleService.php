@@ -121,7 +121,7 @@ final class CourierVehicleService
         ];
     }
 
-    public function updateVehicleDocuments(
+    public function updateVehicle(
         int $courierId,
         array $request,
         array $uploads
@@ -131,21 +131,52 @@ final class CourierVehicleService
             throw new InvalidArgumentException('vehicle_id must be a positive integer.');
         }
 
-        $insuranceExpiry = $this->validateExpiryDate(
-            $request['insurance_expiry_date'] ?? null,
-            'insurance_expiry_date'
-        );
-        $inspectionExpiry = $this->validateExpiryDate(
-            $request['inspection_expiry_date'] ?? null,
-            'inspection_expiry_date'
-        );
         $vehicle = $this->repository->getVehicleForCourierForUpdate($courierId, (int) $vehicleId);
         if ($vehicle === false) {
             throw new \OutOfBoundsException('Vehicle not found.');
         }
         if ($this->repository->hasActiveRoute((int) $vehicleId)) {
-            throw new \DomainException('Vehicle documents cannot be updated while the vehicle is on an active route.');
+            throw new \DomainException('Vehicle details cannot be updated while it is on an active route.');
         }
+
+        $licensePlateValue = $request['license_plate'] ?? $vehicle['license_plate'];
+        if (!is_string($licensePlateValue)) {
+            throw new InvalidArgumentException('license_plate must be text.');
+        }
+        $licensePlate = strtoupper(trim($licensePlateValue));
+        if (!preg_match('/^(?:[A-Z]{2}-[0-9]{2}-[A-Z]{2}|[0-9]{2}-[A-Z]{2}-[0-9]{2}|[0-9]{2}-[0-9]{2}-[A-Z]{2}|[A-Z]{2}-[0-9]{2}-[0-9]{2})$/D', $licensePlate)) {
+            throw new InvalidArgumentException('license_plate must use a valid Portuguese format.');
+        }
+
+        $modelValue = $request['model'] ?? $vehicle['model'];
+        if (!is_string($modelValue)) {
+            throw new InvalidArgumentException('model must be text.');
+        }
+        $model = trim($modelValue);
+        if ($model === '' || strlen($model) > 100) {
+            throw new InvalidArgumentException('model must contain between 1 and 100 characters.');
+        }
+
+        $typeId = filter_var($request['type_id'] ?? $vehicle['type_id'], FILTER_VALIDATE_INT);
+        if ($typeId === false || $typeId === null || $typeId < 1) {
+            throw new InvalidArgumentException('type_id must be a positive integer.');
+        }
+        $type = $this->repository->getTypeById((int) $typeId);
+        if ($type === false) {
+            throw new InvalidArgumentException('The selected vehicle type does not exist.');
+        }
+        if ($this->repository->licensePlateExists($licensePlate, (int) $vehicleId)) {
+            throw new InvalidArgumentException('A vehicle with this license plate already exists.');
+        }
+
+        $insuranceExpiry = $this->validateExpiryDate(
+            $request['insurance_expiry_date'] ?? $vehicle['insurance_expiry_date'],
+            'insurance_expiry_date'
+        );
+        $inspectionExpiry = $this->validateExpiryDate(
+            $request['inspection_expiry_date'] ?? $vehicle['inspection_expiry_date'],
+            'inspection_expiry_date'
+        );
 
         $storedDocuments = [];
         try {
@@ -163,18 +194,33 @@ final class CourierVehicleService
             if ($inspectionDocument !== null) {
                 $storedDocuments[] = $inspectionDocument;
             }
-            if ($storedDocuments === []) {
-                throw new InvalidArgumentException('Upload at least one updated insurance or inspection document.');
-            }
 
-            $this->repository->updateVehicleDocuments(
-                $courierId,
-                (int) $vehicleId,
-                $insuranceExpiry,
-                $inspectionExpiry,
-                $insuranceDocument,
-                $inspectionDocument
-            );
+            $documentsChanged = $insuranceDocument !== null ||
+                $inspectionDocument !== null ||
+                $insuranceExpiry !== $vehicle['insurance_expiry_date'] ||
+                $inspectionExpiry !== $vehicle['inspection_expiry_date'];
+            $vehicleDetailsChanged =
+                $licensePlate !== $vehicle['license_plate'] ||
+                $model !== $vehicle['model'] ||
+                (int) $typeId !== (int) $vehicle['type_id'];
+            $changed = $documentsChanged || $vehicleDetailsChanged;
+
+            if ($changed) {
+                $this->repository->updateVehicle(
+                    $courierId,
+                    (int) $vehicleId,
+                    (int) $typeId,
+                    $licensePlate,
+                    $model,
+                    (float) $type['max_weight_kg'],
+                    (float) $type['max_vol_m3'],
+                    $insuranceExpiry,
+                    $inspectionExpiry,
+                    $insuranceDocument,
+                    $inspectionDocument,
+                    $documentsChanged
+                );
+            }
         } catch (Throwable $exception) {
             $this->cleanupDocuments($storedDocuments);
             throw $exception;
@@ -192,7 +238,16 @@ final class CourierVehicleService
 
         return [
             'vehicle_id' => (int) $vehicleId,
-            'approval_status' => 'pending',
+            'type_id' => (int) $typeId,
+            'type_name' => $type['type_name'],
+            'license_plate' => $licensePlate,
+            'model' => $model,
+            'max_weight_kg' => $type['max_weight_kg'],
+            'max_vol_m3' => $type['max_vol_m3'],
+            'insurance_expiry_date' => $insuranceExpiry,
+            'inspection_expiry_date' => $inspectionExpiry,
+            'approval_status' => $changed ? 'pending' : $vehicle['approval_status'],
+            'changed' => $changed,
             '_new_document_refs' => $storedDocuments,
             '_old_document_refs' => $oldDocuments,
         ];

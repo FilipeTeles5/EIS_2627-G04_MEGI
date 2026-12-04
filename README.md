@@ -19,7 +19,7 @@ To try the account flow, import the schema and seed, sign in with the demo Admin
 
 The public tracking page accepts the sample order references `1042`, `1031` and `1028`. It displays recorded example details only; it does not query live shipments or a backend. Other references return a not-found message.
 
-The project uses the themed `css/style.css`, application styles in `css/cms.css` and the page interactions in `js/main.js` and `js/cms.js`. Client payment checkouts open in a new tab; allow pop-ups for the local Movio site so the checkout's **Close Window** button can close that tab.
+The project uses the themed `css/style.css`, application styles in `css/cms.css` and the page interactions in `js/main.js` and `js/cms.js`. Courier vehicle details can be edited from **My Vehicles**; changing details or documents returns the vehicle to Staff review. Weight and volume limits are derived from the selected vehicle type. Client payment checkouts open in a new tab; allow pop-ups for the local Movio site so the checkout's **Close Window** button can close that tab.
 
 ## Backend setup (XAMPP)
 

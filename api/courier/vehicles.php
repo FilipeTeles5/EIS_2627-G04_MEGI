@@ -58,7 +58,14 @@ try {
     }
     $isUpdate = array_key_exists('vehicle_id', $_POST);
     $allowedFields = $isUpdate
-        ? ['vehicle_id', 'insurance_expiry_date', 'inspection_expiry_date']
+        ? [
+            'vehicle_id',
+            'license_plate',
+            'model',
+            'type_id',
+            'insurance_expiry_date',
+            'inspection_expiry_date',
+        ]
         : ['license_plate', 'model', 'type_id', 'insurance_expiry_date', 'inspection_expiry_date'];
     if (array_diff(array_keys($_POST), $allowedFields) !== []) {
         movioRespond(422, ['error' => 'Unexpected vehicle form fields were submitted.']);
@@ -70,7 +77,7 @@ try {
     $result = null;
     try {
         if ($isUpdate) {
-            $result = $service->updateVehicleDocuments($courierId, $_POST, $_FILES);
+            $result = $service->updateVehicle($courierId, $_POST, $_FILES);
         } else {
             $result = $service->registerVehicle($courierId, $_POST, $_FILES);
         }
@@ -146,7 +153,9 @@ try {
     }
     movioRespond($isUpdate ? 200 : 201, [
         'message' => $isUpdate
-            ? 'Vehicle documents updated and submitted for Staff review.'
+            ? (($result['changed'] ?? false)
+                ? 'Vehicle details updated and submitted for Staff review.'
+                : 'No vehicle changes were made.')
             : 'Vehicle and documents submitted for Staff review.',
         'vehicle' => $result,
     ]);
@@ -159,6 +168,9 @@ try {
 } catch (PDOException $exception) {
     if (isset($pdo) && $pdo->inTransaction()) {
         $pdo->rollBack();
+    }
+    if ($exception->getCode() === '23000' && (int) ($exception->errorInfo[1] ?? 0) === 1062) {
+        movioRespond(409, ['error' => 'A vehicle with this license plate already exists.']);
     }
     error_log($exception->getMessage());
     movioRespond(500, ['error' => 'The Courier vehicle service could not access the database.']);

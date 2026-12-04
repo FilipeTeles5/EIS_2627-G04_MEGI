@@ -2824,7 +2824,7 @@ async function cmsLoadCourierVehiclesPage() {
         if (!result.vehicles.length) {
             const row = document.createElement('tr');
             const cell = document.createElement('td');
-            cell.colSpan = 11;
+            cell.colSpan = 12;
             cell.className = 'text-muted';
             cell.textContent = 'No vehicles registered yet.';
             row.appendChild(cell);
@@ -2905,6 +2905,22 @@ async function cmsLoadCourierVehiclesPage() {
                 const updatedCell = document.createElement('td');
                 updatedCell.textContent = formatDate(vehicle.documents_updated_at);
                 row.appendChild(updatedCell);
+                const actionsCell = document.createElement('td');
+                const editButton = document.createElement('button');
+                editButton.type = 'button';
+                editButton.className = 'btn btn-sm btn-outline-primary';
+                editButton.textContent = 'Edit';
+                editButton.setAttribute('aria-label', 'Edit vehicle ' + vehicle.license_plate);
+                editButton.addEventListener('click', () => {
+                    if (!updateForm) return;
+                    const select = updateForm.elements.vehicle_id;
+                    select.value = String(vehicle.vehicle_id);
+                    select.dispatchEvent(new Event('change'));
+                    updateForm.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    updateForm.elements.license_plate.focus({ preventScroll: true });
+                });
+                actionsCell.appendChild(editButton);
+                row.appendChild(actionsCell);
                 tableBody.appendChild(row);
             });
         }
@@ -2933,7 +2949,27 @@ async function cmsLoadCourierVehiclesPage() {
 
         if (updateForm) {
             const vehicleSelect = updateForm.elements.vehicle_id;
+            const editTypeSelect = updateForm.elements.type_id;
             const previousVehicleId = vehicleSelect.value;
+            editTypeSelect.replaceChildren();
+            const editTypePlaceholder = document.createElement('option');
+            editTypePlaceholder.value = '';
+            editTypePlaceholder.textContent = 'Select vehicle type';
+            editTypeSelect.appendChild(editTypePlaceholder);
+            result.vehicle_types.forEach(type => {
+                const option = document.createElement('option');
+                option.value = String(type.type_id);
+                option.textContent = type.type_name;
+                option.dataset.maxWeight = String(type.max_weight_kg);
+                option.dataset.maxVolume = String(type.max_vol_m3);
+                editTypeSelect.appendChild(option);
+            });
+            editTypeSelect.disabled = result.vehicle_types.length === 0;
+            editTypeSelect.onchange = () => {
+                const selected = editTypeSelect.options[editTypeSelect.selectedIndex];
+                updateForm.elements.max_weight_kg.value = selected?.dataset.maxWeight || '';
+                updateForm.elements.max_vol_m3.value = selected?.dataset.maxVolume || '';
+            };
             vehicleSelect.replaceChildren();
             const updatePlaceholder = document.createElement('option');
             updatePlaceholder.value = '';
@@ -2949,22 +2985,28 @@ async function cmsLoadCourierVehiclesPage() {
             if (result.vehicles.some(vehicle => String(vehicle.vehicle_id) === previousVehicleId)) {
                 vehicleSelect.value = previousVehicleId;
             }
-            const fillUpdateDates = () => {
+            const fillEditForm = () => {
                 const vehicle = result.vehicles.find(item =>
                     String(item.vehicle_id) === vehicleSelect.value
                 );
+                updateForm.elements.license_plate.value = vehicle?.license_plate || '';
+                updateForm.elements.model.value = vehicle?.model || '';
+                editTypeSelect.value = vehicle ? String(vehicle.type_id) : '';
+                editTypeSelect.dispatchEvent(new Event('change'));
                 updateForm.elements.insurance_expiry_date.value = vehicle?.insurance_expiry_date || '';
                 updateForm.elements.inspection_expiry_date.value = vehicle?.inspection_expiry_date || '';
+                updateForm.elements.insurance_document.value = '';
+                updateForm.elements.inspection_document.value = '';
             };
-            vehicleSelect.onchange = fillUpdateDates;
-            fillUpdateDates();
+            vehicleSelect.onchange = fillEditForm;
+            fillEditForm();
         }
     } catch (error) {
         console.error('Could not load Courier vehicles.', error);
         tableBody.textContent = '';
         const row = document.createElement('tr');
         const cell = document.createElement('td');
-        cell.colSpan = 11;
+        cell.colSpan = 12;
         cell.className = 'text-danger';
         cell.textContent = error.message || 'Could not load vehicles.';
         row.appendChild(cell);
@@ -3025,17 +3067,19 @@ async function cmsSubmitCourierVehicleDocuments(event) {
     event.preventDefault();
     const form = event.currentTarget;
     if (!cmsValidate(form)) return;
-    if (!form.elements.insurance_document.files.length &&
-        !form.elements.inspection_document.files.length) {
-        cmsToast('Upload at least one updated document.');
-        return;
-    }
 
     const submitButton = form.querySelector('button[type="submit"]');
     if (submitButton) submitButton.disabled = true;
     try {
         const payload = new FormData();
-        ['vehicle_id', 'insurance_expiry_date', 'inspection_expiry_date'].forEach(name => {
+        [
+            'vehicle_id',
+            'license_plate',
+            'model',
+            'type_id',
+            'insurance_expiry_date',
+            'inspection_expiry_date'
+        ].forEach(name => {
             payload.append(name, form.elements[name].value);
         });
         ['insurance_document', 'inspection_document'].forEach(name => {

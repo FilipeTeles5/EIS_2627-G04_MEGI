@@ -109,7 +109,8 @@ final class CourierVehicleRepository
     public function getVehicleForCourierForUpdate(int $courierId, int $vehicleId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT vehicle_id, approval_status, insurance_expiry_date, inspection_expiry_date,
+            'SELECT vehicle_id, license_plate, model, type_id, approval_status,
+                    insurance_expiry_date, inspection_expiry_date,
                     insurance_expiry_doc, inspection_expiry_doc
              FROM vehicles
              WHERE vehicle_id = :vehicle_id AND courier_id = :courier_id
@@ -138,30 +139,50 @@ final class CourierVehicleRepository
         return $statement->fetchColumn() !== false;
     }
 
-    public function updateVehicleDocuments(
+    public function updateVehicle(
         int $courierId,
         int $vehicleId,
+        int $typeId,
+        string $licensePlate,
+        string $model,
+        float $maxWeightKg,
+        float $maxVolumeM3,
         string $insuranceExpiryDate,
         string $inspectionExpiryDate,
         ?string $insuranceDocument,
-        ?string $inspectionDocument
+        ?string $inspectionDocument,
+        bool $documentsChanged
     ): void {
         $statement = $this->pdo->prepare(
             'UPDATE vehicles
-             SET insurance_expiry_date = :insurance_expiry_date,
+             SET type_id = :type_id,
+                 license_plate = :license_plate,
+                 model = :model,
+                 max_weight_kg = :max_weight_kg,
+                 max_vol_m3 = :max_vol_m3,
+                 insurance_expiry_date = :insurance_expiry_date,
                  inspection_expiry_date = :inspection_expiry_date,
                  insurance_expiry_doc = COALESCE(:insurance_expiry_doc, insurance_expiry_doc),
                  inspection_expiry_doc = COALESCE(:inspection_expiry_doc, inspection_expiry_doc),
                  approval_status = :approval_status,
-                 documents_updated_at = CURRENT_TIMESTAMP
+                 documents_updated_at = CASE
+                     WHEN :documents_changed = 1 THEN CURRENT_TIMESTAMP
+                     ELSE documents_updated_at
+                 END
              WHERE vehicle_id = :vehicle_id AND courier_id = :courier_id'
         );
         $statement->execute([
+            'type_id' => $typeId,
+            'license_plate' => $licensePlate,
+            'model' => $model,
+            'max_weight_kg' => number_format($maxWeightKg, 3, '.', ''),
+            'max_vol_m3' => number_format($maxVolumeM3, 3, '.', ''),
             'insurance_expiry_date' => $insuranceExpiryDate,
             'inspection_expiry_date' => $inspectionExpiryDate,
             'insurance_expiry_doc' => $insuranceDocument,
             'inspection_expiry_doc' => $inspectionDocument,
             'approval_status' => 'pending',
+            'documents_changed' => $documentsChanged ? 1 : 0,
             'vehicle_id' => $vehicleId,
             'courier_id' => $courierId,
         ]);
