@@ -268,7 +268,7 @@ final class CourierRouteMapService
         return $coordinate;
     }
 
-    private static function greatCircleDistance(array $from, array $to): float
+    public static function greatCircleDistance(array $from, array $to): float
     {
         $earthRadiusKm = 6371.0088;
         $latitudeDelta = deg2rad($to[0] - $from[0]);

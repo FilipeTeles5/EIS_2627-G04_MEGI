@@ -67,7 +67,7 @@ Implemented WP2 functionality includes vehicle-type capacity checks, approved-ve
 
 Mutating route/order operations require an approved Courier and an approved, owned vehicle where applicable. If a Courier becomes unapproved while an active route exists, route progress can still be read by its authenticated owner, but mutations are rejected. The appropriate operational policy for resolving that active route is intentionally unspecified and needs agreement with the WP3 owner; this implementation does not invent a reassignment or completion path.
 
-WP3 proposal persistence is implemented as an internal BLL/DAL service; the API, dispatch role, proximity algorithm and route assignment after acceptance are not implemented. The eligible-order query and route-pooling service remain integration points for the next dispatch phase. WP4 actual-weight/re-weighing and Return-to-Origin (RTO) state are not implemented. Pickup capacity/payment checks plus delivery/finish blockers are the WP4 integration points. Until then, unresolved cancellations conservatively block normal route completion.
+WP3 proposal persistence and internal proximity selection are implemented as BLL/DAL services. There is still no dispatch API or authorized dispatch role, and acceptance does not assign an order to a Route; unassigned orders remain unavailable to Couriers. The eligible-order query and route-pooling service remain integration points for a later dispatch workflow. WP4 actual-weight/re-weighing and Return-to-Origin (RTO) state are not implemented. Pickup capacity/payment checks plus delivery/finish blockers are the WP4 integration points. Until then, unresolved cancellations conservatively block normal route completion.
 
 ## Multi-stop Courier route maps
 
@@ -461,7 +461,7 @@ WHERE route_id = 123;
 
 Check that `file_path` is a generated filename rather than an absolute path, and that the same filename exists only in the private storage directory. Use invalid MIME data, a blank signature, an oversized image, an order owned by another Courier, an out-of-sequence delivery, and a duplicate upload to verify errors do not change the order status or add a second history entry. After all orders have valid proofs, **Finish route** becomes available; finish it and verify the route status is `completed`, all order associations and status history remain, and the Courier dashboard shows the updated counts. Do not manually insert proof rows or perform successful-completion tests against seeded active routes.
 
-WP3 delivery-proposal persistence is implemented, but dispatch authorization, proximity allocation and route assignment after acceptance remain future work. WP4 RTO/re-weighting is not implemented. Cancelled or return-unresolved orders continue to block normal delivery progression and route finish. When WP4 adds persisted RTO/actual-weight rules, its contract must be integrated into the upload-and-complete validation before those cases are enabled.
+WP3 delivery-proposal persistence and internal proximity allocation are implemented, but dispatch authorization and route assignment after acceptance remain future work. WP4 RTO/re-weighting is not implemented. Cancelled or return-unresolved orders continue to block normal delivery progression and route finish. When WP4 adds persisted RTO/actual-weight rules, its contract must be integrated into the upload-and-complete validation before those cases are enabled.
 
 ## WP3 delivery proposal persistence
 
@@ -487,3 +487,19 @@ The state logic is in `src/BLL/DeliveryProposalService.php`; prepared PDO statem
 ```
 
 The test uses an existing paid, pending, unassigned order and two approved Couriers, checks expiry and sequential states, and rolls back every inserted or updated row. It does not assign or otherwise change the order.
+
+## WP3 Courier proximity selection
+
+`src/BLL/CourierProximityService.php::findClosestCourier($orderId)` is an internal selector; it does not create a proposal, assign an order, change proposal expiry states, or expose a new API/UI. It only considers orders returned by `courier_available_orders` (pending, unassigned and payment-confirmed). A Courier's location is the destination of their most recently completed delivery, ordered by `completed_at` and then `order_id`; Couriers without that history are excluded without a fallback location.
+
+The selector filters to approved Courier accounts and uses `CourierVehicleService` to require an approved vehicle with valid, unexpired insurance and inspection documents. It excludes any Courier already contacted for that order and stops when the order already has a pending or accepted proposal. Distances use the shared Haversine/great-circle calculation in `CourierRouteMapService`, in kilometres, with a deterministic Courier-ID tie-break. Results include the selected Courier, distance, location, suitable vehicle and any reusable planning Route.
+
+Route availability and capacity follow the existing `RoutePoolService` rules: an active Route or inconsistent multiple planning Routes makes the Courier unavailable, while a single planning Route remains eligible if its existing load plus the new order fits an approved vehicle. This preserves Route pooling without bypassing the existing assignment checks.
+
+Run the database-backed integration test from the repository root:
+
+```powershell
+& "C:\xampp\php\php.exe" tests\wp3-proximity-allocation-db.php
+```
+
+It uses a paid/unassigned order and existing account/history records, inserts temporary Courier, vehicle, Route, order, product and proposal fixtures inside a transaction, and rolls back all database rows. It creates valid PDF documents in a temporary private directory and removes them afterward. The test checks three distinct delivery locations, the nearest selection, invalid documents, pending/unapproved Couriers, missing locations, proposal history, payment eligibility, planning-route pooling, capacity and active-route handling. The Courier page still reports that unassigned orders are managed by dispatch; the selector is not directly runnable from the site because no dispatch endpoint or authorized dispatch workflow exists yet.

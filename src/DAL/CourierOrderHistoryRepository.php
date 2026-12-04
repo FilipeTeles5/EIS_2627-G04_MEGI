@@ -73,6 +73,42 @@ final class CourierOrderHistoryRepository
         return $statement->fetch();
     }
 
+    public function getLastCompletedDeliveriesForApprovedCouriers(): array
+    {
+        $statement = $this->pdo->query(
+            'SELECT courier.user_id AS courier_id, completed.order_id,
+                    completed.completed_at, completed.dest_lat AS latitude,
+                    completed.dest_long AS longitude
+             FROM users AS courier
+             INNER JOIN routes AS assigned_route
+                 ON assigned_route.courier_id = courier.user_id
+             INNER JOIN orders AS completed
+                 ON completed.route_id = assigned_route.route_id
+             WHERE courier.role = \'courier\'
+               AND courier.approved_status = \'approved\'
+               AND completed.status = \'completed\'
+               AND completed.completed_at IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM orders AS newer
+                   INNER JOIN routes AS newer_route
+                       ON newer_route.route_id = newer.route_id
+                   WHERE newer_route.courier_id = courier.user_id
+                     AND newer.status = \'completed\'
+                     AND newer.completed_at IS NOT NULL
+                     AND (
+                         newer.completed_at > completed.completed_at
+                         OR (
+                             newer.completed_at = completed.completed_at
+                             AND newer.order_id > completed.order_id
+                         )
+                     )
+               )
+             ORDER BY courier.user_id'
+        );
+        return $statement->fetchAll();
+    }
+
     public function getCompletedProof(int $courierId, int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
