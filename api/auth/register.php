@@ -9,7 +9,7 @@ use Movio\DAL\AuthRepository;
 require_once dirname(__DIR__, 2) . '/src/DAL/AuthRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/AuthService.php';
 
-// Validate and create a Client/Courier account or a pending Staff application.
+// Validate and create an immediately available Client account or a pending application.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     header('Allow: POST');
     movioRespond(405, ['error' => 'Method not allowed. Use POST.']);
@@ -64,9 +64,6 @@ if (str_contains($password, "\0")) {
     movioRespond(422, ['error' => 'Password contains an unsupported character.']);
 }
 
-$approvedStatus = $role === 'staff' ? 'pending' : 'approved';
-$reviewComment = $role === 'staff' ? 'Application awaiting review.' : null;
-
 try {
     $pdo = movioDatabase();
     $user = (new AuthService(new AuthRepository($pdo)))->register([
@@ -76,14 +73,15 @@ try {
         'phone' => $phone,
         'nif' => $nif,
         'role' => $role,
-        'approved_status' => $approvedStatus,
-        'review_comment' => $reviewComment,
     ], $password);
 
-    if ($role === 'staff') {
+    if ($role !== 'client') {
+        $approver = $role === 'courier' ? 'Staff' : 'Admin';
+        $applicationType = $role === 'courier' ? 'Courier' : 'Staff';
         movioRespond(202, [
             'pending' => true,
-            'message' => 'Your Staff application has been submitted and is awaiting Admin approval.',
+            'message' => $applicationType . ' application submitted. It is awaiting ' .
+                $approver . ' approval before sign-in.',
         ]);
     }
 
@@ -96,6 +94,8 @@ try {
 
     error_log($exception->getMessage());
     movioRespond(500, ['error' => 'Could not create the account.']);
+} catch (InvalidArgumentException $exception) {
+    movioRespond(422, ['error' => $exception->getMessage()]);
 } catch (RuntimeException $exception) {
     error_log($exception->getMessage());
     movioRespond(500, ['error' => 'Could not secure the account password.']);

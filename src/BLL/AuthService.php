@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Movio\BLL;
 
+use InvalidArgumentException;
 use Movio\DAL\AuthRepository;
 use RuntimeException;
 
@@ -34,6 +35,28 @@ final class AuthService
 
     public function register(array $account, string $password): array
     {
+        $role = $account['role'] ?? null;
+        if (!is_string($role)) {
+            throw new InvalidArgumentException('Choose a supported account type.');
+        }
+
+        switch ($role) {
+            case 'client':
+                $account['approved_status'] = 'approved';
+                $account['review_comment'] = null;
+                break;
+            case 'courier':
+                $account['approved_status'] = 'pending';
+                $account['review_comment'] = 'Application awaiting Staff approval.';
+                break;
+            case 'staff':
+                $account['approved_status'] = 'pending';
+                $account['review_comment'] = 'Application awaiting Admin approval.';
+                break;
+            default:
+                throw new InvalidArgumentException('Choose a supported account type.');
+        }
+
         $passwordHash = password_hash($password, PASSWORD_DEFAULT);
         if (!is_string($passwordHash)) {
             throw new RuntimeException('Could not secure the account password.');

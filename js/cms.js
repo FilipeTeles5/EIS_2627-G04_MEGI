@@ -3802,12 +3802,21 @@ document.addEventListener('DOMContentLoaded', async () => {
         validateNif();
         const updateRoleHint = () => {
             if (roleHint && roleSelect) {
-                const applyingForStaff = roleSelect.value === 'staff';
-                roleHint.textContent = applyingForStaff
-                    ? 'Staff registration submits a database application. An Admin must approve it before sign-in.'
-                    : 'Client and Courier accounts are created in the database and signed in automatically.';
+                const roleMessages = {
+                    client: 'Client accounts are approved immediately and signed in automatically.',
+                    courier: 'Courier applications are saved as pending until Staff approves them.',
+                    staff: 'Staff applications are saved as pending until an Admin approves them.'
+                };
+                const roleLabels = {
+                    courier: 'Courier',
+                    staff: 'Staff'
+                };
+                const role = roleSelect.value;
+                roleHint.textContent = roleMessages[role] || roleMessages.client;
                 if (submitButton) {
-                    submitButton.textContent = applyingForStaff ? 'Submit Staff Application' : 'Create Account';
+                    submitButton.textContent = role === 'client'
+                        ? 'Create Account'
+                        : 'Submit ' + (roleLabels[role] || 'Account') + ' Application';
                 }
             }
         };

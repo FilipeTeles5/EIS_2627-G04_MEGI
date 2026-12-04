@@ -100,6 +100,7 @@ $test('registration stores a password hash and returns no password', static func
     if (
         $authRepository->savedPasswordHash === 'TestPassword123' ||
         !password_verify('TestPassword123', $authRepository->savedPasswordHash) ||
+        ($authRepository->account['approved_status'] ?? null) !== 'approved' ||
         array_key_exists('password_hash', $user)
     ) {
         throw new RuntimeException('Registration did not safely hash or omit the password.');
@@ -116,6 +117,34 @@ $test('login rejects an incorrect password', static function () use ($authServic
         throw new RuntimeException('An incorrect password was accepted.');
     }
 });
+$test('registration approval is selected by account role', static function () use (
+    $authRepository,
+    $authService
+): void {
+    $cases = [
+        'client' => ['approved', null],
+        'courier' => ['pending', 'Application awaiting Staff approval.'],
+        'staff' => ['pending', 'Application awaiting Admin approval.'],
+    ];
+    foreach ($cases as $role => [$expectedStatus, $expectedComment]) {
+        $authService->register([
+            'username' => 'cms-test',
+            'email' => 'cms-test@example.test',
+            'name' => 'CMS Test',
+            'phone' => '123456789',
+            'nif' => '245118321',
+            'role' => $role,
+            'approved_status' => 'rejected',
+            'review_comment' => 'Untrusted status supplied by the caller.',
+        ], 'TestPassword123');
+        if (
+            $authRepository->account['approved_status'] !== $expectedStatus ||
+            $authRepository->account['review_comment'] !== $expectedComment
+        ) {
+            throw new RuntimeException('Registration stored an incorrect approval state for ' . $role . '.');
+        }
+    }
+});
 $assertThrows = static function (string $expectedClass, callable $operation): void {
     try {
         $operation();
@@ -127,6 +156,21 @@ $assertThrows = static function (string $expectedClass, callable $operation): vo
     }
     throw new RuntimeException('Expected ' . $expectedClass . ' to be thrown.');
 };
+$test('registration rejects unsupported self-registration roles', static function () use (
+    $authService,
+    $assertThrows
+): void {
+    $assertThrows(InvalidArgumentException::class, static function () use ($authService): void {
+        $authService->register([
+            'username' => 'cms-test',
+            'email' => 'cms-test@example.test',
+            'name' => 'CMS Test',
+            'phone' => '123456789',
+            'nif' => '245118321',
+            'role' => 'admin',
+        ], 'TestPassword123');
+    });
+});
 $makePng = static function (int $width, int $height, callable $pixel): string {
     $scanlines = '';
     for ($y = 0; $y < $height; $y++) {

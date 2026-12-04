@@ -43,7 +43,7 @@
 
 <!-- Page introduction identifying the current view and its purpose. -->
 <section class="cms-page-hero text-center">
-  <div class="container"><h1>Join Movio</h1><p class="mx-auto mb-0">Create a Client or Courier account, or submit a Staff application for Admin review.</p></div>
+  <div class="container"><h1>Join Movio</h1><p class="mx-auto mb-0">Create a Client account or submit a Courier or Staff application for review.</p></div>
 </section>
 <!-- Main content section containing the primary information and actions for this page. -->
 <section class="container-fluid py-5">
@@ -65,12 +65,12 @@
           <div class="form-group col-md-6"><label for="registerRole">Account role</label><select id="registerRole" required class="form-control" name="role"><option value="client">Client</option><option value="courier">Courier</option><option value="staff">Apply for Staff</option></select></div>
         </div>
         <div class="form-group"><label for="registerPassword">Password</label><input id="registerPassword" required minlength="6" maxlength="72" autocomplete="new-password" type="password" class="form-control p-4" name="password"><div class="invalid-feedback">Use 6 to 72 characters.</div></div>
-        <p id="registerRoleHint" class="small text-muted">Client and Courier accounts are saved in the database. Staff applications require Admin approval.</p>
+        <p id="registerRoleHint" class="small text-muted">Client accounts are approved immediately. Courier and Staff applications require approval before sign-in.</p>
         <button class="btn btn-primary btn-block py-3" type="submit">Create Account</button>
       </form>
       <!-- Status message area for registration feedback. -->
       <div id="registerMessage" class="cms-alert cms-alert-success mt-3 d-none" role="status"></div>
-      <p class="small text-muted mt-3 mb-0">Account details are saved in the Movio database. Staff applications remain pending until an Admin approves them.</p>
+      <p class="small text-muted mt-3 mb-0">Client accounts are available immediately. Staff applications require Admin approval; Courier applications require Staff approval.</p>
       <p class="text-center mt-4 mb-0">Already have an account? <a href="login.html">Sign in</a>.</p>
     </div>
   </div>
