@@ -77,21 +77,46 @@ function movioSetAuthenticatedSession(int $userId, string $role, string $name, s
     ];
 }
 
-function movioRequireRole(string $requiredRole): int
+function movioCurrentUser(): ?array
 {
-    // Return the authenticated user ID only when the session has the required role.
+    // Return only a valid authenticated identity from the server-side session.
     movioStartSession();
 
     $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
     $role = $_SESSION['role'] ?? null;
-    if ($userId === false || $userId === null || $userId < 1 || !is_string($role)) {
+    if (
+        $userId === false || $userId === null || $userId < 1 ||
+        !is_string($role) ||
+        !in_array(strtolower($role), ['client', 'courier', 'staff', 'admin'], true)
+    ) {
+        return null;
+    }
+
+    return [
+        'user_id' => $userId,
+        'role' => strtolower($role),
+    ];
+}
+
+function movioRequireAuthenticated(): array
+{
+    $user = movioCurrentUser();
+    if ($user === null) {
         movioRespond(401, ['error' => 'Authentication is required.']);
     }
-    if (strtolower($role) !== strtolower($requiredRole)) {
+
+    return $user;
+}
+
+function movioRequireRole(string $requiredRole): int
+{
+    // Return the authenticated user ID only when the session has the required role.
+    $user = movioRequireAuthenticated();
+    if ($user['role'] !== strtolower($requiredRole)) {
         movioRespond(403, ['error' => 'This account is not allowed to perform this action.']);
     }
 
-    return $userId;
+    return $user['user_id'];
 }
 
 function movioDatabase(): PDO

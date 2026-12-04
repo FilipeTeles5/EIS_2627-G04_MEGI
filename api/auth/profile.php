@@ -10,12 +10,7 @@ if (!in_array($method, ['GET', 'PUT'], true)) {
     movioRespond(405, ['error' => 'Method not allowed. Use GET or PUT.']);
 }
 
-movioStartSession();
-$role = $_SESSION['role'] ?? null;
-if (!is_string($role) || !in_array($role, ['client', 'courier', 'staff', 'admin'], true)) {
-    movioRespond(401, ['error' => 'Authentication is required.']);
-}
-$userId = movioRequireRole($role);
+$userId = movioRequireAuthenticated()['user_id'];
 
 try {
     $pdo = movioDatabase();

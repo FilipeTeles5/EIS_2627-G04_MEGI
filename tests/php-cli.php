@@ -8,6 +8,7 @@ require_once dirname(__DIR__) . '/src/BLL/AuthService.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorage.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierRouteMapService.php';
+require_once dirname(__DIR__) . '/api/bootstrap.php';
 
 if (!extension_loaded('fileinfo') || !extension_loaded('zlib')) {
     fwrite(STDERR, "Tests require the PHP fileinfo and zlib extensions.\n");
@@ -27,6 +28,33 @@ $test = static function (string $name, callable $assertion) use (&$passed, &$fai
         fwrite(STDERR, "FAIL: {$name}: {$exception->getMessage()}\n");
     }
 };
+
+$test('authenticated session exposes only its validated identity', static function (): void {
+    if (session_status() !== PHP_SESSION_ACTIVE && !session_start()) {
+        throw new RuntimeException('Could not start a test session.');
+    }
+
+    $_SESSION = ['user_id' => 42, 'role' => 'Courier'];
+    $user = movioCurrentUser();
+    if (
+        $user !== ['user_id' => 42, 'role' => 'courier'] ||
+        movioRequireAuthenticated() !== $user ||
+        movioRequireRole('courier') !== 42
+    ) {
+        throw new RuntimeException('The authenticated identity or role was not validated correctly.');
+    }
+});
+$test('session identity rejects invalid roles and user IDs', static function (): void {
+    $_SESSION = ['user_id' => 42, 'role' => 'dispatcher'];
+    if (movioCurrentUser() !== null) {
+        throw new RuntimeException('An unsupported role was accepted.');
+    }
+
+    $_SESSION = ['user_id' => 0, 'role' => 'client'];
+    if (movioCurrentUser() !== null) {
+        throw new RuntimeException('An invalid user ID was accepted.');
+    }
+});
 
 class MovioTestAuthRepository extends \Movio\DAL\AuthRepository
 {
@@ -218,6 +246,10 @@ foreach ($temporaryFiles as $temporaryFile) {
     if (is_file($temporaryFile) && !@unlink($temporaryFile)) {
         $failures[] = 'Could not remove temporary test file: ' . $temporaryFile;
     }
+}
+
+if (session_status() === PHP_SESSION_ACTIVE && !session_destroy()) {
+    $failures[] = 'Could not destroy the test session.';
 }
 
 echo sprintf("\n%d tests passed; %d failed.\n", $passed, count($failures));

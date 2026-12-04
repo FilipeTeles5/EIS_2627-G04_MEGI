@@ -33,20 +33,14 @@ if (empty($_COOKIE[session_name()])) {
     exit;
 }
 
-movioStartSession();
-$userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
-$role = $_SESSION['role'] ?? null;
-$validRoles = ['client', 'courier', 'staff', 'admin'];
-if (
-    $userId === false || $userId === null || $userId < 1 ||
-    !is_string($role) || !in_array($role, $validRoles, true)
-) {
+$user = movioCurrentUser();
+if ($user === null) {
     header('Location: login.html', true, 303);
     exit;
 }
 
 $requiredRole = $pageRoles[$page];
-if ($requiredRole !== null && $role !== $requiredRole) {
+if ($requiredRole !== null && $user['role'] !== $requiredRole) {
     header('Location: login.html?access=denied', true, 303);
     exit;
 }

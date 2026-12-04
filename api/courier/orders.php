@@ -17,7 +17,7 @@ require_once dirname(__DIR__, 2) . '/src/BLL/CourierVehicleService.php';
 require_once dirname(__DIR__, 2) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
 
-// Return Courier dashboard orders and history, or assign orders transactionally.
+// Return this Courier's route data/history and update only routes the Courier owns.
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 if (!in_array($method, ['GET', 'POST'], true)) {
     header('Allow: GET, POST');
@@ -90,7 +90,6 @@ try {
         ]);
         $routes = $routeStatement->fetchAll();
         $activeRoutes = array_filter($routes, static fn(array $route): bool => $route['status'] === 'active');
-        $planningRoutes = array_filter($routes, static fn(array $route): bool => $route['status'] === 'planning');
         $currentRoute = $routes[0] ?? null;
         $currentRouteOrderCount = 0;
         if ($currentRoute !== null) {
@@ -121,62 +120,7 @@ try {
             : movioCourierVehicle($pdo, $courierId);
         $vehicleService = new CourierVehicleService(new CourierVehicleRepository($pdo));
         $approvedVehicles = $vehicleService->getApprovedVehicles($courierId);
-        $blockReason = null;
-        if (count($activeRoutes) > 0) {
-            $blockReason = 'active_route';
-        } elseif (count($planningRoutes) > 1) {
-            $blockReason = 'multiple_planning_routes';
-        } elseif ($vehicle === false) {
-            $blockReason = 'no_approved_vehicle';
-        }
-
-        $ordersStatement = $pdo->prepare(
-            'SELECT available.order_id, available.created_at, available.total_price,
-                    CONCAT(available.origin_lat, \', \', available.origin_long) AS pickup,
-                    CONCAT(available.dest_lat, \', \', available.dest_long) AS destination,
-                    client.name AS client_name
-             FROM courier_available_orders AS available
-             INNER JOIN users AS client ON client.user_id = available.client_id
-             ORDER BY available.created_at, available.order_id'
-        );
-        $ordersStatement->execute();
         $orders = [];
-        $orderIndexes = [];
-        while ($row = $ordersStatement->fetch()) {
-            $orderId = (int) $row['order_id'];
-            $orderIndexes[(string) $orderId] = count($orders);
-            $orders[] = [
-                'id' => $orderId,
-                'created_at' => $row['created_at'],
-                'totalPrice' => $row['total_price'],
-                'pickup' => $row['pickup'],
-                'destination' => $row['destination'],
-                'clientName' => $row['client_name'],
-                'paymentStatus' => 'confirmed',
-                'products' => [],
-            ];
-        }
-
-        $productStatement = $pdo->prepare(
-            'SELECT product.order_id, product.description, product.category,
-                    product.weight_kg, product.volume_m3
-             FROM products AS product
-             INNER JOIN courier_available_orders AS available
-                 ON available.order_id = product.order_id
-             ORDER BY product.product_id'
-        );
-        $productStatement->execute();
-        while ($product = $productStatement->fetch()) {
-            $orderKey = (string) $product['order_id'];
-            if (isset($orderIndexes[$orderKey])) {
-                $orders[$orderIndexes[$orderKey]]['products'][] = [
-                    'description' => $product['description'],
-                    'category' => $product['category'],
-                    'weight_kg' => $product['weight_kg'],
-                    'volume_m3' => $product['volume_m3'],
-                ];
-            }
-        }
 
         $routeDetails = null;
         $routeOrders = [];
@@ -306,12 +250,12 @@ try {
             ], $approvedVehicles),
             'route' => $routeDetails,
             'route_orders' => $routeOrders,
-            'can_assign' => $blockReason === null,
-            'assignment_block_reason' => $blockReason,
+            'can_assign' => false,
+            'assignment_block_reason' => 'dispatch_managed',
         ]);
     }
 
-    // Lock and validate the order, payment, route, and vehicle before assigning the order.
+    // Process only route or order updates that belong to this authenticated Courier.
     $request = movioReadJsonRequest();
     if (($request['action'] ?? null) === 'set_route_vehicle') {
         $routeId = filter_var($request['route_id'] ?? null, FILTER_VALIDATE_INT);
@@ -415,44 +359,9 @@ try {
         ]);
     }
 
-    if (($request['action'] ?? null) === 'assign_pool' || array_key_exists('order_ids', $request) ||
-        array_key_exists('order_id', $request)) {
-        $poolService = new RoutePoolService(new RoutePoolRepository($pdo));
-        if (array_key_exists('order_ids', $request)) {
-            $orderIds = $poolService->normalizeOrderIds($request);
-        } elseif (array_key_exists('order_id', $request)) {
-            $singleOrderId = filter_var($request['order_id'], FILTER_VALIDATE_INT);
-            if ($singleOrderId === false || $singleOrderId === null || $singleOrderId < 1) {
-                movioRespond(422, ['error' => 'order_id must be a positive integer.']);
-            }
-            $orderIds = [(int) $singleOrderId];
-        } else {
-            movioRespond(422, ['error' => 'Provide order_ids or order_id.']);
-        }
-
-        $vehicleId = filter_var($request['vehicle_id'] ?? null, FILTER_VALIDATE_INT);
-        if ($vehicleId === false || $vehicleId === null || $vehicleId < 1) {
-            movioRespond(422, ['error' => 'vehicle_id must be a positive integer.']);
-        }
-
-        $pdo->beginTransaction();
-        $result = $poolService->validateAndAssign($orderIds, $courierId, (int) $vehicleId);
-        $pdo->commit();
-        movioRespond(200, [
-            'order_ids' => $result['order_ids'],
-            'order_id' => count($result['order_ids']) === 1 ? $result['order_ids'][0] : null,
-            'route_id' => $result['route_id'],
-            'status' => 'initiated',
-            'route_created' => $result['route_created'],
-            'vehicle' => [
-                'vehicle_id' => (int) $result['vehicle']['vehicle_id'],
-                'model' => $result['vehicle']['model'],
-                'license_plate' => $result['vehicle']['license_plate'],
-                'type_name' => $result['vehicle']['type_name'],
-                'max_weight_kg' => $result['vehicle']['max_weight_kg'],
-                'max_vol_m3' => $result['vehicle']['max_vol_m3'],
-            ],
-        ]);
+    if (($request['action'] ?? null) === 'assign_pool' ||
+        array_key_exists('order_ids', $request) || array_key_exists('order_id', $request)) {
+        movioRespond(403, ['error' => 'Couriers can only access orders assigned to their own routes.']);
     }
 
     movioRespond(422, ['error' => 'Provide order_id/order_ids or a supported action.']);
@@ -482,5 +391,5 @@ try {
         $pdo->rollBack();
     }
     error_log($exception->getMessage());
-    movioRespond(500, ['error' => 'Could not load or assign Courier orders.']);
+    movioRespond(500, ['error' => 'Could not load Courier orders.']);
 }

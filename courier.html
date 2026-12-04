@@ -53,14 +53,14 @@
 <section class="cms-page-hero">
   <div class="container">
     <h1>Courier Dashboard</h1>
-    <p class="mb-0">Manage your database-backed planning route and assign confirmed paid orders.</p>
+    <p class="mb-0">Manage your assigned vehicles, routes and deliveries.</p>
     
   </div>
 </section>
 <!-- Main content section containing the primary information and actions for this page. -->
 <section class="container-fluid py-5">
   <div class="container">
-    <p class="text-muted small mb-2">Route planning and order assignment are loaded from the database.</p>
+    <p class="text-muted small mb-2">Your assigned routes, vehicles and delivery history are loaded from the database.</p>
     <div class="row">
       <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="courierActiveRouteCount">—</div><small>Open routes</small></div></div>
       <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="courierRouteOrderCount">—</div><small>Orders on route</small></div></div>
@@ -104,7 +104,7 @@
     </div>
 
     <!-- Route-order logic:
-         - Orders on the current route are listed separately from orders awaiting a route.
+         - Orders on the current route are listed separately from the dispatch-managed queue.
           - Each order on a route is Initiated once associated and progresses through its courier workflow.
          - Route membership is frozen as soon as execution starts. -->
     <div class="row">
@@ -116,15 +116,15 @@
       </div>
       <div class="col-lg-6 mb-4">
         <div class="cms-panel p-4 h-100">
-          <div class="cms-panel-title"><div><h4>Available paid orders</h4><small>Only confirmed payments without an assigned route</small></div></div>
-          <div id="courierAvailableOrdersNotice" class="cms-alert cms-alert-info" role="status" aria-live="polite">Checking route availability...</div>
+          <div class="cms-panel-title"><div><h4>Dispatch queue</h4><small>Unassigned orders are managed through dispatch</small></div></div>
+          <div id="courierAvailableOrdersNotice" class="cms-alert cms-alert-info" role="status" aria-live="polite">Checking dispatch access...</div>
           <div class="d-flex justify-content-between align-items-center mb-2">
             <small><strong id="courierSelectedOrderCount">0</strong> selected</small>
             <small id="courierSelectedOrderTotals">No orders selected</small>
           </div>
-          <div id="courierPoolCapacityWarning" class="cms-alert cms-alert-info mb-3" role="status" aria-live="polite">Select one or more paid orders.</div>
-          <button id="assignSelectedCourierOrders" type="button" class="btn btn-primary btn-block mb-3" disabled>Assign selected orders to route</button>
-          <div id="courierAvailableOrders" aria-live="polite"><p class="text-muted mb-0">Loading confirmed, unassigned orders...</p></div>
+          <div id="courierPoolCapacityWarning" class="cms-alert cms-alert-info mb-3" role="status" aria-live="polite">Orders must be assigned through dispatch.</div>
+          <button id="assignSelectedCourierOrders" type="button" class="btn btn-primary btn-block mb-3" disabled>Assignment managed by dispatch</button>
+          <div id="courierAvailableOrders" aria-live="polite"><p class="text-muted mb-0">Loading orders assigned to your routes...</p></div>
         </div>
       </div>
     </div>

@@ -41,7 +41,7 @@ The seed password is public and must only be used with the illustrative local da
 
 The seed accounts use fictional names, reserved `.test` email addresses, masked phone numbers and no NIFs. Vehicle registrations and proof-file paths are placeholders, not real documents or identifiers.
 
-Courier order listings must use the `courier_available_orders` view (or apply its confirmed-payment condition) so pending or failed payments never expose an order to a courier. `GET api/courier/orders.php` lists eligible orders for the signed-in Courier; `POST` with an `order_id` assigns one transactionally to the Courier's planning route, creating one with the first approved vehicle when needed. Assignment is blocked during an active route and checked against vehicle capacity. `POST api/pricing/quote.php` accepts pickup/delivery coordinates and product weights/volumes and returns a quote using the PDF formula: `Fee_base + (OSRM distance in km × Rate_km) + (max(total actual kg, total volume in m³ × 200) × Rate_kg)`. The seed rates match the PDF example; order totals and payment amounts are sample records.
+Courier access is limited to the Courier's own vehicles, routes and orders already assigned to those routes. The unassigned paid-order queue is not returned by `GET api/courier/orders.php`; Courier requests to claim unassigned orders are rejected with HTTP 403 before any write. The existing route-pooling service remains in the codebase, but it is not exposed as a Courier assignment endpoint; WP3 must define an authorized dispatch role and proposal/assignment flow. `POST api/pricing/quote.php` accepts pickup/delivery coordinates and product weights/volumes and returns a quote using the PDF formula: `Fee_base + (OSRM distance in km × Rate_km) + (max(total actual kg, total volume in m³ × 200) × Rate_kg)`. The seed rates match the PDF example; order totals and payment amounts are sample records.
 
 Serve the site through XAMPP Apache (or another PHP server) to use the live quote on `client-order.html`; opening the HTML directly with `file://` cannot call the PHP endpoint. Apache must have `mod_rewrite` enabled and allow `.htaccess` overrides for the private-page session and role check. PHP's cURL extension is required for OSRM routing. Set `OSRM_BASE_URL` to override the default public OSRM endpoint.
 
@@ -63,11 +63,11 @@ The checks cover weight/volume capacity limits, stable route-stop ordering and p
 
 ### WP2 scope and integration status
 
-Implemented WP2 functionality includes vehicle-type capacity checks, approved-vehicle selection, paid-order pooling/removal, OSRM multi-stop maps, transactional route and order transitions, persisted photo/signature e-POD, completed-delivery history and a reusable backend lookup for a Courier's latest completed delivery across routes. The latest-delivery lookup is an internal BLL/DAL operation, not a public endpoint; it returns no data when there is no completed delivery.
+Implemented WP2 functionality includes vehicle-type capacity checks, approved-vehicle selection, route-pooling service logic, OSRM multi-stop maps, transactional route and order transitions, persisted photo/signature e-POD, completed-delivery history and a reusable backend lookup for a Courier's latest completed delivery across routes. Courier access to unassigned orders and route-pooling assignments is disabled; the route-pooling service is not exposed as a Courier API. The latest-delivery lookup is an internal BLL/DAL operation, not a public endpoint; it returns no data when there is no completed delivery.
 
 Mutating route/order operations require an approved Courier and an approved, owned vehicle where applicable. If a Courier becomes unapproved while an active route exists, route progress can still be read by its authenticated owner, but mutations are rejected. The appropriate operational policy for resolving that active route is intentionally unspecified and needs agreement with the WP3 owner; this implementation does not invent a reassignment or completion path.
 
-WP3 dispatch proposals/acceptance and WP4 actual-weight/re-weighing and Return-to-Origin (RTO) state are not implemented or assumed by WP2. The relevant integration points are the eligible-order query and route-pooling assignment for WP3, and pickup capacity/payment checks plus delivery/finish blockers for WP4. Agree on persisted fields and transition contracts with those owners before adding behavior. Until then, unresolved cancellations conservatively block normal route completion.
+WP3 dispatch proposals/acceptance and WP4 actual-weight/re-weighing and Return-to-Origin (RTO) state are not implemented or assumed by WP2. The eligible-order query and route-pooling service are integration points for a future authorized dispatch flow; agree on roles, persisted fields and transition contracts before exposing them. Pickup capacity/payment checks plus delivery/finish blockers are the WP4 integration points. Until then, unresolved cancellations conservatively block normal route completion.
 
 ## Multi-stop Courier route maps
 
@@ -116,7 +116,7 @@ Stop ordering is deterministic: orders are initially sorted by `order_id`, and t
 
 Both `courier.html` and `courier-route.html` use the same Leaflet renderer. It draws OSRM's GeoJSON, numbers the stops, uses green pickup and red delivery markers, and fits the map to the route. State-only updates refresh stop labels in place and preserve cached geometry, map position and zoom; itinerary requests are made only when route membership changes. Stale asynchronous responses are ignored. When no route or no assigned orders exist, it shows an empty map/message. An OSRM error is shown to the Courier and never replaced with a straight-line route. The Active Route page offers persisted pickup, e-POD-backed delivery completion and route-finish actions.
 
-To test in the browser, sign in as an approved Courier with an approved vehicle, assign at least one paid order from the dashboard, and check the map, numbered pickup/delivery popups, distance, duration and stop count. Remove an order while the route is in `planning` and confirm the map refreshes. The Active Route page should show the same itinerary and real route/vehicle/order data. Confirm the request in DevTools **Network** as `GET api/courier/route-map.php?route_id=...`; its `geometry.coordinates` use `[longitude, latitude]` as GeoJSON requires, while stop objects use separate `latitude` and `longitude` values.
+To test in the browser, sign in as an approved Courier with an approved vehicle and an existing assigned route. The dashboard should show only that Courier's route data; the unassigned dispatch queue should be unavailable. The Active Route page should show the same itinerary and real route/vehicle/order data. Confirm the request in DevTools **Network** as `GET api/courier/route-map.php?route_id=...`; its `geometry.coordinates` use `[longitude, latitude]` as GeoJSON requires, while stop objects use separate `latitude` and `longitude` values.
 
 In phpMyAdmin, use the actual route ID shown by the dashboard to confirm that the endpoint's stops come from orders associated with that route:
 
@@ -131,11 +131,11 @@ ORDER BY assigned.order_id;
 
 Replace `123` and `3` with the route and Courier IDs in your local database. This query is read-only; there is no migration or schema update for this feature.
 
-To verify authorization, sign in with another Courier and request the first Courier's `route_id`; the endpoint should return `404`. To verify OSRM failure handling, temporarily set `OSRM_BASE_URL` in the local Apache environment to an unavailable local URL such as `http://127.0.0.1:9`, restart Apache, and reload the map. The endpoint should return `502`, the page should display an itinerary error without a route line, and the route/orders should remain unchanged. Restore the normal environment setting and restart Apache afterward. Use a disposable database for any assignment/removal test data.
+To verify authorization, sign in with another Courier and request the first Courier's `route_id`; the endpoint should return `404`. As a Courier, `POST api/courier/orders.php` with `action: "assign_pool"` should return `403` without changing the database. To verify OSRM failure handling, temporarily set `OSRM_BASE_URL` in the local Apache environment to an unavailable local URL such as `http://127.0.0.1:9`, restart Apache, and reload the map. The endpoint should return `502`, the page should display an itinerary error without a route line, and the route/orders should remain unchanged. Restore the normal environment setting and restart Apache afterward.
 
 The existing `GET api/pricing/quote.php` and `OsrmRouteDistance::distanceKm()` contract are preserved: pricing still requests a two-coordinate distance-only route and uses the existing `OSRM_BASE_URL` setting. No schema change or local OSRM installation is required. OSRM is an external dependency; availability, response time and provider waypoint limits can affect routes with many stops. Route coordinates are sent to the configured OSRM host, so the public default has a location-privacy implication; use only with suitable demonstration/test data or an approved `OSRM_BASE_URL`.
 
-`POST api/auth/login.php` authenticates by email/password through `src/BLL/AuthService.php` and `src/DAL/AuthRepository.php`, then sets the PHP session fields `user_id` and `role` from the database record. `POST api/auth/register.php` uses the same layers to hash and store passwords while keeping the existing account approval behavior; `GET api/auth/session.php` restores the current session and `POST api/auth/logout.php` ends it. Signed-in users load and update their own editable profile fields with `GET`/`PUT api/auth/profile.php`; the endpoint does not accept email or role changes. New Staff applications must be approved in **Users and staff**. The account list and approvals use `GET`/`PUT api/admin/users.php`, restricted to Admin sessions.
+`POST api/auth/login.php` authenticates by email/password through `src/BLL/AuthService.php` and `src/DAL/AuthRepository.php`, then sets the PHP session fields `user_id` and `role` from the database record. API authorization uses `movioRequireAuthenticated()` and `movioRequireRole()` from `api/bootstrap.php`; resource queries use the session user ID to scope Client and Courier records. `POST api/auth/register.php` uses the same layers to hash and store passwords while keeping the existing account approval behavior; `GET api/auth/session.php` restores the current session and `POST api/auth/logout.php` ends it. Signed-in users load and update their own editable profile fields with `GET`/`PUT api/auth/profile.php`; the endpoint does not accept email or role changes. New Staff applications must be approved in **Users and staff**. The account list and approvals use `GET`/`PUT api/admin/users.php`, restricted to Admin sessions.
 
 The Admin pricing form uses `GET`/`PUT api/admin/pricing.php`, and the dashboard summary uses `GET api/admin/dashboard.php`; both require the PHP session role `admin`. Client order creation (`POST api/orders/create.php`), order history (`GET api/orders/mine.php`) and payment endpoints use the same session contract with role `client`.
 
@@ -201,7 +201,7 @@ For an existing database, run `database/migrations/002_add_vehicle_type_capacity
 
 The migration adds nullable columns first, fills all existing types and only then applies `NOT NULL` and non-negative `CHECK` constraints. It does not recreate tables or remove orders, payments, routes or other existing records. It also preserves custom or additional vehicle types by deriving fallback values from vehicles of that type. The standard values are Bike 45 kg/0.250 m³, Moto 30 kg/0.180 m³, Van 650 kg/3.300 m³ and Truck 3500 kg/20.000 m³. The Truck value is provisional and can be confirmed by the group later.
 
-Fresh installations should import the updated `database/schema.sql` followed by `database/seed.sql`; they do not need to run this migration. Courier route assignment now reads capacity from `vehicles` joined to `vehicle_types`, while the API response keeps `max_weight_kg` and `max_vol_m3` unchanged for frontend compatibility.
+Fresh installations should import the updated `database/schema.sql` followed by `database/seed.sql`; they do not need to run this migration. The retained route-pooling service reads capacity from `vehicles` joined to `vehicle_types`; its assignment operation is not currently exposed to Couriers. The API response keeps `max_weight_kg` and `max_vol_m3` unchanged for frontend compatibility.
 
 ## Courier vehicle management
 
@@ -221,47 +221,18 @@ The Courier vehicle pages use database-backed PHP endpoints:
   The server validates the plate, model, type, dates and duplicate plate, then fills `vehicles.max_weight_kg` and `vehicles.max_vol_m3` from the selected type for compatibility. Document file upload remains outside this phase; the schema's document filename fields are not populated by simulated uploads.
 
 - `GET api/courier/orders.php` now also returns `approved_vehicles` for the authenticated Courier.
-- `POST api/courier/orders.php` accepts `vehicle_id` when assigning an order to a route. If a planning route exists, the selected vehicle must belong to the Courier and be approved.
+- Courier requests to assign unassigned orders are rejected; only already assigned route orders are returned to the Courier.
 - `POST api/courier/orders.php` also accepts `{ "action": "set_route_vehicle", "route_id": 123, "vehicle_id": 456 }` to change the vehicle of a planning route transactionally. Active routes cannot change vehicles.
 
-The browser can be tested in XAMPP after signing in with an approved Courier account. Open **My Vehicles** to register and list vehicles, and use **Dashboard** to select an approved vehicle and assign paid orders. Staff vehicle approval remains a separate WP3 responsibility and is not implemented here.
+The browser can be tested in XAMPP after signing in with an approved Courier account. Open **My Vehicles** to register and list vehicles, and use **Dashboard** to manage the Courier's own route and assigned deliveries. Staff vehicle approval remains a separate WP3 responsibility and is not implemented here.
 
-## Route pooling and planning-route management
+## Courier access to dispatch-managed orders
 
-`POST api/courier/orders.php` supports atomic assignment of several paid orders with this payload:
+`GET api/courier/orders.php` preserves the `orders` response property as an empty list because unassigned dispatch orders are not available to Couriers. It returns the authenticated Courier's own active/planning route orders, vehicles and completed history separately.
 
-```json
-{
-  "action": "assign_pool",
-  "order_ids": [1043, 1044, 1045],
-  "vehicle_id": 12
-}
-```
+Any Courier `POST` that attempts to claim unassigned orders (`assign_pool`, `order_id` or `order_ids`) returns HTTP 403 before starting a transaction. The page keeps its existing layout and explains that assignment is managed by dispatch. `set_route_vehicle` and `remove_route_order` remain limited to the authenticated Courier's own planning route; route lifecycle and map services likewise verify ownership.
 
-The endpoint validates duplicate and nonexistent identifiers, confirmed payments, pending/unassigned status, Courier ownership and approved status of the vehicle, and open active/planning routes. It creates a `planning` route when necessary or uses the existing planning route. It calculates existing and selected product totals in PHP from `products` and compares them with `vehicle_types` capacity fields. Any eligibility or capacity failure rolls back all route and order changes and returns HTTP 409 or 422.
-
-The existing individual payload remains compatible:
-
-```json
-{
-  "order_id": 1043,
-  "vehicle_id": 12
-}
-```
-
-An order can be removed from a planning route with:
-
-```json
-{
-  "action": "remove_route_order",
-  "route_id": 123,
-  "order_id": 1043
-}
-```
-
-Removal is transactional, changes the order back to `pending`, clears `route_id`, and records `pending` in `order_status_log`. Removal is rejected for active/completed routes.
-
-The Courier dashboard's Available paid orders section supports checkboxes, cumulative selection totals, vehicle remaining capacity and a batch assignment button. Its Route in preparation and Route preview orders areas are refreshed from `GET api/courier/orders.php`; they use real route, vehicle and order identifiers and no longer depend on browser route preview data for route membership.
+The standalone `RoutePoolService` still contains transactional assignment validation, but no current authorized dispatch API exposes it. WP3 must add an approved dispatch workflow before unassigned orders can be assigned again. Removing an order from an owned planning route still changes it back to `pending` and clears `route_id`; it then remains inaccessible to Couriers until an authorized dispatch flow assigns it.
 
 The same authenticated `GET api/courier/orders.php` response includes `completed_orders`, a history of that Courier's completed deliveries across past routes, ordered by `completed_at` descending. Each entry contains the destination coordinates, completion time, product count and product details, plus the e-POD type when recorded; private e-POD file paths are never returned. This history is independent of whether the Courier currently has an open route.
 
@@ -294,7 +265,7 @@ WHERE order_id IN (1043, 1044, 1045);
 The route/order state transitions use the existing schema; this feature does not run or require a migration:
 
 - Routes: `planning → active → completed`. Starting locks route membership and vehicle selection.
-- Orders: assignment/removal remains `pending ↔ initiated`; confirming pickup changes `initiated → in_progress`; delivery changes `in_progress → completed` only with a valid stored e-POD. `cancelled` is not treated as a successful delivery and blocks normal route completion until WP4 defines the return resolution contract.
+- Orders: authorized dispatch assignment changes `pending → initiated`; removing an order from the Courier's own planning route changes it back to `pending`. Courier access to unassigned orders is disabled until WP3 defines that dispatch flow. Confirming pickup changes `initiated → in_progress`; delivery changes `in_progress → completed` only with a valid stored e-POD. `cancelled` is not treated as a successful delivery and blocks normal route completion until WP4 defines the return resolution contract.
 - Every order transition inserts a row into `order_status_log` in the same transaction, attributed to the authenticated Courier. A successful delivery also sets `orders.completed_at` in that transaction.
 
 `GET api/courier/route-map.php?route_id=123` provides the OSRM itinerary plus stop state, next stop, progress totals, `progress.can_finish` and the last completed delivery location/time for future WP3 dispatch use. `GET api/courier/route-lifecycle.php?route_id=123` returns the same persisted progress without calling OSRM, so the Courier can still progress the route if the map provider is unavailable. Stop sequence is the existing deterministic nearest-neighbour sequence from immutable route membership/coordinates. The route and order states are read from MySQL on every changed composition/state signature; browser storage is not used as a source of truth.

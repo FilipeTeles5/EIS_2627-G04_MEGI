@@ -2462,7 +2462,7 @@ async function cmsInitRoleAccess() {
                 'client-order.html': 'New orders and order history are stored in the database; courier workflow remains in preview mode.',
                 'client-orders.html': 'Your orders and payment statuses are loaded from the database; courier workflow remains in preview mode.',
                 'client.html': 'Your order and payment summary is loaded from the database.',
-                'courier.html': 'Paid orders, route planning and dashboard indicators are loaded from the database. Active route progress is backend-confirmed.',
+                'courier.html': 'Your assigned routes, vehicles and delivery history are loaded from the database. Active route progress is backend-confirmed.',
                 'courier-route.html': 'Route progress is loaded from the backend. Confirm deliveries with a photo or digital signature e-POD.',
                 'profile.html': 'Personal details are loaded and saved to the database. Sign-in email and account role cannot be changed here.'
             };
@@ -2611,7 +2611,7 @@ function cmsRenderDatabaseCourierRoute(result) {
         routeStatus.classList.add('d-none');
         routeDetails.classList.remove('d-none');
         noRouteMessage.classList.remove('d-none');
-        noRouteMessage.textContent = 'There is no open route. Assign selected paid orders to create a planning route.';
+        noRouteMessage.textContent = 'There is no open route assigned to this Courier.';
         routeVehicle.disabled = (result.approved_vehicles || []).length === 0;
         routeVehicleType.textContent = selectedVehicle?.type_name || 'No approved vehicle';
         capacityNotice.className = 'cms-alert mt-3 mb-0 cms-alert-info';
@@ -2944,13 +2944,8 @@ async function cmsSubmitCourierVehicle(event) {
     }
 }
 
-function cmsCourierAssignmentBlockMessage(reason) {
-    const messages = {
-        active_route: 'Finish your active database route before assigning more orders.',
-        multiple_planning_routes: 'More than one route is being prepared. Contact an Admin.',
-        no_approved_vehicle: 'You need an approved vehicle to receive orders.'
-    };
-    return messages[reason] || 'Orders cannot currently be assigned to this Courier.';
+function cmsCourierAssignmentBlockMessage() {
+    return 'Unassigned orders are managed through dispatch. Only orders assigned to your routes are available.';
 }
 
 function cmsSelectedPoolOrderIds() {
@@ -2997,7 +2992,7 @@ function cmsUpdatePoolSelection(result) {
     }
     if (warning) {
         if (!selectedIds.length) {
-            warning.textContent = 'Select one or more paid orders.';
+            warning.textContent = 'Orders must be assigned through dispatch.';
             warning.className = 'cms-alert cms-alert-info mb-3';
         } else if (!vehicle) {
             warning.textContent = 'Select an approved vehicle before assigning the route.';
@@ -3029,7 +3024,7 @@ async function cmsRefreshCourierAvailableOrders() {
     list.replaceChildren();
     const loading = document.createElement('p');
     loading.className = 'text-muted mb-0';
-    loading.textContent = 'Loading confirmed, unassigned orders...';
+    loading.textContent = 'Loading orders assigned to your routes...';
     list.appendChild(loading);
 
     try {
@@ -3077,20 +3072,13 @@ async function cmsRefreshCourierAvailableOrders() {
             result.current_route?.status || ''
         );
 
-        if (result.assignment_block_reason) {
-            notice.textContent = cmsCourierAssignmentBlockMessage(result.assignment_block_reason);
-        } else if (result.current_route?.status === 'planning') {
-            notice.textContent = 'New orders will be added to planning route #' +
-                result.current_route.route_id + '.';
-        } else {
-            notice.textContent = 'Assign selected paid orders to create a planning route with the selected approved vehicle.';
-        }
+        notice.textContent = cmsCourierAssignmentBlockMessage();
 
         list.replaceChildren();
         if (!result.orders.length) {
             const empty = document.createElement('p');
             empty.className = 'text-muted mb-0';
-            empty.textContent = 'There are no paid, unassigned orders available.';
+            empty.textContent = 'The unassigned dispatch queue is not available to this Courier account.';
             list.appendChild(empty);
         }
 
@@ -3131,7 +3119,7 @@ async function cmsRefreshCourierAvailableOrders() {
         });
     } catch (error) {
         if (requestId !== cmsCourierDashboardRequestId) return;
-        console.error('Could not load paid Courier orders.', error);
+        console.error('Could not load Courier orders.', error);
         cmsDatabaseCourierData = null;
         cmsApprovedCourierVehicles = [];
         cmsLoadCourierRouteMap(
@@ -3150,7 +3138,7 @@ async function cmsRefreshCourierAvailableOrders() {
         ].forEach(id => {
             document.getElementById(id).textContent = '—';
         });
-        notice.textContent = 'Could not load paid orders.';
+        notice.textContent = 'Could not load Courier data.';
         const assignButton = document.getElementById('assignSelectedCourierOrders');
         const selectedCount = document.getElementById('courierSelectedOrderCount');
         const selectedTotals = document.getElementById('courierSelectedOrderTotals');
