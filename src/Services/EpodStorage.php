@@ -145,6 +145,11 @@ final class EpodStorage
 
     public function isValidStoredProof(string $relativePath, string $proofType): bool
     {
+        return $this->getStoredProofPath($relativePath, $proofType) !== false;
+    }
+
+    public function getStoredProofPath(string $relativePath, string $proofType): string|false
+    {
         if (
             !in_array($proofType, ['photo', 'signature'], true) ||
             !preg_match('/\A[a-f0-9]{64}\.(?:jpg|png)\z/D', $relativePath)
@@ -170,7 +175,7 @@ final class EpodStorage
         } catch (InvalidArgumentException $exception) {
             return false;
         }
-        return true;
+        return $path;
     }
 
     public function deleteStoredFile(string $relativePath): void

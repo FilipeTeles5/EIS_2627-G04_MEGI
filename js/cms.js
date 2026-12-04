@@ -2480,6 +2480,8 @@ async function cmsInitRoleAccess() {
 let cmsApprovedCourierVehicles = [];
 let cmsDatabaseCourierData = null;
 let cmsSelectedDatabaseVehicleId = null;
+const cmsCourierCompletedOrderMapData = new Map();
+const cmsCourierCompletedOrderMaps = new Map();
 
 function cmsFormatCourierWeight(weight) {
     return Number(weight.toFixed(2)).toLocaleString('en-US');
@@ -2529,6 +2531,9 @@ function cmsRenderDatabaseCourierCompletedOrders(orders) {
     const completedList = document.getElementById('courierCompletedOrders');
     if (!completedList) return;
 
+    cmsCourierCompletedOrderMapData.clear();
+    cmsCourierCompletedOrderMaps.forEach(map => map.remove());
+    cmsCourierCompletedOrderMaps.clear();
     completedList.replaceChildren();
     if (!orders.length) {
         const empty = document.createElement('p');
@@ -2550,21 +2555,122 @@ function cmsRenderDatabaseCourierCompletedOrders(orders) {
         const detail = document.createElement('small');
         detail.className = 'd-block mt-2';
         const productLabel = order.product_count === 1 ? 'product' : 'products';
-        detail.textContent = order.destination + ' · Completed ' +
+        detail.textContent = 'Origin: ' + order.origin + ' · Destination: ' +
+            order.destination + ' · Completed ' +
             cmsFormatCourierCompletionDateTime(order.completed_at) + ' · ' +
             order.product_count + ' ' + productLabel;
         card.append(header, detail);
 
-        if (order.proof_type) {
-            const proof = document.createElement('small');
-            proof.className = 'd-block text-muted mt-1';
-            proof.textContent = 'Proof: ' +
-                (order.proof_type === 'photo' ? 'Photo' : 'Signature');
-            card.appendChild(proof);
-        }
+        const disclosureId = 'courier-completed-details-' + order.id;
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'btn btn-sm btn-outline-dark d-block w-100 mt-3';
+        toggle.dataset.courierCompletedDetailsToggle = disclosureId;
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.setAttribute('aria-controls', disclosureId);
+        toggle.textContent = 'View details';
 
-        cmsAppendCourierProductDisclosure(card, order, 'completed');
+        const panel = document.createElement('div');
+        panel.id = disclosureId;
+        panel.dataset.courierCompletedDetailsPanel = disclosureId;
+        panel.className = 'd-none mt-3';
+
+        const metadata = document.createElement('div');
+        metadata.className = 'cms-meta-grid';
+        const metadataItems = [
+            ['Order weight', Number(order.weight_kg).toFixed(3) + ' kg'],
+            ['Order volume', Number(order.volume_m3).toFixed(3) + ' m³'],
+            ['Route', 'Route #' + order.route.id + ' · ' + order.route.status +
+                ' · Started ' + cmsFormatCourierCompletionDateTime(order.route.created_at)],
+            ['Vehicle', order.vehicle
+                ? order.vehicle.model + ' · ' + order.vehicle.license_plate +
+                    (order.vehicle.type_name ? ' · ' + order.vehicle.type_name : '')
+                : 'Not available'],
+            ['Proof of delivery', order.proof_type
+                ? (order.proof_type === 'photo' ? 'Photo' : 'Signature') +
+                    ' · Submitted ' +
+                    cmsFormatCourierCompletionDateTime(order.proof_submitted_at)
+                : 'Not recorded']
+        ];
+        metadataItems.forEach(([label, value]) => {
+            const item = document.createElement('div');
+            const itemLabel = document.createElement('span');
+            itemLabel.className = 'cms-meta-label';
+            itemLabel.textContent = label;
+            const itemValue = document.createElement('span');
+            itemValue.className = 'cms-meta-value';
+            itemValue.textContent = value;
+            item.append(itemLabel, itemValue);
+            metadata.appendChild(item);
+        });
+
+        const productHeading = document.createElement('h6');
+        productHeading.className = 'mt-3 mb-2';
+        productHeading.textContent = 'Delivered products';
+        const proofContent = document.createElement('div');
+        if (order.proof_type) {
+            const proofHeading = document.createElement('h6');
+            proofHeading.className = 'mt-3 mb-2';
+            proofHeading.textContent = 'Saved proof of delivery';
+            const proofUrl = 'api/courier/proof.php?order_id=' + encodeURIComponent(order.id);
+            const proofImage = document.createElement('img');
+            proofImage.className = 'cms-epod-preview mb-2';
+            proofImage.src = proofUrl;
+            proofImage.alt = (order.proof_type === 'photo' ? 'Photo' : 'Signature') +
+                ' proof of delivery for order ' + order.id;
+            proofImage.loading = 'lazy';
+            proofImage.decoding = 'async';
+            const proofLink = document.createElement('a');
+            proofLink.href = proofUrl;
+            proofLink.target = '_blank';
+            proofLink.rel = 'noopener';
+            proofLink.textContent = 'Open proof in a new tab';
+            proofContent.append(proofHeading, proofImage, proofLink);
+        }
+        const mapId = 'courier-completed-map-' + order.id;
+        const map = document.createElement('div');
+        map.id = mapId;
+        map.className = 'cms-map cms-map-sm mt-3';
+        map.setAttribute('role', 'img');
+        map.setAttribute('aria-label', 'Map showing the origin and destination for order ' + order.id);
+        panel.append(metadata, productHeading, cmsBuildProductTable(order.products), proofContent, map);
+        cmsCourierCompletedOrderMapData.set(disclosureId, {
+            mapId,
+            points: [
+                {
+                    coords: [order.origin_lat, order.origin_long],
+                    label: 'Origin · ' + order.origin
+                },
+                {
+                    coords: [order.destination_lat, order.destination_long],
+                    label: 'Destination · ' + order.destination
+                }
+            ]
+        });
+        card.append(toggle, panel);
         completedList.appendChild(card);
+    });
+}
+
+function cmsToggleCourierCompletedDetails(container, button) {
+    const panel = [...container.querySelectorAll('[data-courier-completed-details-panel]')]
+        .find(item => item.dataset.courierCompletedDetailsPanel ===
+            button.dataset.courierCompletedDetailsToggle);
+    if (!panel) return;
+
+    const expanded = panel.classList.toggle('d-none') === false;
+    button.setAttribute('aria-expanded', String(expanded));
+    button.textContent = expanded ? 'Hide details' : 'View details';
+    if (!expanded) return;
+
+    const mapData = cmsCourierCompletedOrderMapData.get(panel.id);
+    if (!mapData) return;
+    if (!cmsCourierCompletedOrderMaps.has(mapData.mapId)) {
+        const map = cmsCreateMap(mapData.mapId, mapData.points, {zoom: 14});
+        if (map) cmsCourierCompletedOrderMaps.set(mapData.mapId, map);
+    }
+    requestAnimationFrame(() => {
+        cmsCourierCompletedOrderMaps.get(mapData.mapId)?.invalidateSize({pan:false});
     });
 }
 
@@ -2717,6 +2823,11 @@ function cmsInitCourierDashboard() {
     const routeOrderList = document.getElementById('courierRouteOrders');
     const routeVehicle = document.getElementById('courierRouteVehicle');
     document.getElementById('courierCompletedOrders')?.addEventListener('click', event => {
+        const detailsToggle = event.target.closest('[data-courier-completed-details-toggle]');
+        if (detailsToggle) {
+            cmsToggleCourierCompletedDetails(event.currentTarget, detailsToggle);
+            return;
+        }
         const productToggle = event.target.closest('[data-courier-product-toggle]');
         if (productToggle) cmsToggleCourierProductDisclosure(event.currentTarget, productToggle);
     });
@@ -3188,11 +3299,28 @@ async function cmsRefreshCourierAvailableOrders() {
         if (!Array.isArray(result.orders) || !Array.isArray(result.completed_orders) ||
             result.completed_orders.some(order =>
                 !order || !Number.isSafeInteger(Number(order.id)) || Number(order.id) < 1 ||
-                order.status !== 'completed' || typeof order.destination !== 'string' ||
+                order.status !== 'completed' || typeof order.origin !== 'string' ||
+                typeof order.destination !== 'string' ||
+                ![
+                    order.origin_lat,
+                    order.origin_long,
+                    order.destination_lat,
+                    order.destination_long,
+                    order.weight_kg,
+                    order.volume_m3
+                ].every(value => Number.isFinite(Number(value))) ||
                 (order.completed_at !== null && typeof order.completed_at !== 'string') ||
                 !Number.isInteger(order.product_count) || order.product_count < 0 ||
                 !Array.isArray(order.products) || order.product_count !== order.products.length ||
-                ![null, 'photo', 'signature'].includes(order.proof_type)
+                ![null, 'photo', 'signature'].includes(order.proof_type) ||
+                (order.proof_submitted_at !== null &&
+                    typeof order.proof_submitted_at !== 'string') ||
+                !order.route || !Number.isSafeInteger(Number(order.route.id)) ||
+                typeof order.route.status !== 'string' ||
+                typeof order.route.created_at !== 'string' ||
+                (order.vehicle !== null &&
+                    (!order.vehicle || typeof order.vehicle.model !== 'string' ||
+                        typeof order.vehicle.license_plate !== 'string'))
             ) || typeof result.can_assign !== 'boolean' ||
             !dashboard || ![
                 dashboard.open_routes,

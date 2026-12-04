@@ -18,13 +18,26 @@ final class CourierOrderHistoryRepository
     {
         $statement = $this->pdo->prepare(
             'SELECT completed.order_id, completed.completed_at,
+                    CONCAT(completed.origin_lat, \', \', completed.origin_long) AS origin,
                     CONCAT(completed.dest_lat, \', \', completed.dest_long) AS destination,
-                    proof.proof_type,
+                    completed.origin_lat, completed.origin_long,
+                    completed.dest_lat, completed.dest_long,
+                    assigned_route.route_id, assigned_route.status AS route_status,
+                    assigned_route.created_at AS route_created_at,
+                    assigned_route.vehicle_id, vehicle.model AS vehicle_model,
+                    vehicle.license_plate, vehicle_type.type_name AS vehicle_type,
+                    proof.proof_type, proof.submitted_at AS proof_submitted_at,
+                    CASE WHEN proof.file_path IS NOT NULL AND proof.file_path <> \'\'
+                        THEN 1 ELSE 0 END AS proof_available,
                     product.product_id, product.description, product.category,
                     product.weight_kg, product.volume_m3
              FROM orders AS completed
              INNER JOIN routes AS assigned_route
                  ON assigned_route.route_id = completed.route_id
+             LEFT JOIN vehicles AS vehicle
+                 ON vehicle.vehicle_id = assigned_route.vehicle_id
+             LEFT JOIN vehicle_types AS vehicle_type
+                 ON vehicle_type.type_id = vehicle.type_id
              LEFT JOIN epods AS proof ON proof.order_id = completed.order_id
              LEFT JOIN products AS product ON product.order_id = completed.order_id
              WHERE assigned_route.courier_id = :courier_id
@@ -55,6 +68,33 @@ final class CourierOrderHistoryRepository
         );
         $statement->execute([
             'courier_id' => $courierId,
+            'status' => 'completed',
+        ]);
+        return $statement->fetch();
+    }
+
+    public function getCompletedProof(int $courierId, int $orderId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT proof.proof_type, proof.file_path
+             FROM epods AS proof
+             INNER JOIN orders AS completed ON completed.order_id = proof.order_id
+             INNER JOIN routes AS assigned_route
+                 ON assigned_route.route_id = completed.route_id
+             INNER JOIN users AS courier
+                 ON courier.user_id = assigned_route.courier_id
+                AND courier.role = :role
+                AND courier.approved_status = :approved_status
+             WHERE assigned_route.courier_id = :courier_id
+               AND completed.order_id = :order_id
+               AND completed.status = :status
+               AND completed.completed_at IS NOT NULL'
+        );
+        $statement->execute([
+            'role' => 'courier',
+            'approved_status' => 'approved',
+            'courier_id' => $courierId,
+            'order_id' => $orderId,
             'status' => 'completed',
         ]);
         return $statement->fetch();

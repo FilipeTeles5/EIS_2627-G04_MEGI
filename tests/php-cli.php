@@ -5,6 +5,8 @@ require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__) . '/src/DAL/AuthRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/AuthService.php';
+require_once dirname(__DIR__) . '/src/DAL/CourierOrderHistoryRepository.php';
+require_once dirname(__DIR__) . '/src/BLL/CourierOrderHistoryService.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorage.php';
 require_once dirname(__DIR__) . '/src/Services/VehicleDocumentStorage.php';
@@ -158,6 +160,132 @@ $assertThrows = static function (string $expectedClass, callable $operation): vo
     }
     throw new RuntimeException('Expected ' . $expectedClass . ' to be thrown.');
 };
+
+class MovioTestCourierOrderHistoryStatement extends PDOStatement
+{
+    private array $rows;
+    public ?array $parameters = null;
+
+    public function __construct(array $rows)
+    {
+        $this->rows = $rows;
+    }
+
+    public function execute(?array $params = null): bool
+    {
+        $this->parameters = $params;
+        return true;
+    }
+
+    public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array
+    {
+        return $this->rows;
+    }
+}
+
+class MovioTestCourierOrderHistoryPDO extends PDO
+{
+    private array $rows;
+    public ?MovioTestCourierOrderHistoryStatement $statement = null;
+
+    public function __construct(array $rows)
+    {
+        $this->rows = $rows;
+    }
+
+    public function prepare(string $query, array $options = []): PDOStatement|false
+    {
+        if (strpos($query, 'assigned_route.courier_id = :courier_id') === false) {
+            throw new RuntimeException('Completed history must be scoped to the Courier route owner.');
+        }
+
+        $this->statement = new MovioTestCourierOrderHistoryStatement($this->rows);
+        return $this->statement;
+    }
+}
+
+$historyRows = [
+    [
+        'order_id' => 77,
+        'origin' => '41.100000, -8.600000',
+        'destination' => '41.200000, -8.700000',
+        'origin_lat' => '41.100000',
+        'origin_long' => '-8.600000',
+        'dest_lat' => '41.200000',
+        'dest_long' => '-8.700000',
+        'completed_at' => '2026-12-01 10:30:00',
+        'route_id' => 12,
+        'route_status' => 'completed',
+        'route_created_at' => '2026-12-01 09:00:00',
+        'vehicle_id' => 4,
+        'vehicle_model' => 'Test van',
+        'license_plate' => 'AA-00-AA',
+        'vehicle_type' => 'Van',
+        'proof_type' => 'photo',
+        'proof_submitted_at' => '2026-12-01 10:30:00',
+        'proof_available' => 1,
+        'product_id' => 100,
+        'description' => 'First parcel',
+        'category' => 'Books',
+        'weight_kg' => '2.400',
+        'volume_m3' => '0.030',
+    ],
+    [
+        'order_id' => 77,
+        'origin' => '41.100000, -8.600000',
+        'destination' => '41.200000, -8.700000',
+        'origin_lat' => '41.100000',
+        'origin_long' => '-8.600000',
+        'dest_lat' => '41.200000',
+        'dest_long' => '-8.700000',
+        'completed_at' => '2026-12-01 10:30:00',
+        'route_id' => 12,
+        'route_status' => 'completed',
+        'route_created_at' => '2026-12-01 09:00:00',
+        'vehicle_id' => 4,
+        'vehicle_model' => 'Test van',
+        'license_plate' => 'AA-00-AA',
+        'vehicle_type' => 'Van',
+        'proof_type' => 'photo',
+        'proof_submitted_at' => '2026-12-01 10:30:00',
+        'proof_available' => 1,
+        'product_id' => 101,
+        'description' => 'Second parcel',
+        'category' => 'Documents',
+        'weight_kg' => '0.600',
+        'volume_m3' => '0.004',
+    ],
+];
+$historyPdo = new MovioTestCourierOrderHistoryPDO($historyRows);
+$historyService = new \Movio\BLL\CourierOrderHistoryService(
+    new \Movio\DAL\CourierOrderHistoryRepository($historyPdo)
+);
+$test('completed Courier history includes order details and scopes by session Courier', static function () use (
+    $historyService,
+    $historyPdo
+): void {
+    $deliveries = $historyService->getCompletedDeliveries(3);
+    $delivery = $deliveries[0] ?? null;
+    if (
+        count($deliveries) !== 1 ||
+        $delivery['origin'] !== '41.100000, -8.600000' ||
+        $delivery['destination'] !== '41.200000, -8.700000' ||
+        $delivery['completed_at'] !== '2026-12-01 10:30:00' ||
+        $delivery['product_count'] !== 2 ||
+        abs($delivery['weight_kg'] - 3.0) > 0.0001 ||
+        abs($delivery['volume_m3'] - 0.034) > 0.0001 ||
+        $delivery['route']['id'] !== 12 ||
+        $delivery['vehicle']['license_plate'] !== 'AA-00-AA' ||
+        $delivery['proof_type'] !== 'photo' ||
+        $historyPdo->statement?->parameters !== [
+            'courier_id' => 3,
+            'status' => 'completed',
+        ]
+    ) {
+        throw new RuntimeException('The completed-delivery history omitted required data or ignored Courier scope.');
+    }
+});
+
 $test('registration rejects unsupported self-registration roles', static function () use (
     $authService,
     $assertThrows
@@ -256,6 +384,37 @@ $inkPixel = static fn(int $x, int $y): array =>
 $validPhotoPath = $writeTemporaryFile($makePng(2, 2, $opaquePixel));
 $validSignaturePath = $writeTemporaryFile($makePng(16, 16, $inkPixel));
 $blankSignaturePath = $writeTemporaryFile($makePng(16, 16, $opaquePixel));
+$previousEpodStorageDir = getenv('EPOD_STORAGE_DIR');
+$epodStorageDirectory = sys_get_temp_dir() . DIRECTORY_SEPARATOR .
+    'movio-epod-test-' . bin2hex(random_bytes(8));
+if (!@mkdir($epodStorageDirectory, 0700, true)) {
+    throw new RuntimeException('Could not create temporary proof storage.');
+}
+$temporaryDirectories[] = $epodStorageDirectory;
+$storedProofFilename = hash('sha256', 'movio-test-proof') . '.png';
+$storedProofPath = $epodStorageDirectory . DIRECTORY_SEPARATOR . $storedProofFilename;
+if (!copy($validPhotoPath, $storedProofPath)) {
+    throw new RuntimeException('Could not create a temporary stored proof.');
+}
+$temporaryFiles[] = $storedProofPath;
+putenv('EPOD_STORAGE_DIR=' . $epodStorageDirectory);
+$test('stored proof lookup validates private file references', static function () use (
+    $storage,
+    $storedProofFilename,
+    $storedProofPath
+): void {
+    if (
+        $storage->getStoredProofPath($storedProofFilename, 'photo') !== realpath($storedProofPath) ||
+        $storage->getStoredProofPath('../../outside.png', 'photo') !== false
+    ) {
+        throw new RuntimeException('Stored proof lookup accepted an unsafe reference or rejected a valid proof.');
+    }
+});
+if ($previousEpodStorageDir === false) {
+    putenv('EPOD_STORAGE_DIR');
+} else {
+    putenv('EPOD_STORAGE_DIR=' . $previousEpodStorageDir);
+}
 $test('valid PNG photo passes e-POD validation', static function () use ($storage, $validPhotoPath): void {
     $image = $storage->validateImageFile($validPhotoPath, 'photo');
     if ($image['mime_type'] !== 'image/png' || $image['extension'] !== 'png') {

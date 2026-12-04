@@ -22,17 +22,41 @@ final class CourierOrderHistoryService
             $orderId = (int) $row['order_id'];
             $orderKey = (string) $orderId;
             if (!isset($deliveries[$orderKey])) {
-                $proofType = in_array($row['proof_type'], ['photo', 'signature'], true)
+                $proofType = (int) $row['proof_available'] === 1 &&
+                    in_array($row['proof_type'], ['photo', 'signature'], true)
                     ? $row['proof_type']
                     : null;
                 $deliveries[$orderKey] = [
                     'id' => $orderId,
                     'status' => 'completed',
+                    'origin' => (string) $row['origin'],
                     'destination' => (string) $row['destination'],
+                    'origin_lat' => (float) $row['origin_lat'],
+                    'origin_long' => (float) $row['origin_long'],
+                    'destination_lat' => (float) $row['dest_lat'],
+                    'destination_long' => (float) $row['dest_long'],
                     'completed_at' => $row['completed_at'],
+                    'route' => [
+                        'id' => (int) $row['route_id'],
+                        'status' => (string) $row['route_status'],
+                        'created_at' => (string) $row['route_created_at'],
+                    ],
+                    'vehicle' => $row['vehicle_id'] === null ? null : [
+                        'id' => (int) $row['vehicle_id'],
+                        'model' => (string) $row['vehicle_model'],
+                        'license_plate' => (string) $row['license_plate'],
+                        'type_name' => $row['vehicle_type'] === null
+                            ? null
+                            : (string) $row['vehicle_type'],
+                    ],
                     'proof_type' => $proofType,
+                    'proof_submitted_at' => $proofType === null
+                        ? null
+                        : $row['proof_submitted_at'],
                     'product_count' => 0,
                     'products' => [],
+                    'weight_kg' => 0.0,
+                    'volume_m3' => 0.0,
                 ];
             }
 
@@ -43,6 +67,8 @@ final class CourierOrderHistoryService
                     'weight_kg' => $row['weight_kg'],
                     'volume_m3' => $row['volume_m3'],
                 ];
+                $deliveries[$orderKey]['weight_kg'] += (float) $row['weight_kg'];
+                $deliveries[$orderKey]['volume_m3'] += (float) $row['volume_m3'];
             }
         }
 
@@ -71,6 +97,28 @@ final class CourierOrderHistoryService
             'completed_at' => (string) $delivery['completed_at'],
             'latitude' => (float) $delivery['latitude'],
             'longitude' => (float) $delivery['longitude'],
+        ];
+    }
+
+    public function getCompletedProofFile(int $courierId, int $orderId): array|false
+    {
+        if ($courierId < 1 || $orderId < 1) {
+            throw new InvalidArgumentException('Courier and order identifiers must be positive integers.');
+        }
+
+        $proof = $this->repository->getCompletedProof($courierId, $orderId);
+        if (
+            $proof === false ||
+            !in_array($proof['proof_type'], ['photo', 'signature'], true) ||
+            !is_string($proof['file_path']) ||
+            trim($proof['file_path']) === ''
+        ) {
+            return false;
+        }
+
+        return [
+            'proof_type' => $proof['proof_type'],
+            'file_path' => $proof['file_path'],
         ];
     }
 }
