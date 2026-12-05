@@ -39,14 +39,42 @@ final class DeliveryProposalRepository
                    FROM payments
                    WHERE payments.order_id = order_row.order_id
                      AND payments.status = :confirmed_status
+               )
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM payments AS pending_payment
+                   WHERE pending_payment.order_id = order_row.order_id
+                     AND pending_payment.status = :pending_payment_status
                )'
         );
         $statement->execute([
             'order_id' => $orderId,
             'pending_status' => 'pending',
             'confirmed_status' => 'confirmed',
+            'pending_payment_status' => 'pending',
         ]);
         return $statement->fetchColumn() !== false;
+    }
+
+    public function getPaymentStatesForUpdate(int $orderId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT status
+             FROM payments
+             WHERE order_id = :order_id
+             ORDER BY payment_id
+             FOR UPDATE'
+        );
+        $statement->execute(['order_id' => $orderId]);
+        $states = ['confirmed' => false, 'pending' => false];
+        foreach ($statement->fetchAll() as $payment) {
+            if ($payment['status'] === 'confirmed') {
+                $states['confirmed'] = true;
+            } elseif ($payment['status'] === 'pending') {
+                $states['pending'] = true;
+            }
+        }
+        return $states;
     }
 
     public function lockApprovedCourier(int $courierId): bool
@@ -85,6 +113,42 @@ final class DeliveryProposalRepository
         $statement = $this->pdo->prepare($sql);
         $statement->execute($parameters);
         return $statement->rowCount();
+    }
+
+    public function expireDueProposalsAndGetOrderIds(): array
+    {
+        $statement = $this->pdo->query(
+            'SELECT proposal_id, order_id
+             FROM delivery_proposals
+             WHERE status = \'pending\'
+               AND expires_at <= CURRENT_TIMESTAMP
+             ORDER BY proposal_id
+             FOR UPDATE'
+        );
+        $dueProposals = $statement->fetchAll();
+        if ($dueProposals === []) {
+            return [];
+        }
+
+        $update = $this->pdo->prepare(
+            'UPDATE delivery_proposals
+             SET status = :expired_status
+             WHERE proposal_id = :proposal_id
+               AND status = :pending_status
+               AND expires_at <= CURRENT_TIMESTAMP'
+        );
+        $expiredOrderIds = [];
+        foreach ($dueProposals as $proposal) {
+            $update->execute([
+                'expired_status' => 'expired',
+                'proposal_id' => (int) $proposal['proposal_id'],
+                'pending_status' => 'pending',
+            ]);
+            if ($update->rowCount() === 1) {
+                $expiredOrderIds[] = (int) $proposal['order_id'];
+            }
+        }
+        return array_values(array_unique($expiredOrderIds));
     }
 
     public function findProposal(int $proposalId): array|false
@@ -127,6 +191,22 @@ final class DeliveryProposalRepository
         return $statement->fetch();
     }
 
+    public function getPendingProposalForOrder(int $orderId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT proposal_id, order_id, courier_id, created_at, expires_at, status
+             FROM delivery_proposals
+             WHERE order_id = :order_id
+               AND status = :status
+             LIMIT 1'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'status' => 'pending',
+        ]);
+        return $statement->fetch();
+    }
+
     public function hasAcceptedProposalForOrderForUpdate(int $orderId, ?int $exceptProposalId = null): bool
     {
         $sql = 'SELECT proposal_id
@@ -145,6 +225,39 @@ final class DeliveryProposalRepository
 
         $statement = $this->pdo->prepare($sql);
         $statement->execute($parameters);
+        return $statement->fetchColumn() !== false;
+    }
+
+    public function hasAcceptedProposalForOrder(int $orderId): bool
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT proposal_id
+             FROM delivery_proposals
+             WHERE order_id = :order_id
+               AND status = :status
+             LIMIT 1'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'status' => 'accepted',
+        ]);
+        return $statement->fetchColumn() !== false;
+    }
+
+    public function hasProposalForCourierForUpdate(int $orderId, int $courierId): bool
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT proposal_id
+             FROM delivery_proposals
+             WHERE order_id = :order_id
+               AND courier_id = :courier_id
+             LIMIT 1
+             FOR UPDATE'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'courier_id' => $courierId,
+        ]);
         return $statement->fetchColumn() !== false;
     }
 
@@ -207,5 +320,50 @@ final class DeliveryProposalRepository
             static fn(array $row): int => (int) $row['courier_id'],
             $statement->fetchAll()
         );
+    }
+
+    public function getAvailableOrderIds(): array
+    {
+        $statement = $this->pdo->query(
+            'SELECT order_id
+             FROM courier_available_orders
+             ORDER BY order_id'
+        );
+        return array_map(
+            'intval',
+            $statement->fetchAll(PDO::FETCH_COLUMN)
+        );
+    }
+
+    public function getPendingProposalsForCourier(int $courierId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT proposal.proposal_id, proposal.order_id, proposal.created_at,
+                    proposal.expires_at, UNIX_TIMESTAMP(proposal.expires_at) AS expires_at_epoch,
+                    proposal.status,
+                    order_row.origin_lat, order_row.origin_long,
+                    order_row.dest_lat, order_row.dest_long,
+                    order_row.total_price,
+                    GROUP_CONCAT(NULLIF(product.description, \'\')
+                                 ORDER BY product.product_id SEPARATOR \', \') AS product_descriptions,
+                    COALESCE(SUM(product.weight_kg), 0) AS weight_kg,
+                    COALESCE(SUM(product.volume_m3), 0) AS volume_m3
+             FROM delivery_proposals AS proposal
+             INNER JOIN orders AS order_row ON order_row.order_id = proposal.order_id
+             LEFT JOIN products AS product ON product.order_id = proposal.order_id
+             WHERE proposal.courier_id = :courier_id
+               AND proposal.status = :status
+               AND proposal.expires_at > CURRENT_TIMESTAMP
+             GROUP BY proposal.proposal_id, proposal.order_id, proposal.created_at,
+                      proposal.expires_at, proposal.status, order_row.origin_lat,
+                      order_row.origin_long, order_row.dest_lat, order_row.dest_long,
+                      order_row.total_price
+             ORDER BY proposal.created_at, proposal.proposal_id'
+        );
+        $statement->execute([
+            'courier_id' => $courierId,
+            'status' => 'pending',
+        ]);
+        return $statement->fetchAll();
     }
 }

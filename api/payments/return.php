@@ -3,9 +3,11 @@ declare(strict_types=1);
 
 use Movio\Services\MockGatewayClient;
 use Movio\Services\MockGatewayException;
+use Movio\BLL\DeliveryProposalWorkflowFactory;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__, 2) . '/src/Services/MockGatewayClient.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/DeliveryProposalWorkflowFactory.php';
 
 // Verify an owned payment with MockGateway and update its local status before returning.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
@@ -44,7 +46,7 @@ try {
     // Restrict verification to this Client's payment and avoid reprocessing final statuses.
     $pdo = movioDatabase();
     $paymentStatement = $pdo->prepare(
-        'SELECT p.payment_id, p.amount, p.currency, p.status, p.gateway_reference,
+        'SELECT p.payment_id, p.order_id, p.amount, p.currency, p.status, p.gateway_reference,
                 o.client_id
          FROM payments AS p
          JOIN orders AS o ON o.order_id = p.order_id
@@ -99,6 +101,17 @@ try {
         'payment_id' => $paymentId,
         'pending_status' => 'pending',
     ]);
+
+    if ($localStatus === 'confirmed') {
+        try {
+            DeliveryProposalWorkflowFactory::create($pdo)->dispatchNextProposal(
+                (int) $payment['order_id']
+            );
+        } catch (Throwable $exception) {
+            error_log('Payment was confirmed but initial delivery-proposal dispatch failed: ' .
+                $exception->getMessage());
+        }
+    }
 
     $finish($localStatus);
 } catch (MockGatewayException $exception) {

@@ -3464,11 +3464,199 @@ async function cmsRefreshCourierAvailableOrders() {
     }
 }
 
+let cmsCourierProposalRequestId = 0;
+let cmsCourierProposalActionPending = false;
+
+function cmsUpdateCourierProposalCountdowns() {
+    let refreshExpiredProposals = false;
+    document.querySelectorAll('[data-courier-proposal-expiry]').forEach(card => {
+        const expiresAt = Number(card.dataset.courierProposalExpiry) * 1000;
+        const secondsRemaining = Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000));
+        const countdown = card.querySelector('[data-courier-proposal-countdown]');
+        const buttons = card.querySelectorAll('[data-delivery-proposal-decision]');
+        if (secondsRemaining === 0) {
+            countdown.textContent = 'Expired — checking status...';
+            buttons.forEach(button => {
+                button.disabled = true;
+            });
+            if (card.dataset.expiryRefreshRequested !== 'true') {
+                card.dataset.expiryRefreshRequested = 'true';
+                refreshExpiredProposals = true;
+            }
+            return;
+        }
+
+        const minutes = Math.floor(secondsRemaining / 60);
+        const seconds = secondsRemaining % 60;
+        countdown.textContent = 'Time remaining: ' +
+            String(minutes).padStart(2, '0') + ':' + String(seconds).padStart(2, '0');
+    });
+
+    if (refreshExpiredProposals) {
+        window.cmsCourierProposalExpiredNotice = true;
+        const notice = document.getElementById('courierDeliveryProposalsNotice');
+        if (notice) {
+            notice.textContent = 'A proposal expired. Checking its server-side status and the next offer...';
+        }
+        void cmsRefreshCourierProposals();
+    }
+}
+
+async function cmsRefreshCourierProposals() {
+    const list = document.getElementById('courierDeliveryProposals');
+    const notice = document.getElementById('courierDeliveryProposalsNotice');
+    if (!list || !notice || cmsCourierProposalActionPending) return;
+    const requestId = ++cmsCourierProposalRequestId;
+
+    try {
+        const result = await cmsAuthRequest('api/courier/delivery-proposals.php', 'GET');
+        if (!Array.isArray(result.proposals) || result.proposals.some(proposal =>
+            !proposal ||
+            !Number.isSafeInteger(Number(proposal.proposal_id)) ||
+            !Number.isSafeInteger(Number(proposal.order_id)) ||
+            proposal.status !== 'pending' ||
+            typeof proposal.expires_at !== 'string' ||
+            !Number.isSafeInteger(Number(proposal.expires_at_epoch)) ||
+            Number(proposal.expires_at_epoch) < 1
+        )) {
+            throw new Error('The server returned an invalid delivery-proposal list.');
+        }
+        if (requestId !== cmsCourierProposalRequestId) return;
+
+        const currentProposalExpiries = Object.fromEntries(result.proposals.map(proposal => [
+            String(proposal.proposal_id),
+            Number(proposal.expires_at_epoch)
+        ]));
+        const previousProposalExpiries = window.cmsCourierProposalExpiries || {};
+        const proposalExpiredSinceLastRefresh = Object.keys(previousProposalExpiries).some(
+            proposalId => !Object.prototype.hasOwnProperty.call(currentProposalExpiries, proposalId) &&
+                previousProposalExpiries[proposalId] * 1000 <= Date.now()
+        );
+        list.replaceChildren();
+        const previousProposalExpired = window.cmsCourierProposalExpiredNotice === true ||
+            proposalExpiredSinceLastRefresh;
+        window.cmsCourierProposalExpiredNotice = previousProposalExpired &&
+            result.proposals.length === 0;
+        window.cmsCourierProposalExpiries = currentProposalExpiries;
+        if (result.proposals.length === 0) {
+            notice.textContent = previousProposalExpired
+                ? 'The previous proposal expired. There are no pending delivery proposals for your account.'
+                : 'There are no pending delivery proposals for your account.';
+            return;
+        }
+
+        notice.textContent = previousProposalExpired
+            ? 'The previous proposal expired. The server has refreshed the next eligible offer.'
+            : 'Respond before the server-side expiry time; expired offers are reassigned automatically.';
+        result.proposals.forEach(proposal => {
+            const card = document.createElement('div');
+            card.className = 'cms-order-card mb-3';
+            card.dataset.courierProposalExpiry = String(Number(proposal.expires_at_epoch));
+            const heading = document.createElement('strong');
+            heading.textContent = 'Order #' + Number(proposal.order_id);
+            const expiry = document.createElement('small');
+            expiry.className = 'd-block mt-1';
+            expiry.dataset.courierProposalCountdown = '';
+            expiry.textContent = 'Expires at ' + proposal.expires_at;
+            const details = document.createElement('small');
+            details.className = 'd-block';
+            details.textContent = 'Pickup: ' + Number(proposal.origin_lat).toFixed(5) + ', ' +
+                Number(proposal.origin_long).toFixed(5) + ' · Delivery: ' +
+                Number(proposal.dest_lat).toFixed(5) + ', ' +
+                Number(proposal.dest_long).toFixed(5) + ' · ' +
+                Number(proposal.weight_kg).toFixed(3) + ' kg · ' +
+                Number(proposal.volume_m3).toFixed(3) + ' m³';
+            const products = document.createElement('small');
+            products.className = 'd-block';
+            products.textContent = 'Products: ' + (proposal.product_descriptions || 'Not provided');
+            const actions = document.createElement('div');
+            actions.className = 'd-flex mt-3';
+            ['accepted', 'rejected'].forEach(decision => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = decision === 'accepted'
+                    ? 'btn btn-primary mr-2'
+                    : 'btn btn-outline-secondary';
+                button.dataset.deliveryProposalDecision = decision;
+                button.dataset.proposalId = String(proposal.proposal_id);
+                button.textContent = decision === 'accepted' ? 'Accept' : 'Reject';
+                actions.appendChild(button);
+            });
+            card.append(heading, expiry, details, products, actions);
+            list.appendChild(card);
+        });
+        cmsUpdateCourierProposalCountdowns();
+    } catch (error) {
+        if (requestId !== cmsCourierProposalRequestId) return;
+        console.error('Could not load delivery proposals.', error);
+        notice.textContent = error.message || 'Could not load delivery proposals.';
+        list.replaceChildren();
+    }
+}
+
 function cmsInitCourierAvailableOrders() {
     const list = document.getElementById('courierAvailableOrders');
     if (!list) return;
     cmsRefreshCourierAvailableOrders();
+    cmsRefreshCourierProposals();
     window.addEventListener('focus', cmsRefreshCourierAvailableOrders);
+    window.addEventListener('focus', cmsRefreshCourierProposals);
+    if (!window.cmsCourierProposalRefreshTimer) {
+        window.cmsCourierProposalRefreshTimer = window.setInterval(
+            cmsRefreshCourierProposals,
+            5000
+        );
+    }
+    if (!window.cmsCourierProposalCountdownTimer) {
+        window.cmsCourierProposalCountdownTimer = window.setInterval(
+            cmsUpdateCourierProposalCountdowns,
+            1000
+        );
+    }
+    document.getElementById('courierDeliveryProposals')?.addEventListener('click', async event => {
+        const button = event.target.closest('[data-delivery-proposal-decision]');
+        if (!button || cmsCourierProposalActionPending) return;
+        const proposalCard = button.closest('[data-courier-proposal-expiry]');
+        if (!proposalCard || Number(proposalCard.dataset.courierProposalExpiry) * 1000 <= Date.now()) {
+            cmsUpdateCourierProposalCountdowns();
+            return;
+        }
+        proposalCard.querySelectorAll('[data-delivery-proposal-decision]').forEach(actionButton => {
+            actionButton.disabled = true;
+        });
+        cmsCourierProposalActionPending = true;
+        ++cmsCourierProposalRequestId;
+        let refreshProposals = false;
+        try {
+            const result = await cmsAuthRequest('api/courier/delivery-proposals.php', 'POST', {
+                proposal_id: Number(button.dataset.proposalId),
+                decision: button.dataset.deliveryProposalDecision
+            });
+            if (result.proposal.status === 'accepted') {
+                const routeId = result.proposal.assignment?.route_id;
+                cmsToast('Proposal accepted' + (routeId ? ' and assigned to route #' + routeId : '') + '.');
+                await cmsRefreshCourierAvailableOrders();
+                refreshProposals = true;
+            } else {
+                cmsToast(result.next_proposal
+                    ? 'Proposal rejected. The next eligible Courier has been offered the order.'
+                    : 'Proposal rejected. The order remains available for another dispatch attempt.');
+                refreshProposals = true;
+            }
+        } catch (error) {
+            console.error('Could not respond to the delivery proposal.', error);
+            cmsToast(error.message || 'Could not respond to the delivery proposal.');
+            refreshProposals = error.status === 409 || error.status === 404;
+            if (!refreshProposals) {
+                proposalCard.querySelectorAll('[data-delivery-proposal-decision]').forEach(actionButton => {
+                    actionButton.disabled = false;
+                });
+            }
+        } finally {
+            cmsCourierProposalActionPending = false;
+        }
+        if (refreshProposals) await cmsRefreshCourierProposals();
+    });
     list.addEventListener('change', event => {
         if (event.target.matches('[data-select-paid-courier-order]')) {
             cmsUpdatePoolSelection(cmsDatabaseCourierData);

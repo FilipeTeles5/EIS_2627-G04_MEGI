@@ -41,7 +41,7 @@ The seed password is public and must only be used with the illustrative local da
 
 The seed accounts use fictional names, reserved `.test` email addresses, masked phone numbers and no NIFs. Vehicle registrations and proof-file paths are placeholders, not real documents or identifiers.
 
-Courier access is limited to the Courier's own vehicles, routes and orders already assigned to those routes. The unassigned paid-order queue is not returned by `GET api/courier/orders.php`; Courier requests to claim unassigned orders are rejected with HTTP 403 before any write. WP3 now has internal delivery-proposal persistence and state logic, but no dispatch API, authorized dispatch role or Courier interface; unassigned orders remain unavailable to Couriers. `POST api/pricing/quote.php` accepts pickup/delivery coordinates and product weights/volumes and returns a quote using the PDF formula: `Fee_base + (OSRM distance in km × Rate_km) + (max(total actual kg, total volume in m³ × 200) × Rate_kg)`. The seed rates match the PDF example; order totals and payment amounts are sample records.
+Courier access is limited to the Courier's own vehicles, routes and orders already assigned to those routes. Unassigned paid orders are offered individually through the authenticated delivery-proposal workflow; Couriers cannot claim or assign arbitrary orders. Accepted proposals are assigned to a planning Route using the existing vehicle-capacity checks. `POST api/pricing/quote.php` accepts pickup/delivery coordinates and product weights/volumes and returns a quote using the PDF formula: `Fee_base + (OSRM distance in km × Rate_km) + (max(total actual kg, total volume in m³ × 200) × Rate_kg)`. The seed rates match the PDF example; order totals and payment amounts are sample records.
 
 Serve the site through XAMPP Apache (or another PHP server) to use the live quote on `client-order.html`; opening the HTML directly with `file://` cannot call the PHP endpoint. Apache must have `mod_rewrite` enabled and allow `.htaccess` overrides for the private-page session and role check. PHP's cURL extension is required for OSRM routing. Set `OSRM_BASE_URL` to override the default public OSRM endpoint.
 
@@ -234,7 +234,7 @@ The browser can be tested in XAMPP after signing in with an approved Courier acc
 
 Any Courier `POST` that attempts to claim unassigned orders (`assign_pool`, `order_id` or `order_ids`) returns HTTP 403 before starting a transaction. The page keeps its existing layout and explains that assignment is managed by dispatch. `set_route_vehicle` and `remove_route_order` remain limited to the authenticated Courier's own planning route; route lifecycle and map services likewise verify ownership.
 
-The standalone `RoutePoolService` still contains transactional assignment validation, but no current authorized dispatch API exposes it. WP3 must add an approved dispatch workflow before unassigned orders can be assigned again. Removing an order from an owned planning route still changes it back to `pending` and clears `route_id`; it then remains inaccessible to Couriers until an authorized dispatch flow assigns it.
+The Courier dashboard displays only proposals addressed to the signed-in Courier. A paid order is proposed to the nearest eligible Courier; rejection or expiry advances to the next eligible Courier, and acceptance creates or reuses a planning Route and assigns the order atomically. Removing an order from an owned planning route still changes it back to `pending` and clears `route_id`; it remains available for a later dispatch attempt.
 
 The same authenticated `GET api/courier/orders.php` response includes `completed_orders`, a history of that Courier's completed deliveries across past routes, ordered by `completed_at` descending. Each entry contains the destination coordinates, completion time, product count and product details, plus the e-POD type when recorded; private e-POD file paths are never returned. This history is independent of whether the Courier currently has an open route.
 
@@ -461,15 +461,36 @@ WHERE route_id = 123;
 
 Check that `file_path` is a generated filename rather than an absolute path, and that the same filename exists only in the private storage directory. Use invalid MIME data, a blank signature, an oversized image, an order owned by another Courier, an out-of-sequence delivery, and a duplicate upload to verify errors do not change the order status or add a second history entry. After all orders have valid proofs, **Finish route** becomes available; finish it and verify the route status is `completed`, all order associations and status history remain, and the Courier dashboard shows the updated counts. Do not manually insert proof rows or perform successful-completion tests against seeded active routes.
 
-WP3 delivery-proposal persistence and internal proximity allocation are implemented, but dispatch authorization and route assignment after acceptance remain future work. WP4 RTO/re-weighting is not implemented. Cancelled or return-unresolved orders continue to block normal delivery progression and route finish. When WP4 adds persisted RTO/actual-weight rules, its contract must be integrated into the upload-and-complete validation before those cases are enabled.
+WP3 delivery-proposal persistence, Courier authorization, route assignment after acceptance and the Courier dashboard proposal interface are implemented. WP4 RTO/re-weighting is not implemented. Cancelled or return-unresolved orders continue to block normal delivery progression and route finish. When WP4 adds persisted RTO/actual-weight rules, its contract must be integrated into the upload-and-complete validation before those cases are enabled.
 
-## WP3 delivery proposal persistence
+## WP3 delivery proposal workflow
 
 `delivery_proposals` records each proposal's order, Courier, creation time, generated expiry time and state (`pending`, `accepted`, `rejected` or `expired`). It has foreign keys to `orders.order_id` and `users.user_id`; the BLL only creates proposals for approved Couriers and orders with confirmed payment that are still pending and unassigned. Payment and route information are validated from the existing tables and are not duplicated in the proposal row.
 
-The database calculates `expires_at` as exactly 60 seconds after `created_at`. A stored generated pending marker and unique `(order_id, pending_marker)` index allow only one pending proposal for an order while retaining any number of accepted, rejected or expired proposals. The BLL expires overdue proposals when reading or changing proposal state, returns the unique Courier IDs already contacted for an order, and permits another proposal after rejection or expiry. Once accepted, no further proposal is created for that order. Acceptance only records `accepted`: the order remains pending and unassigned until a later dispatch phase performs assignment.
+The database calculates `expires_at` as exactly 60 seconds after `created_at`. A stored generated pending marker and unique `(order_id, pending_marker)` index allow only one pending proposal for an order while retaining any number of accepted, rejected or expired proposals. The workflow reuses `CourierProximityService::findClosestCourier`, and excludes every Courier already contacted for the same order. Rejection creates the next proposal immediately; the backend worker marks due proposals expired and advances to the next Courier even when nobody has the Courier page open. If no eligible Courier is available, no proposal or assignment is invented and the paid order remains pending and unassigned for retry.
 
-For an existing database created before this table existed, in phpMyAdmin select `movio`, open **SQL**, and execute the complete `database/migrations/003_create_delivery_proposals.sql` file once. Skip the migration if `delivery_proposals` already exists; fresh installations receive the table from `database/schema.sql`. Confirm the table and constraints with:
+Accept/reject endpoints use the Courier ID from the authenticated session. Acceptance re-locks the order and proposal, checks that the proposal is still pending and unexpired and that the order still has a confirmed payment with no pending attempt, then calls the existing route-pooling assignment rules in the same SQL transaction. It creates or reuses a planning Route, assigns the order (`route_id`, status `initiated`) and changes the proposal to `accepted` atomically. The conditional order update, row locks, generated unique pending key and proposal ownership check prevent concurrent/duplicate assignments.
+
+The relevant endpoints are:
+
+- `GET api/courier/delivery-proposals.php` lists pending proposals for the signed-in Courier.
+- `POST api/courier/delivery-proposals.php` accepts `{ "proposal_id": 123, "decision": "accepted" }` or `{ "proposal_id": 123, "decision": "rejected" }`.
+- `GET api/payments/return.php` starts dispatch immediately after gateway verification confirms payment.
+
+The Courier dashboard shows the order ID, pickup/delivery coordinates, available product descriptions, and a countdown derived from the server-provided expiry timestamp. It polls the authenticated proposal endpoint every five seconds and refreshes the Courier's route data after acceptance. The countdown only controls presentation; the backend remains authoritative for expiry and authorization.
+
+To exercise the interface, sign in as an approved Courier with an approved vehicle and open `courier.html`. Make a paid, unassigned test order eligible for dispatch, then use **Reject** and verify a new eligible Courier receives the next proposal. For timeout, leave the page open (or close it while the backend worker is running) until the countdown reaches zero; the old offer should become unavailable and dispatch should advance. For acceptance, accept a fresh offer and verify the order appears on the Courier's Route preview. Confirm proposal/order/route states in `delivery_proposals`, `orders` and `routes`; use disposable test data rather than seeded orders.
+
+Run `bin/dispatch-delivery-proposals.php` as a long-running CLI worker. It checks expiry every second, retries unassigned paid orders every 30 seconds, and obtains a MySQL named lock so duplicate worker instances do not run. On Windows, create a Task Scheduler task with an **At startup** trigger and this action:
+
+```text
+Program: C:\xampp\php\php.exe
+Arguments: C:\xampp\htdocs\movio\bin\dispatch-delivery-proposals.php
+```
+
+Use the same database environment variables as Apache when they differ from the XAMPP defaults. For a one-time/manual check, run `C:\xampp\php\php.exe bin\dispatch-delivery-proposals.php --once`.
+
+For an existing database, run `database/migrations/003_create_delivery_proposals.sql` once only if `delivery_proposals` is missing, then run `database/migrations/004_exclude_pending_payments_from_available_orders.sql` once to refresh the paid-order view. Fresh installations receive both definitions from `database/schema.sql`. Confirm the table and constraints with:
 
 ```sql
 SHOW CREATE TABLE delivery_proposals;
@@ -480,17 +501,17 @@ WHERE TABLE_SCHEMA = 'movio'
 ORDER BY CONSTRAINT_NAME;
 ```
 
-The state logic is in `src/BLL/DeliveryProposalService.php`; prepared PDO statements and row locking are in `src/DAL/DeliveryProposalRepository.php`. No public endpoint or Courier UI is added in this phase. Run the database-backed check after applying the migration:
+The state logic is in `src/BLL/DeliveryProposalService.php` and `src/BLL/DeliveryProposalWorkflowService.php`; prepared PDO statements and row locking are in `src/DAL/DeliveryProposalRepository.php`. Run the database-backed check after applying the migration:
 
 ```powershell
 & "C:\xampp\php\php.exe" tests\wp3-delivery-proposals-db.php
 ```
 
-The test uses an existing paid, pending, unassigned order and two approved Couriers, checks expiry and sequential states, and rolls back every inserted or updated row. It does not assign or otherwise change the order.
+The test creates temporary eligible Couriers, paid orders, vehicle documents and completed-delivery locations inside a transaction. It verifies nearest-Courier selection, Reject, Timeout, late-accept rejection, Accept with Route assignment, no-Courier/capacity behavior, pending-payment exclusion and that proposal history never repeats a Courier. All database rows are rolled back and temporary documents removed.
 
 ## WP3 Courier proximity selection
 
-`src/BLL/CourierProximityService.php::findClosestCourier($orderId)` is an internal selector; it does not create a proposal, assign an order, change proposal expiry states, or expose a new API/UI. It only considers orders returned by `courier_available_orders` (pending, unassigned and payment-confirmed). A Courier's location is the destination of their most recently completed delivery, ordered by `completed_at` and then `order_id`; Couriers without that history are excluded without a fallback location.
+`src/BLL/CourierProximityService.php::findClosestCourier($orderId)` remains the internal nearest-Courier selector used by the proposal workflow. It only considers orders returned by `courier_available_orders` (pending, unassigned and payment-confirmed). A Courier's location is the destination of their most recently completed delivery, ordered by `completed_at` and then `order_id`; Couriers without that history are excluded without a fallback location.
 
 The selector filters to approved Courier accounts and uses `CourierVehicleService` to require an approved vehicle with valid, unexpired insurance and inspection documents. It excludes any Courier already contacted for that order and stops when the order already has a pending or accepted proposal. Distances use the shared Haversine/great-circle calculation in `CourierRouteMapService`, in kilometres, with a deterministic Courier-ID tie-break. Results include the selected Courier, distance, location, suitable vehicle and any reusable planning Route.
 
@@ -502,4 +523,4 @@ Run the database-backed integration test from the repository root:
 & "C:\xampp\php\php.exe" tests\wp3-proximity-allocation-db.php
 ```
 
-It uses a paid/unassigned order and existing account/history records, inserts temporary Courier, vehicle, Route, order, product and proposal fixtures inside a transaction, and rolls back all database rows. It creates valid PDF documents in a temporary private directory and removes them afterward. The test checks three distinct delivery locations, the nearest selection, invalid documents, pending/unapproved Couriers, missing locations, proposal history, payment eligibility, planning-route pooling, capacity and active-route handling. The Courier page still reports that unassigned orders are managed by dispatch; the selector is not directly runnable from the site because no dispatch endpoint or authorized dispatch workflow exists yet.
+It uses a paid/unassigned order and existing account/history records, inserts temporary Courier, vehicle, Route, order, product and proposal fixtures inside a transaction, and rolls back all database rows. It creates valid PDF documents in a temporary private directory and removes them afterward. The test checks three distinct delivery locations, the nearest selection, invalid documents, pending/unapproved Couriers, missing locations, proposal history, payment eligibility, planning-route pooling, capacity and active-route handling. The Courier page shows pending proposals and provides Accept/Reject actions; the order queue itself remains unavailable for manual Courier assignment.

@@ -7,6 +7,7 @@ use DomainException;
 use InvalidArgumentException;
 use Movio\DAL\DeliveryProposalRepository;
 use OutOfBoundsException;
+use OverflowException;
 use PDO;
 use Throwable;
 
@@ -14,11 +15,19 @@ final class DeliveryProposalService
 {
     private PDO $pdo;
     private DeliveryProposalRepository $repository;
+    private RoutePoolService $routePoolService;
+    private CourierVehicleService $vehicleService;
 
-    public function __construct(PDO $pdo, DeliveryProposalRepository $repository)
-    {
+    public function __construct(
+        PDO $pdo,
+        DeliveryProposalRepository $repository,
+        RoutePoolService $routePoolService,
+        CourierVehicleService $vehicleService
+    ) {
         $this->pdo = $pdo;
         $this->repository = $repository;
+        $this->routePoolService = $routePoolService;
+        $this->vehicleService = $vehicleService;
     }
 
     public function createProposal(int $orderId, int $courierId): array
@@ -32,6 +41,10 @@ final class DeliveryProposalService
             if (!$this->repository->isOrderEligibleForProposal($orderId)) {
                 throw new DomainException('Only paid, pending and unassigned orders can receive a proposal.');
             }
+            $paymentStates = $this->repository->getPaymentStatesForUpdate($orderId);
+            if (!$paymentStates['confirmed'] || $paymentStates['pending']) {
+                throw new DomainException('The order must have a confirmed payment and no pending payment.');
+            }
             if (!$this->repository->lockApprovedCourier($courierId)) {
                 throw new DomainException('An approved Courier account is required.');
             }
@@ -42,6 +55,9 @@ final class DeliveryProposalService
             }
             if ($this->repository->getPendingProposalForOrderForUpdate($orderId) !== false) {
                 throw new DomainException('This order already has a pending proposal.');
+            }
+            if ($this->repository->hasProposalForCourierForUpdate($orderId, $courierId)) {
+                throw new DomainException('This Courier has already received a proposal for this order.');
             }
 
             $proposalId = $this->repository->createPendingProposal($orderId, $courierId);
@@ -108,6 +124,10 @@ final class DeliveryProposalService
             ) {
                 throw new DomainException('Another proposal for this order has already been accepted.');
             }
+            $assignment = null;
+            if ($decision === 'accepted') {
+                $assignment = $this->assignAcceptedProposal($orderId, $courierId);
+            }
             if (!$this->repository->updatePendingProposalStatus($proposalId, $decision)) {
                 throw new DomainException('The proposal changed before the response could be saved.');
             }
@@ -116,12 +136,12 @@ final class DeliveryProposalService
             if ($updatedProposal === false) {
                 throw new DomainException('The delivery proposal could not be loaded after its response.');
             }
+            if ($assignment !== null) {
+                $updatedProposal['assignment'] = $assignment;
+            }
             return $updatedProposal;
         });
 
-        if ($updatedProposal['status'] === 'expired') {
-            throw new DomainException('The proposal response window has expired.');
-        }
         return $updatedProposal;
     }
 
@@ -154,6 +174,63 @@ final class DeliveryProposalService
         return $this->transactional(
             fn(): int => $this->repository->expireDueProposals()
         );
+    }
+
+    public function expireExpiredProposalsAndGetOrderIds(): array
+    {
+        return $this->transactional(
+            fn(): array => $this->repository->expireDueProposalsAndGetOrderIds()
+        );
+    }
+
+    public function getPendingProposalsForCourier(int $courierId): array
+    {
+        if ($courierId < 1) {
+            throw new InvalidArgumentException('Courier identifiers must be positive integers.');
+        }
+
+        return $this->repository->getPendingProposalsForCourier($courierId);
+    }
+
+    public function getAvailableOrderIds(): array
+    {
+        return $this->repository->getAvailableOrderIds();
+    }
+
+    public function getPendingProposalForOrder(int $orderId): array|false
+    {
+        return $this->repository->getPendingProposalForOrder($orderId);
+    }
+
+    public function hasAcceptedProposalForOrder(int $orderId): bool
+    {
+        return $this->repository->hasAcceptedProposalForOrder($orderId);
+    }
+
+    private function assignAcceptedProposal(int $orderId, int $courierId): array
+    {
+        $vehicles = $this->vehicleService->getApprovedVehicles($courierId);
+        if ($vehicles === []) {
+            throw new DomainException('The Courier no longer has an eligible approved vehicle.');
+        }
+
+        $lastCapacityError = null;
+        foreach ($vehicles as $vehicle) {
+            try {
+                return $this->routePoolService->validateAndAssign(
+                    [$orderId],
+                    $courierId,
+                    (int) $vehicle['vehicle_id']
+                );
+            } catch (OverflowException $exception) {
+                $lastCapacityError = $exception;
+            }
+        }
+
+        if ($lastCapacityError !== null) {
+            throw $lastCapacityError;
+        }
+        throw new DomainException('The order could not be assigned to an eligible Courier route.');
     }
 
     private function validateIdentifiers(int $orderId, int $courierId): void

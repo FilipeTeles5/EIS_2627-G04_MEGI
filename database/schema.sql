@@ -255,4 +255,10 @@ WHERE o.route_id IS NULL
       FROM payments AS p
       WHERE p.order_id = o.order_id
         AND p.status = 'confirmed'
+  )
+  AND NOT EXISTS (
+      SELECT 1
+      FROM payments AS pending_payment
+      WHERE pending_payment.order_id = o.order_id
+        AND pending_payment.status = 'pending'
   );
