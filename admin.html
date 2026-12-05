@@ -100,6 +100,19 @@
           <div id="paymentOverview"></div>
         </div>
       </div>
+      <!-- WP4: Return to Origin incidents caused by weight discrepancies. -->
+      <div class="col-lg-5 mb-4">
+        <div class="cms-panel cms-kpi p-4 h-100">
+          <div class="cms-panel-title"><div><h4>RTO incidents</h4><small>Weight discrepancies found at pickup</small></div></div>
+          <div class="value" id="kpiRtoRate">&mdash;</div>
+          <small>of dispatched orders stopped for re-weighing</small>
+          <ul class="list-unstyled mt-3 mb-0">
+            <li><strong id="kpiRtoIncidents">&mdash;</strong> incidents in total</li>
+            <li><strong id="kpiRtoOpen">&mdash;</strong> waiting for client payment</li>
+            <li><strong id="kpiRtoReturned">&mdash;</strong> returned to sender</li>
+          </ul>
+        </div>
+      </div>
     </div>
 
     <div class="row mt-3">
@@ -175,6 +188,6 @@
 <script src="js/data.js"></script>
 <script src="js/admin.js?dashboard-backend=20261119-v2"></script>
 <script src="js/pricing-admin.js"></script>
-<script src="js/admin-analytics.js?v=20261205"></script>
+<script src="js/admin-analytics.js?v=20261205-rto"></script>
 </body>
 </html>

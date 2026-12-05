@@ -79,9 +79,19 @@ async function adminLoadAnalytics() {
             || !adminAnalyticsIsCount(result.completed_orders)
             || typeof result.revenue_total !== 'number'
             || (result.avg_delivery_minutes !== null && !adminAnalyticsIsCount(result.avg_delivery_minutes))
-            || !validMonths || !validTypes) {
+            || !validMonths || !validTypes
+            || !result.rto || typeof result.rto.rate_percent !== 'number'
+            || !adminAnalyticsIsCount(result.rto.incidents)
+            || !adminAnalyticsIsCount(result.rto.open_incidents)
+            || !adminAnalyticsIsCount(result.rto.returned_orders)) {
             throw new Error('The server returned invalid analytics.');
         }
+
+        document.getElementById('kpiRtoRate').textContent =
+            result.rto.rate_percent.toLocaleString('en-GB', { maximumFractionDigits: 1 }) + '%';
+        document.getElementById('kpiRtoIncidents').textContent = String(result.rto.incidents);
+        document.getElementById('kpiRtoOpen').textContent = String(result.rto.open_incidents);
+        document.getElementById('kpiRtoReturned').textContent = String(result.rto.returned_orders);
 
         document.getElementById('kpiRevenueTotal').textContent = adminMoneyFormat.format(result.revenue_total);
         document.getElementById('kpiAvgDelivery').textContent = adminFormatDuration(result.avg_delivery_minutes);

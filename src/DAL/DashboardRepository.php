@@ -118,4 +118,33 @@ final class DashboardRepository
         ]);
         return $statement->fetchAll();
     }
+
+    // WP4: RTO incident totals. SUM over a condition counts the rows where it is true.
+    public function getRtoStats(): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(*) AS incidents,
+                    COUNT(DISTINCT order_id) AS orders_affected,
+                    COALESCE(SUM(status = :awaiting_status), 0) AS open_incidents,
+                    COALESCE(SUM(status = :resolved_status AND resolution = :return_resolution), 0) AS returned_orders
+             FROM rto_incidents'
+        );
+        $statement->execute([
+            'awaiting_status' => 'awaiting_payment',
+            'resolved_status' => 'resolved',
+            'return_resolution' => 'return',
+        ]);
+        $row = $statement->fetch();
+        return $row === false ? [] : $row;
+    }
+
+    // Orders that were assigned to a route (only these can be weighed by a Courier).
+    public function countDispatchedOrders(): int
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(*) FROM orders WHERE route_id IS NOT NULL'
+        );
+        $statement->execute();
+        return (int) $statement->fetchColumn();
+    }
 }

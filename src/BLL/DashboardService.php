@@ -67,7 +67,22 @@ final class DashboardService
             $monthList[] = ['month' => $monthKey, 'revenue' => $revenue];
         }
 
+        // RTO incident rate = orders with a weight discrepancy / orders dispatched to a route.
+        $rto = $this->repository->getRtoStats();
+        $dispatchedOrders = $this->repository->countDispatchedOrders();
+        $ordersAffected = (int) ($rto['orders_affected'] ?? 0);
+
         return [
+            'rto' => [
+                'incidents' => (int) ($rto['incidents'] ?? 0),
+                'orders_affected' => $ordersAffected,
+                'open_incidents' => (int) ($rto['open_incidents'] ?? 0),
+                'returned_orders' => (int) ($rto['returned_orders'] ?? 0),
+                'dispatched_orders' => $dispatchedOrders,
+                'rate_percent' => $dispatchedOrders === 0
+                    ? 0.0
+                    : round($ordersAffected / $dispatchedOrders * 100, 1),
+            ],
             'couriers_on_active_routes' => $this->repository->countCouriersWithRouteStatus('active'),
             'completed_orders' => (int) $times['completed_orders'],
             'avg_delivery_minutes' => $averageMinutes,
