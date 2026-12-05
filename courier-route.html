@@ -131,6 +131,16 @@
         </div>
       </div>
     </div>
+
+    <!-- WP4: weigh parcels at pickup; a weight above the declared one puts the order on RTO hold (js/rto.js). -->
+    <div class="row">
+      <div class="col-lg-7 mb-4">
+        <section id="courierWeighPanel" class="cms-panel p-4" aria-labelledby="courierWeighHeading">
+          <div class="cms-panel-title"><div><h4 id="courierWeighHeading">Weigh parcels</h4><small>Enter the real weight of Initiated or In Progress orders on your active route</small></div></div>
+          <div id="courierWeighList"><p class="text-muted mb-0">Loading orders...</p></div>
+        </section>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -175,5 +185,6 @@
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
 <script src="js/cms.js?pooling=20261201-v3"></script>
+<script src="js/rto.js?v=20261205"></script>
 </body>
 </html>

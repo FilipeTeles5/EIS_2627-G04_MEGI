@@ -321,4 +321,35 @@ final class RtoRepository
         ]);
         return $statement->rowCount() === 1;
     }
+
+    // Orders on this Courier's active route that can be weighed or are on RTO hold.
+    public function getWeighableOrders(int $courierId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT assigned.order_id, assigned.status, assigned.actual_weight_kg, assigned.weighed_at,
+                    COALESCE(SUM(product.weight_kg), 0) AS declared_weight_kg,
+                    incident.extra_amount
+             FROM orders AS assigned
+             INNER JOIN routes AS route ON route.route_id = assigned.route_id
+             LEFT JOIN products AS product ON product.order_id = assigned.order_id
+             LEFT JOIN rto_incidents AS incident
+                    ON incident.order_id = assigned.order_id
+                   AND incident.status = :awaiting_status
+             WHERE route.courier_id = :courier_id
+               AND route.status = :route_status
+               AND assigned.status IN (:status_initiated, :status_in_progress, :status_hold)
+             GROUP BY assigned.order_id, assigned.status, assigned.actual_weight_kg,
+                      assigned.weighed_at, incident.extra_amount
+             ORDER BY assigned.order_id'
+        );
+        $statement->execute([
+            'awaiting_status' => 'awaiting_payment',
+            'courier_id' => $courierId,
+            'route_status' => 'active',
+            'status_initiated' => 'initiated',
+            'status_in_progress' => 'in_progress',
+            'status_hold' => 'rto_hold',
+        ]);
+        return $statement->fetchAll();
+    }
 }

@@ -78,12 +78,13 @@ final class CourierRouteMapService
         }
         foreach ($stops as &$stop) {
             $order = $ordersById[$stop['order_id']];
+            // WP4: a returned order (RTO resolved by returning it) has no remaining stops.
             if ($stop['type'] === 'pickup') {
-                $stop['status'] = in_array($order['status'], ['in_progress', 'completed'], true)
+                $stop['status'] = in_array($order['status'], ['in_progress', 'completed', 'returned'], true)
                     ? 'completed'
                     : ($order['status'] === 'cancelled' ? 'cancelled' : 'pending');
             } else {
-                $stop['status'] = $order['status'] === 'completed'
+                $stop['status'] = in_array($order['status'], ['completed', 'returned'], true)
                     ? 'completed'
                     : ($order['status'] === 'cancelled'
                         ? 'cancelled'
@@ -112,8 +113,8 @@ final class CourierRouteMapService
         $lastCompletedDelivery = null;
         foreach ($route['orders'] as $order) {
             $allOrdersCompleted = $allOrdersCompleted
-                && $order['status'] === 'completed'
-                && $order['completed_at'] !== null;
+                && ($order['status'] === 'returned'
+                    || ($order['status'] === 'completed' && $order['completed_at'] !== null));
             $hasPaymentBlocker = $hasPaymentBlocker
                 || !$order['payment_confirmed']
                 || $order['payment_pending'];
@@ -134,7 +135,10 @@ final class CourierRouteMapService
         $canFinish = $route['status'] === 'active'
             && $allOrdersCompleted
             && !$hasPaymentBlocker
-            && !array_filter($route['orders'], static fn(array $order): bool => !$order['proof_valid']);
+            && !array_filter(
+                $route['orders'],
+                static fn(array $order): bool => !$order['proof_valid'] && $order['status'] !== 'returned'
+            );
 
         return [
             'route_id' => $route['route_id'],

@@ -13,13 +13,26 @@ use Movio\DAL\RtoRepository;
 use Movio\Services\OsrmRouteDistanceException;
 use Movio\Services\PricingService;
 
-// WP4: a Courier submits the real weight of an Initiated or In Progress order.
-if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
-    header('Allow: POST');
-    movioRespond(405, ['error' => 'Method not allowed. Use POST.']);
+// WP4: GET lists the Courier's weighable orders; POST submits the real weight of one order.
+$method = $_SERVER['REQUEST_METHOD'] ?? '';
+if (!in_array($method, ['GET', 'POST'], true)) {
+    header('Allow: GET, POST');
+    movioRespond(405, ['error' => 'Method not allowed. Use GET or POST.']);
 }
 
 $courierId = movioRequireRole('courier');
+
+if ($method === 'GET') {
+    try {
+        $pdo = movioDatabase();
+        $service = new RtoService(new RtoRepository($pdo), new PricingService($pdo));
+        movioRespond(200, $service->getCourierWeighList($courierId));
+    } catch (PDOException $exception) {
+        error_log($exception->getMessage());
+        movioRespond(500, ['error' => 'Could not load the orders to weigh.']);
+    }
+}
+
 $request = movioReadJsonRequest();
 
 $unexpectedFields = array_diff(array_keys($request), ['order_id', 'actual_weight_kg']);

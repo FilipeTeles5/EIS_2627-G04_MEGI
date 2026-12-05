@@ -219,4 +219,21 @@ final class RtoService
         $this->repository->markIncidentResolved($incidentId, $resolution);
         $this->repository->logStatus($orderId, $userId, $newStatus);
     }
+
+    // Courier view: orders that can be weighed now, and orders waiting for the Client's payment.
+    public function getCourierWeighList(int $courierId): array
+    {
+        $orders = [];
+        foreach ($this->repository->getWeighableOrders($courierId) as $row) {
+            $orders[] = [
+                'order_id' => (int) $row['order_id'],
+                'status' => $row['status'],
+                'declared_weight_kg' => round((float) $row['declared_weight_kg'], 3),
+                'actual_weight_kg' => $row['actual_weight_kg'] === null ? null : (float) $row['actual_weight_kg'],
+                'weighed_at' => $row['weighed_at'],
+                'extra_amount' => $row['extra_amount'] === null ? null : (float) $row['extra_amount'],
+            ];
+        }
+        return ['orders' => $orders];
+    }
 }

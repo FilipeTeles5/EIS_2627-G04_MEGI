@@ -163,3 +163,138 @@ document.addEventListener('DOMContentLoaded', () => {
             cmsToast(error.message || 'Could not load your orders on hold.');
         });
 });
+
+// ---------------------------------------------------------------------------
+// Courier view: weigh parcels on the active route (courier-route.html).
+// ---------------------------------------------------------------------------
+
+const rtoCourierStatusLabels = {
+    initiated: 'Initiated',
+    in_progress: 'In Progress',
+    rto_hold: 'On hold (RTO)'
+};
+
+function rtoCourierOrderRow(order) {
+    const row = document.createElement('div');
+    row.className = 'border rounded p-3 mb-3';
+
+    const header = document.createElement('div');
+    header.className = 'd-flex justify-content-between align-items-center mb-2';
+    const title = document.createElement('strong');
+    title.textContent = 'Order #' + order.order_id;
+    const badge = document.createElement('span');
+    badge.className = 'cms-badge ' + (order.status === 'rto_hold' ? 'cms-badge-danger' : 'cms-badge-info');
+    badge.textContent = rtoCourierStatusLabels[order.status] || order.status;
+    header.appendChild(title);
+    header.appendChild(badge);
+    row.appendChild(header);
+
+    const declared = document.createElement('p');
+    declared.className = 'mb-2 small';
+    declared.textContent = 'Declared weight: ' + rtoFormatWeight(order.declared_weight_kg)
+        + (order.actual_weight_kg === null ? '' : ' · Last measured: ' + rtoFormatWeight(order.actual_weight_kg));
+    row.appendChild(declared);
+
+    if (order.status === 'rto_hold') {
+        const alert = document.createElement('p');
+        alert.className = 'cms-alert cms-alert-danger mb-0';
+        alert.textContent = 'Stop the delivery. Waiting for the client to pay the extra fee'
+            + (order.extra_amount === null ? '' : ' of ' + cmsFormatCurrency(order.extra_amount, 'EUR')) + '.';
+        row.appendChild(alert);
+        return row;
+    }
+
+    const form = document.createElement('form');
+    form.className = 'form-inline';
+    form.noValidate = true;
+    form.dataset.rtoWeighOrder = String(order.order_id);
+    const inputId = 'rtoWeight' + order.order_id;
+    const label = document.createElement('label');
+    label.className = 'mr-2';
+    label.htmlFor = inputId;
+    label.textContent = 'Real weight (kg)';
+    const input = document.createElement('input');
+    input.id = inputId;
+    input.type = 'number';
+    input.min = '0.001';
+    input.max = '5000';
+    input.step = '0.001';
+    input.required = true;
+    input.className = 'form-control mr-2 mb-2';
+    const button = document.createElement('button');
+    button.type = 'submit';
+    button.className = 'btn btn-primary mb-2';
+    button.textContent = 'Submit weight';
+    const feedback = document.createElement('div');
+    feedback.className = 'invalid-feedback d-block w-100';
+    feedback.setAttribute('role', 'alert');
+    form.append(label, input, button, feedback);
+    row.appendChild(form);
+    return row;
+}
+
+async function rtoLoadCourierWeighList() {
+    const list = document.getElementById('courierWeighList');
+    const result = await cmsAuthRequest('api/courier/reweigh.php', 'GET');
+    if (!Array.isArray(result.orders)) {
+        throw new Error('The server returned invalid orders.');
+    }
+    list.replaceChildren();
+    if (result.orders.length === 0) {
+        const empty = document.createElement('p');
+        empty.className = 'text-muted mb-0';
+        empty.textContent = 'No orders to weigh. Start a route to weigh its parcels.';
+        list.appendChild(empty);
+        return;
+    }
+    result.orders.forEach(order => list.appendChild(rtoCourierOrderRow(order)));
+}
+
+async function rtoSubmitWeight(form) {
+    const orderId = Number(form.dataset.rtoWeighOrder);
+    const input = form.querySelector('input');
+    const button = form.querySelector('button');
+    const feedback = form.querySelector('.invalid-feedback');
+    const weight = Number(input.value);
+
+    // Client-side validation; the server validates again.
+    feedback.textContent = '';
+    input.classList.remove('is-invalid');
+    if (input.value.trim() === '' || !Number.isFinite(weight) || weight <= 0 || weight > 5000) {
+        input.classList.add('is-invalid');
+        feedback.textContent = 'Enter a weight greater than 0 and up to 5000 kg.';
+        input.focus();
+        return;
+    }
+
+    button.disabled = true;
+    try {
+        const result = await cmsAuthRequest('api/courier/reweigh.php', 'POST', {
+            order_id: orderId,
+            actual_weight_kg: weight
+        });
+        cmsToast(result.rto
+            ? 'Order #' + orderId + ' is on RTO hold. Extra fee: ' + cmsFormatCurrency(result.extra_amount, 'EUR') + '.'
+            : (result.message || 'Weight confirmed.'));
+        await rtoLoadCourierWeighList();
+    } catch (error) {
+        input.classList.add('is-invalid');
+        feedback.textContent = error.message || 'Could not save the weight.';
+        button.disabled = false;
+    }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    const list = document.getElementById('courierWeighList');
+    if (!list) return;
+    list.addEventListener('submit', event => {
+        const form = event.target.closest('[data-rto-weigh-order]');
+        if (!form) return;
+        event.preventDefault();
+        rtoSubmitWeight(form);
+    });
+    rtoLoadCourierWeighList().catch(error => {
+        console.error('Could not load the orders to weigh.', error);
+        list.textContent = error.message || 'Could not load the orders to weigh.';
+    });
+});
