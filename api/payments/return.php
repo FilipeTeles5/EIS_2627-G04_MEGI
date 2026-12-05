@@ -1,11 +1,20 @@
 <?php
 declare(strict_types=1);
 
+use Movio\BLL\RtoService;
+use Movio\DAL\RtoRepository;
 use Movio\Services\MockGatewayClient;
 use Movio\Services\MockGatewayException;
+use Movio\Services\PricingService;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__, 2) . '/src/Services/MockGatewayClient.php';
+// WP4: an extra RTO payment also releases the order from RTO hold.
+require_once dirname(__DIR__, 2) . '/src/Services/OsrmRouteDistance.php';
+require_once dirname(__DIR__, 2) . '/src/Services/PriceCalculator.php';
+require_once dirname(__DIR__, 2) . '/src/Services/PricingService.php';
+require_once dirname(__DIR__, 2) . '/src/DAL/RtoRepository.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/RtoService.php';
 
 // Verify an owned payment with MockGateway and update its local status before returning.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
@@ -45,7 +54,7 @@ try {
     $pdo = movioDatabase();
     $paymentStatement = $pdo->prepare(
         'SELECT p.payment_id, p.amount, p.currency, p.status, p.gateway_reference,
-                o.client_id
+                p.rto_incident_id, o.client_id
          FROM payments AS p
          JOIN orders AS o ON o.order_id = p.order_id
          WHERE p.payment_id = :payment_id AND o.client_id = :client_id'
@@ -88,6 +97,12 @@ try {
     }
     $localStatus = $statusMap[$gatewayStatus];
 
+    // WP4: for an extra RTO payment, the payment update and the order release are one transaction.
+    $isRtoPayment = $payment['rto_incident_id'] !== null;
+    if ($isRtoPayment) {
+        $pdo->beginTransaction();
+    }
+
     $updateStatement = $pdo->prepare(
         'UPDATE payments
          SET status = :status, completed_at = :completed_at
@@ -100,6 +115,14 @@ try {
         'pending_status' => 'pending',
     ]);
 
+    if ($isRtoPayment) {
+        if ($localStatus === 'confirmed' && $updateStatement->rowCount() === 1) {
+            $rtoService = new RtoService(new RtoRepository($pdo), new PricingService($pdo));
+            $rtoService->resolvePaidIncident((int) $payment['rto_incident_id'], $clientId);
+        }
+        $pdo->commit();
+    }
+
     $finish($localStatus);
 } catch (MockGatewayException $exception) {
     error_log($exception->getMessage());
@@ -107,10 +130,22 @@ try {
         movioRespond(502, ['error' => 'Could not verify the payment.']);
     }
     $finish('verification_error');
+} catch (DomainException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log($exception->getMessage());
+    movioRespond(409, ['error' => 'The order is no longer on hold.']);
 } catch (PDOException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
     error_log($exception->getMessage());
     movioRespond(500, ['error' => 'Could not verify the payment.']);
 } catch (RuntimeException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
     error_log($exception->getMessage());
     if ($jsonResponse) {
         movioRespond(503, ['error' => 'Payment verification is not configured correctly.']);

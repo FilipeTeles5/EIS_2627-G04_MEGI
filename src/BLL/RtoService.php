@@ -13,6 +13,7 @@ use OutOfBoundsException;
 final class RtoService
 {
     private const WEIGHABLE_STATUSES = ['initiated', 'in_progress'];
+    private const RESOLUTIONS = ['resume', 'return'];
     private const MAX_WEIGHT_KG = 5000.0;
     // Differences below 1 gram are treated as equal to avoid rounding false alarms.
     private const WEIGHT_TOLERANCE_KG = 0.001;
@@ -113,5 +114,109 @@ final class RtoService
             'extra_amount' => $extraAmount,
             'message' => 'Weight exceeds the declared weight. Stop the delivery: the order is on RTO hold until the client pays the extra fee.',
         ]);
+    }
+
+    // Client view: why each order is on hold and how much is still to pay.
+    public function getClientHolds(int $clientId): array
+    {
+        $holds = [];
+        foreach ($this->repository->getOpenIncidentsForClient($clientId) as $row) {
+            $holds[] = [
+                'incident_id' => (int) $row['incident_id'],
+                'order_id' => (int) $row['order_id'],
+                'declared_weight_kg' => (float) $row['declared_weight_kg'],
+                'actual_weight_kg' => (float) $row['actual_weight_kg'],
+                'paid_price' => (float) $row['paid_price'],
+                'recalculated_price' => (float) $row['recalculated_price'],
+                'distance_km' => (float) $row['distance_km'],
+                'distance_fee' => (float) $row['distance_fee'],
+                'extra_amount' => (float) $row['extra_amount'],
+                'resolution' => $row['resolution'],
+                'created_at' => $row['created_at'],
+                'payment_id' => $row['payment_id'] === null ? null : (int) $row['payment_id'],
+                'payment_status' => $row['payment_status'],
+            ];
+        }
+        return ['holds' => $holds];
+    }
+
+    // Step 1 of the extra payment (inside a transaction): validate, save the Client's choice and
+    // either reuse an open checkout or create a new pending payment row.
+    public function prepareExtraPayment(int $incidentId, int $clientId, string $resolution): array
+    {
+        if (!in_array($resolution, self::RESOLUTIONS, true)) {
+            throw new InvalidArgumentException('Choose resume (continue delivery) or return (return to sender).');
+        }
+
+        $incident = $this->repository->lockClientIncident($incidentId, $clientId);
+        if ($incident === false) {
+            throw new OutOfBoundsException('Hold not found.');
+        }
+        if ($incident['status'] !== 'awaiting_payment' || $incident['order_status'] !== 'rto_hold') {
+            throw new DomainException('This order is no longer on hold.');
+        }
+        if ($this->repository->hasConfirmedIncidentPayment($incidentId)) {
+            throw new DomainException('The extra fee for this order has already been paid.');
+        }
+
+        $this->repository->setIncidentResolution($incidentId, $resolution);
+
+        $pending = $this->repository->getPendingIncidentPaymentForUpdate($incidentId);
+        if ($pending !== false) {
+            if (is_string($pending['checkout_url']) && $pending['checkout_url'] !== '') {
+                return [
+                    'payment_id' => (int) $pending['payment_id'],
+                    'checkout_url' => $pending['checkout_url'],
+                ];
+            }
+            if (!$this->repository->expireStalePayment((int) $pending['payment_id'])) {
+                throw new DomainException('A payment attempt is still being initialized. Try again shortly.');
+            }
+        }
+
+        $amount = round((float) $incident['extra_amount'], 2);
+        return [
+            'payment_id' => $this->repository->insertIncidentPayment(
+                (int) $incident['order_id'],
+                $incidentId,
+                $amount
+            ),
+            'checkout_url' => null,
+            'amount' => $amount,
+            'order_id' => (int) $incident['order_id'],
+        ];
+    }
+
+    public function saveCheckout(int $paymentId, string $reference, string $checkoutUrl): void
+    {
+        if (!$this->repository->savePaymentCheckout($paymentId, $reference, $checkoutUrl)) {
+            throw new DomainException('The payment attempt could not be updated.');
+        }
+    }
+
+    public function failPayment(int $paymentId): void
+    {
+        $this->repository->failPayment($paymentId);
+    }
+
+    // Called (inside a transaction) when MockGateway confirms an extra payment:
+    // resume -> the order goes back to its previous status; return -> the order becomes returned.
+    public function resolvePaidIncident(int $incidentId, int $userId): void
+    {
+        $incident = $this->repository->lockIncident($incidentId);
+        if ($incident === false || $incident['status'] !== 'awaiting_payment') {
+            return;
+        }
+        $resolution = in_array($incident['resolution'], self::RESOLUTIONS, true)
+            ? $incident['resolution']
+            : 'resume';
+        $newStatus = $resolution === 'return' ? 'returned' : $incident['previous_order_status'];
+        $orderId = (int) $incident['order_id'];
+
+        if (!$this->repository->setOrderStatus($orderId, 'rto_hold', $newStatus)) {
+            throw new DomainException('The order is no longer on RTO hold.');
+        }
+        $this->repository->markIncidentResolved($incidentId, $resolution);
+        $this->repository->logStatus($orderId, $userId, $newStatus);
     }
 }
