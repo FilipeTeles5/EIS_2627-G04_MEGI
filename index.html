@@ -99,16 +99,18 @@
   </div>
 </section>
 
-<!-- Sample service metrics summarizing delivery activity. -->
+<!-- Live public service metrics loaded from the database (no sign-in required). -->
 <section class="container-fluid py-5">
   <div class="container">
-    <div class="text-center pb-2"><h6 class="text-primary text-uppercase font-weight-bold">Example service metrics</h6><h1 class="mb-4">Delivery overview</h1></div>
-    <div class="row">
-      <div class="col-lg-3 col-sm-6 mb-4"><div class="cms-panel cms-kpi p-4"><div class="value">1,284</div><div class="label">Completed Orders</div></div></div>
-      <div class="col-lg-3 col-sm-6 mb-4"><div class="cms-panel cms-kpi p-4"><div class="value">86</div><div class="label">Approved Couriers</div></div></div>
-      <div class="col-lg-3 col-sm-6 mb-4"><div class="cms-panel cms-kpi p-4"><div class="value">114</div><div class="label">Fleet Vehicles</div></div></div>
-      <div class="col-lg-3 col-sm-6 mb-4"><div class="cms-panel cms-kpi p-4"><div class="value">41</div><div class="label">Active Routes</div></div></div>
+    <div class="text-center pb-2"><h6 class="text-primary text-uppercase font-weight-bold">Live service metrics</h6><h1 class="mb-4">Delivery overview</h1></div>
+    <div class="row justify-content-center">
+      <div class="col-lg-4 col-sm-6 mb-4"><div class="cms-panel cms-kpi p-4"><div class="value" id="publicRoutesToday">&mdash;</div><div class="label">Routes today</div></div></div>
+      <div class="col-lg-4 col-sm-6 mb-4"><div class="cms-panel cms-kpi p-4"><div class="value" id="publicCouriers">&mdash;</div><div class="label">Approved couriers</div></div></div>
+      <div class="col-lg-4 col-sm-6 mb-4"><div class="cms-panel cms-kpi p-4"><div class="value" id="publicVehiclesTotal">&mdash;</div><div class="label">Fleet vehicles</div></div></div>
     </div>
+    <h5 class="text-center mb-3">Fleet vehicles by type</h5>
+    <div class="row justify-content-center" id="publicVehiclesByType"></div>
+    <p id="publicKpiStatus" class="text-muted text-center mb-0" role="status" aria-live="polite"></p>
   </div>
 </section>
 
@@ -153,5 +155,6 @@
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
 <script src="js/cms.js"></script>
+<script src="js/public-kpis.js"></script>
 </body>
 </html>

@@ -74,6 +74,12 @@
       </form>
     </section>
 
+    <!-- WP4: orders on Return to Origin hold, with the reason and the extra-fee payment (js/rto.js). -->
+    <section id="rtoHoldPanel" class="cms-panel p-4 mt-5 d-none" aria-labelledby="rtoHoldHeading">
+      <div class="cms-panel-title"><div><h4 id="rtoHoldHeading">Orders on hold</h4><small>The courier measured a higher weight than declared. Pay the difference to release your parcel.</small></div></div>
+      <div id="rtoHoldList"></div>
+    </section>
+
     <section id="clientOrdersPanel" class="cms-panel p-4 mt-5 mb-4" aria-labelledby="clientOrdersHeading">
       <div class="cms-panel-title"><div><h4 id="clientOrdersHeading">Your delivery orders</h4><small>Browse and filter your current and past orders.</small></div></div>
       <!-- Search, status, and date filters used to narrow the Client order history. -->
@@ -91,6 +97,8 @@
             <option value="in-progress">In Progress</option>
             <option value="completed">Completed</option>
             <option value="cancelled">Cancelled</option>
+            <option value="rto_hold">On hold (RTO)</option>
+            <option value="returned">Returned</option>
           </select>
         </div>
         <div class="form-group col-lg-2 col-md-6">
@@ -163,6 +171,7 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js?v=client-payment-reconcile-dashboard-20261119-v2"></script>
+<script src="js/cms.js?v=client-payment-reconcile-dashboard-20261205-rto"></script>
+<script src="js/rto.js?v=20261205"></script>
 </body>
 </html>

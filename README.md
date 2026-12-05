@@ -69,7 +69,7 @@ Implemented WP2 functionality includes vehicle-type capacity checks, approved-ve
 
 Mutating route/order operations require an approved Courier and an approved, owned vehicle where applicable. Protected pages and APIs revalidate the session's current role and approval status; if a Courier becomes unapproved, the existing session can no longer read or mutate Courier data. The operational policy for resolving that Courier's active route remains intentionally unspecified; this implementation does not invent a reassignment or completion path.
 
-WP3 proposal persistence and internal proximity selection are implemented as BLL/DAL services. There is still no dispatch API or authorized dispatch role, and acceptance does not assign an order to a Route; unassigned orders remain unavailable to Couriers. The eligible-order query and route-pooling service remain integration points for a later dispatch workflow. WP4 actual-weight/re-weighing and Return-to-Origin (RTO) state are not implemented. Pickup capacity/payment checks plus delivery/finish blockers are the WP4 integration points. Until then, unresolved cancellations conservatively block normal route completion.
+WP3 delivery-proposal selection, dispatch, Courier authorization, route assignment after acceptance and the Courier dashboard proposal interface are implemented. Couriers receive eligible paid orders as proposals and cannot claim arbitrary unassigned orders. WP4 re-weighing and Return-to-Origin (RTO) are implemented (see **WP4 Re-weighing, RTO, analytics and CSV** below): an order on `rto_hold` blocks route progress and a `returned` order does not block route completion. Unresolved cancellations still conservatively block normal route completion.
 
 ## Multi-stop Courier route maps
 
@@ -269,7 +269,7 @@ WHERE order_id IN (1043, 1044, 1045);
 The route/order state transitions use the existing schema; this feature does not run or require a migration:
 
 - Routes: `planning → active → completed`. Starting locks route membership and vehicle selection.
-- Orders: authorized dispatch assignment changes `pending → initiated`; removing an order from the Courier's own planning route changes it back to `pending`. Courier access to unassigned orders is disabled until WP3 defines that dispatch flow. Confirming pickup changes `initiated → in_progress`; delivery changes `in_progress → completed` only with a valid stored e-POD. `cancelled` is not treated as a successful delivery and blocks normal route completion until WP4 defines the return resolution contract.
+- Orders: accepting a delivery proposal assigns an eligible paid order to a planning Route; removing an order from the Courier's own planning route changes it back to `pending`. Couriers cannot claim unassigned orders manually. Confirming pickup changes `initiated → in_progress`; delivery changes `in_progress → completed` only with a valid stored e-POD. `rto_hold` blocks route progress until its incident is resolved, `returned` orders count as resolved without e-POD, and unresolved `cancelled` orders block normal route completion.
 - Every order transition inserts a row into `order_status_log` in the same transaction, attributed to the authenticated Courier. A successful delivery also sets `orders.completed_at` in that transaction.
 
 `GET api/courier/route-map.php?route_id=123` provides the OSRM itinerary plus stop state, next stop, progress totals, `progress.can_finish` and the last completed delivery location/time for future WP3 dispatch use. `GET api/courier/route-lifecycle.php?route_id=123` returns the same persisted progress without calling OSRM, so the Courier can still progress the route if the map provider is unavailable. Stop sequence is the existing deterministic nearest-neighbour sequence from immutable route membership/coordinates. The route and order states are read from MySQL on every changed composition/state signature; browser storage is not used as a source of truth.
@@ -370,7 +370,7 @@ FROM epods
 WHERE order_id = 1043;
 ```
 
-WP3 proposals are stored in `delivery_proposals`; WP4 RTO/re-weighting is not implemented. Unresolved `cancelled` orders conservatively block progress/finish; pending payment attempts block pickup, completion and route finish. When WP4 introduces persisted RTO state or actual-weight fields, its contract must be integrated into pickup, delivery and finish validation before enabling those workflows. No route-stop table or schema change is necessary for the current model; if later work permits active membership/coordinates to change, introduce a versioned persisted stop sequence with a backfill from each route's existing orders before enabling such changes.
+WP3 proposals are stored in `delivery_proposals`; WP4 RTO/re-weighting is integrated into this lifecycle: `rto_hold` blocks pickup, delivery and the next stop; `returned` orders count as resolved for route finish and need no e-POD. Unresolved `cancelled` orders conservatively block progress/finish; pending payment attempts block pickup, completion and route finish. No route-stop table or schema change is necessary for the current model; if later work permits active membership/coordinates to change, introduce a versioned persisted stop sequence with a backfill from each route's existing orders before enabling such changes.
 
 ## Electronic proof of delivery (e-POD)
 
@@ -463,7 +463,7 @@ WHERE route_id = 123;
 
 Check that `file_path` is a generated filename rather than an absolute path, and that the same filename exists only in the private storage directory. Use invalid MIME data, a blank signature, an oversized image, an order owned by another Courier, an out-of-sequence delivery, and a duplicate upload to verify errors do not change the order status or add a second history entry. After all orders have valid proofs, **Finish route** becomes available; finish it and verify the route status is `completed`, all order associations and status history remain, and the Courier dashboard shows the updated counts. Do not manually insert proof rows or perform successful-completion tests against seeded active routes.
 
-WP3 delivery-proposal persistence, Courier authorization, route assignment after acceptance and the Courier dashboard proposal interface are implemented. WP4 RTO/re-weighting is not implemented. Cancelled or return-unresolved orders continue to block normal delivery progression and route finish. When WP4 adds persisted RTO/actual-weight rules, its contract must be integrated into the upload-and-complete validation before those cases are enabled.
+WP3 delivery-proposal persistence, Courier authorization, route assignment after acceptance and the Courier dashboard proposal interface are implemented. WP4 re-weighing and Return-to-Origin (RTO) are integrated: `rto_hold` blocks route progress until the Client resolves the incident, and a `returned` order does not block route finish. Unresolved cancellations continue to block normal delivery progression and route finish.
 
 ## WP3 delivery proposal workflow
 
@@ -526,3 +526,52 @@ Run the database-backed integration test from the repository root:
 ```
 
 It uses a paid/unassigned order and existing account/history records, inserts temporary Courier, vehicle, Route, order, product and proposal fixtures inside a transaction, and rolls back all database rows. It creates valid PDF documents in a temporary private directory and removes them afterward. The test checks three distinct delivery locations, the nearest selection, invalid documents, pending/unapproved Couriers, missing locations, proposal history, payment eligibility, planning-route pooling, capacity and active-route handling. The Courier page shows pending proposals and provides Accept/Reject actions; the order queue itself remains unavailable for manual Courier assignment.
+
+## WP4 Re-weighing, RTO, analytics and CSV
+
+WP4 adds the Courier re-weighing and Return to Origin (RTO) workflow, the Admin analytics dashboard, the public KPIs and CSV import/export. All database access uses prepared PDO statements in `src/DAL`; the rules are in `src/BLL`.
+
+### Database migration
+
+Existing databases must run `database/migrations/005_rto_reweighing.sql` **once** in phpMyAdmin (select `movio` > **SQL** > paste the whole file > **Go**). It adds the `rto_hold` and `returned` order states, `orders.actual_weight_kg` and `orders.weighed_at`, the `rto_incidents` table and `payments.rto_incident_id`. Fresh installations get these changes from `database/schema.sql`.
+
+### Re-weighing and Return to Origin (RTO)
+
+1. On **Active Route** (`courier-route.html`), the **Weigh parcels** panel lists the Courier's `initiated` and `in_progress` orders. The Courier enters the real weight (`POST api/courier/reweigh.php`).
+2. If the real weight is not above the declared weight (sum of the order's products), it is recorded and the delivery continues.
+3. If it is above, the price is recalculated with the existing `PricingService` (OSRM distance, real weight, declared volume, current Admin rates). The order moves to `rto_hold` and an `rto_incidents` row is created:
+   `extra = max(0, recalculated price - price paid) + distance_km x Rate_km`
+   While the order is on hold the route lifecycle refuses pickup, delivery and the next stop.
+4. In **My Orders** (`client-orders.html`) the Client sees the reason and the amounts (`GET api/orders/rto.php`) and chooses **Pay and continue delivery** or **Pay and return to sender** (`POST api/payments/rto-start.php`). The extra fee is paid through MockGateway; the payment row has `rto_incident_id` set.
+5. When `api/payments/return.php` confirms the payment, in the same transaction the incident is resolved and the order goes back to its previous state (`resume`) or becomes `returned` (`return`). A `returned` order does not block **Finish route** and needs no e-POD.
+
+Only one open incident per order is allowed (`open_marker` with a unique index), and CHECK constraints reject incidents without excess weight or with a zero extra fee.
+
+Test: sign in as Courier `tiago.costa@example.test`, start a route with an `initiated`/`in_progress` order, submit a weight above the declared one, then sign in as the order's Client and pay one of the two options with the MockGateway **Success** outcome.
+
+### Analytics and public KPIs
+
+- `GET api/public/kpis.php` (no sign-in, shown on `index.html`): routes created today, approved Couriers and approved vehicles by type.
+- `GET api/admin/analytics.php` (Admin, shown on `admin.html`): confirmed revenue in total and for the last 6 months, average delivery time (order creation to completion), Couriers on active routes, completed orders, approved vehicles by type and the RTO incident rate (orders with an RTO incident / orders assigned to a route).
+
+### Staff access
+
+On **Users and staff** (`admin-users.html`) the Admin can **Revoke access** or **Restore access** of a decided Staff account at any time (`GET`/`PUT api/admin/staff-access.php`). Revoking sets `approved_status = rejected`, so the account can no longer sign in; the account is not deleted because `vehicle_audit` and other history tables reference it. Existing sessions are revalidated against the database on each protected request, so revoked access is denied on the next request.
+
+### CSV import and export
+
+The **Import / export data** panel on `admin.html` uses:
+
+- `GET api/admin/csv-export.php?type=users|staff|vehicles|orders` downloads a UTF-8 CSV. Password hashes and NIFs are never exported; text cells starting with `=`, `+`, `-` or `@` are prefixed with `'` to prevent CSV formula injection. Add `&template=1` to download an import template with one example row.
+- `POST api/admin/csv-import.php` (multipart fields `type` and `file`, `.csv`, up to 1 MB / 1000 rows, comma or semicolon separated). Every row is validated (required fields, unique username/email/licence plate in the database and in the file, roles, coordinates, positive numbers, dates `YYYY-MM-DD`, existing Courier/Client/vehicle type). If any row is invalid nothing is imported and all errors are returned with their line numbers; otherwise all rows are inserted in one transaction.
+
+Import columns:
+
+| Type | Columns |
+|---|---|
+| users | `username, email, name, phone, role (client/courier), approved_status, password` |
+| staff | `username, email, name, phone, approved_status, password` |
+| vehicles | `courier_email, type_name, license_plate, model, insurance_expiry_date, inspection_expiry_date` |
+| orders | `client_email, origin_lat, origin_long, dest_lat, dest_long, description, category, weight_kg, volume_m3, total_price` |
+
+Imported passwords are stored only as `password_hash()` hashes. Imported vehicles start as `pending` for Staff review and imported orders start as `pending` and unpaid with one product each. Admin accounts are never imported.

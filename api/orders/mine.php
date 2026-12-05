@@ -31,6 +31,7 @@ try {
              SELECT latest.payment_id
              FROM payments AS latest
              WHERE latest.order_id = o.order_id
+               AND latest.rto_incident_id IS NULL
              ORDER BY latest.payment_id DESC
              LIMIT 1
          )

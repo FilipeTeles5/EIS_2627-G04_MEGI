@@ -2501,14 +2501,18 @@ function cmsCourierOrderBadge(status) {
         initiated: 'Initiated',
         'in-progress': 'In Progress',
         completed: 'Completed',
-        cancelled: 'Cancelled'
+        cancelled: 'Cancelled',
+        rto_hold: 'On hold (RTO)',
+        returned: 'Returned'
     };
     const styles = {
         pending: 'cms-badge-warning',
         initiated: 'cms-badge-warning',
         'in-progress': 'cms-badge-info',
         completed: 'cms-badge-success',
-        cancelled: 'cms-badge-danger'
+        cancelled: 'cms-badge-danger',
+        rto_hold: 'cms-badge-danger',
+        returned: 'cms-badge-warning'
     };
     const badge = document.createElement('span');
     badge.className = 'cms-badge ' + (styles[status] || 'cms-badge-warning');

@@ -58,6 +58,7 @@ final class CourierRouteLifecycleService
         if ($order === false) {
             throw new \OutOfBoundsException('The order is not assigned to this Courier route.');
         }
+        $this->assertNotOnRtoHold($order);
         if ($order['status'] !== 'in_progress') {
             throw new DomainException('Only a previously picked-up order can be completed.');
         }
@@ -203,6 +204,7 @@ final class CourierRouteLifecycleService
         if ($order === false) {
             throw new \OutOfBoundsException('The order is not assigned to this Courier route.');
         }
+        $this->assertNotOnRtoHold($order);
 
         if ($action === 'confirm_pickup') {
             if ($order['status'] !== 'initiated') {
@@ -255,6 +257,10 @@ final class CourierRouteLifecycleService
             throw new DomainException('An empty route cannot be finished.');
         }
         foreach ($orders as $order) {
+            // WP4: an order returned to the sender after an RTO is resolved and does not block the route.
+            if ($order['status'] === 'returned') {
+                continue;
+            }
             if ($order['status'] !== 'completed' || $order['completed_at'] === null) {
                 throw new DomainException(
                     'Every route order must be delivered successfully with a completion time; cancelled or unresolved orders block route completion.'
@@ -270,6 +276,9 @@ final class CourierRouteLifecycleService
             }
         }
         foreach ($orders as $order) {
+            if ($order['status'] === 'returned') {
+                continue;
+            }
             if (!$this->hasValidEpodForUpdate((int) $order['order_id'])) {
                 throw new DomainException('Every completed delivery must have a valid e-POD.');
             }
@@ -323,6 +332,11 @@ final class CourierRouteLifecycleService
             if ($order === null || $order['status'] === 'cancelled') {
                 throw new DomainException('A cancelled order blocks route progress until its return is resolved.');
             }
+            // WP4: a returned order has no remaining stops; an order on RTO hold stops the route.
+            if ($order['status'] === 'returned') {
+                continue;
+            }
+            $this->assertNotOnRtoHold($order);
             $completed = $stop['type'] === 'pickup'
                 ? in_array($order['status'], ['in_progress', 'completed'], true)
                 : $order['status'] === 'completed';
@@ -335,6 +349,16 @@ final class CourierRouteLifecycleService
             return;
         }
         throw new DomainException('There are no remaining route stops for this action.');
+    }
+
+    // WP4: the Courier must halt while an order waits for the Client to pay the extra weight fee.
+    private function assertNotOnRtoHold(array $order): void
+    {
+        if ($order['status'] === 'rto_hold') {
+            throw new DomainException(
+                'Order #' . (int) $order['order_id'] . ' is on RTO hold until the client pays the extra weight fee. Stop the delivery.'
+            );
+        }
     }
 
     private function changeOrderStatus(

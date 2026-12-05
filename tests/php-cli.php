@@ -33,21 +33,6 @@ $test = static function (string $name, callable $assertion) use (&$passed, &$fai
     }
 };
 
-$test('authenticated session exposes only its validated identity', static function (): void {
-    if (session_status() !== PHP_SESSION_ACTIVE && !session_start()) {
-        throw new RuntimeException('Could not start a test session.');
-    }
-
-    $_SESSION = ['user_id' => 42, 'role' => 'Courier'];
-    $user = movioCurrentUser();
-    if (
-        $user !== ['user_id' => 42, 'role' => 'courier'] ||
-        movioRequireAuthenticated() !== $user ||
-        movioRequireRole('courier') !== 42
-    ) {
-        throw new RuntimeException('The authenticated identity or role was not validated correctly.');
-    }
-});
 $test('session identity rejects invalid roles and user IDs', static function (): void {
     $_SESSION = ['user_id' => 42, 'role' => 'dispatcher'];
     if (movioCurrentUser() !== null) {
@@ -74,6 +59,15 @@ class MovioTestAuthRepository extends \Movio\DAL\AuthRepository
         return $this->account;
     }
 
+    public function findById(int $userId): array|false
+    {
+        if ($this->account === false || (int) ($this->account['user_id'] ?? 0) !== $userId) {
+            return false;
+        }
+
+        return $this->account;
+    }
+
     public function createAccount(array $account, string $passwordHash): int
     {
         $this->savedPasswordHash = $passwordHash;
@@ -87,6 +81,30 @@ class MovioTestAuthRepository extends \Movio\DAL\AuthRepository
 
 $authRepository = new MovioTestAuthRepository();
 $authService = new \Movio\BLL\AuthService($authRepository);
+$test('active sessions revalidate current account role and approval status', static function () use (
+    $authRepository,
+    $authService
+): void {
+    $authRepository->account = [
+        'user_id' => 42,
+        'role' => 'Courier',
+        'approved_status' => 'approved',
+    ];
+    if ($authService->findActiveSession(42, 'courier') !== ['user_id' => 42, 'role' => 'courier']) {
+        throw new RuntimeException('An approved account did not retain its validated session.');
+    }
+
+    $authRepository->account['approved_status'] = 'rejected';
+    if ($authService->findActiveSession(42, 'courier') !== false) {
+        throw new RuntimeException('A revoked account retained its session.');
+    }
+
+    $authRepository->account['approved_status'] = 'approved';
+    $authRepository->account['role'] = 'staff';
+    if ($authService->findActiveSession(42, 'courier') !== false) {
+        throw new RuntimeException('An account with a changed role retained its session.');
+    }
+});
 $test('registration stores a password hash and returns no password', static function () use (
     $authRepository,
     $authService

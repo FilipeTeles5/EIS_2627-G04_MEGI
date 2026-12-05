@@ -49,6 +49,12 @@
       <div class="table-responsive"><table class="table cms-table"><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>Created</th><th>Status</th><th>Decision</th></tr></thead><tbody id="staffApplicationsTable"></tbody></table></div>
     </div>
 
+    <!-- Staff access can be revoked or restored at any time; the account is deactivated, not deleted. -->
+    <div class="cms-panel p-4 mb-4">
+      <div class="cms-panel-title"><div><h4>Staff access</h4><small>Revoke or restore access for existing Staff at any time</small></div></div>
+      <div class="table-responsive"><table class="table cms-table mb-0"><thead><tr><th>Name</th><th>Username</th><th>Email</th><th>Access</th><th>Action</th></tr></thead><tbody id="staffAccessTable"></tbody></table></div>
+    </div>
+
     <div class="cms-panel p-4">
       <div class="cms-panel-title"><div><h4>All user accounts</h4><small>Accounts across every role</small></div></div>
       <!-- Directory of registered accounts across all user roles. -->
@@ -101,5 +107,6 @@
 <script src="js/cms.js"></script>
 <script src="js/data.js"></script>
 <script src="js/admin.js"></script>
+<script src="js/admin-staff-access.js?v=20261205"></script>
 </body>
 </html>
