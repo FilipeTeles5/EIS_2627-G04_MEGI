@@ -25,6 +25,17 @@ class AuthRepository
         return $statement->fetch();
     }
 
+    public function findById(int $userId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT user_id, role, approved_status
+             FROM users
+             WHERE user_id = :user_id'
+        );
+        $statement->execute(['user_id' => $userId]);
+        return $statement->fetch();
+    }
+
     public function createAccount(array $account, string $passwordHash): int
     {
         $statement = $this->pdo->prepare(

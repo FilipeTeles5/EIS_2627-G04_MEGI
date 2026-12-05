@@ -33,6 +33,30 @@ final class AuthService
         ];
     }
 
+    public function findActiveSession(int $userId, string $sessionRole): array|false
+    {
+        $account = $this->repository->findById($userId);
+        if ($account === false) {
+            return false;
+        }
+
+        $role = strtolower((string) $account['role']);
+        if ($role !== strtolower($sessionRole)) {
+            return false;
+        }
+        if (
+            in_array($role, ['courier', 'staff'], true) &&
+            $account['approved_status'] !== 'approved'
+        ) {
+            return false;
+        }
+
+        return [
+            'user_id' => (int) $account['user_id'],
+            'role' => $role,
+        ];
+    }
+
     public function register(array $account, string $password): array
     {
         $role = $account['role'] ?? null;

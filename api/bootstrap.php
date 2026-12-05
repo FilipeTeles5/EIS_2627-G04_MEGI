@@ -79,7 +79,7 @@ function movioSetAuthenticatedSession(int $userId, string $role, string $name, s
 
 function movioCurrentUser(): ?array
 {
-    // Return only a valid authenticated identity from the server-side session.
+    // Revalidate the session against current account role and approval status.
     movioStartSession();
 
     $userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
@@ -92,10 +92,20 @@ function movioCurrentUser(): ?array
         return null;
     }
 
-    return [
-        'user_id' => $userId,
-        'role' => strtolower($role),
-    ];
+    require_once dirname(__DIR__) . '/src/DAL/AuthRepository.php';
+    require_once dirname(__DIR__) . '/src/BLL/AuthService.php';
+
+    try {
+        $authService = new \Movio\BLL\AuthService(
+            new \Movio\DAL\AuthRepository(movioDatabase())
+        );
+        $account = $authService->findActiveSession($userId, strtolower($role));
+    } catch (PDOException $exception) {
+        error_log($exception->getMessage());
+        movioRespond(500, ['error' => 'Could not verify the authenticated account.']);
+    }
+
+    return $account === false ? null : $account;
 }
 
 function movioRequireAuthenticated(): array

@@ -2464,6 +2464,9 @@ async function cmsInitRoleAccess() {
                 'client.html': 'Your order and payment summary is loaded from the database.',
                 'courier.html': 'Your assigned routes, vehicles and delivery history are loaded from the database. Active route progress is backend-confirmed.',
                 'courier-route.html': 'Route progress is loaded from the backend. Confirm deliveries with a photo or digital signature e-POD.',
+                'courier-vehicles.html': 'Your vehicles are loaded and updated through the database; changed details are submitted for Staff review.',
+                'staff.html': 'Courier applications, vehicle reviews and document alerts are loaded from the database.',
+                'staff-approvals.html': 'Courier applications and vehicle decisions are loaded and saved through the Staff API.',
                 'profile.html': 'Personal details are loaded and saved to the database. Sign-in email and account role cannot be changed here.'
             };
             const notice = document.createElement('p');

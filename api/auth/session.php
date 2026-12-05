@@ -14,23 +14,22 @@ if (empty($_COOKIE[session_name()])) {
 }
 
 movioStartSession();
-$userId = filter_var($_SESSION['user_id'] ?? null, FILTER_VALIDATE_INT);
-$role = $_SESSION['role'] ?? null;
+$user = movioCurrentUser();
 $name = $_SESSION['name'] ?? null;
 $email = $_SESSION['email'] ?? null;
 
 if (
-    $userId === false || $userId === null || $userId < 1 ||
-    !is_string($role) || !is_string($name) || !is_string($email)
+    $user === null ||
+    !is_string($name) || !is_string($email)
 ) {
     movioRespond(200, ['user' => null]);
 }
 
 movioRespond(200, [
     'user' => [
-        'user_id' => $userId,
+        'user_id' => $user['user_id'],
         'name' => $name,
         'email' => $email,
-        'role' => $role,
+        'role' => $user['role'],
     ],
 ]);
