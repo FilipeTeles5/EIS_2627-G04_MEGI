@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Movio\BLL;
 
+use DateTimeImmutable;
 use Movio\DAL\DashboardRepository;
 
 final class DashboardService
@@ -33,6 +34,46 @@ final class DashboardService
             'couriers' => $this->repository->countUsersByRoleAndStatus('courier', 'approved'),
             'vehicles_total' => $vehiclesTotal,
             'vehicles_by_type' => $vehiclesByType,
+        ];
+    }
+
+    // Admin analytics (spec section 6): couriers on active routes, delivery speed,
+    // revenue in total and by month, and approved vehicles by type.
+    public function getAdminAnalytics(int $months = 6): array
+    {
+        $months = max(1, min(24, $months));
+
+        $times = $this->repository->getCompletedOrderTimes();
+        $averageMinutes = $times['avg_minutes'] === null ? null : (int) round((float) $times['avg_minutes']);
+
+        // Build the month list first so months without revenue still appear with 0.
+        $firstMonth = new DateTimeImmutable('first day of this month 00:00:00');
+        $firstMonth = $firstMonth->modify('-' . ($months - 1) . ' months');
+        $revenueByMonth = [];
+        for ($index = 0; $index < $months; $index++) {
+            $monthKey = $firstMonth->modify('+' . $index . ' months')->format('Y-m');
+            $revenueByMonth[$monthKey] = 0.0;
+        }
+        $rows = $this->repository->sumPaymentsByMonth('confirmed', $firstMonth->format('Y-m-d H:i:s'));
+        foreach ($rows as $row) {
+            $monthKey = (string) $row['month_key'];
+            if (array_key_exists($monthKey, $revenueByMonth)) {
+                $revenueByMonth[$monthKey] = round((float) $row['revenue'], 2);
+            }
+        }
+
+        $monthList = [];
+        foreach ($revenueByMonth as $monthKey => $revenue) {
+            $monthList[] = ['month' => $monthKey, 'revenue' => $revenue];
+        }
+
+        return [
+            'couriers_on_active_routes' => $this->repository->countCouriersWithRouteStatus('active'),
+            'completed_orders' => (int) $times['completed_orders'],
+            'avg_delivery_minutes' => $averageMinutes,
+            'revenue_total' => round($this->repository->sumPaymentsByStatus('confirmed'), 2),
+            'revenue_by_month' => $monthList,
+            'vehicles_by_type' => $this->getPublicKpis()['vehicles_by_type'],
         ];
     }
 }

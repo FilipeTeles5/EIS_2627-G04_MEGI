@@ -59,4 +59,63 @@ final class DashboardRepository
         $statement->execute(['approval_status' => $approvalStatus]);
         return $statement->fetchAll();
     }
+
+    // Count distinct couriers that currently own a route in the given status (for example 'active').
+    public function countCouriersWithRouteStatus(string $routeStatus): int
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(DISTINCT courier_id)
+             FROM routes
+             WHERE status = :route_status'
+        );
+        $statement->execute(['route_status' => $routeStatus]);
+        return (int) $statement->fetchColumn();
+    }
+
+    // Number of completed orders and their average time, in minutes, from order creation to delivery.
+    public function getCompletedOrderTimes(): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT COUNT(*) AS completed_orders,
+                    AVG(TIMESTAMPDIFF(MINUTE, created_at, completed_at)) AS avg_minutes
+             FROM orders
+             WHERE status = :completed_status
+               AND completed_at IS NOT NULL
+               AND completed_at >= created_at'
+        );
+        $statement->execute(['completed_status' => 'completed']);
+        $row = $statement->fetch();
+        return $row === false ? ['completed_orders' => 0, 'avg_minutes' => null] : $row;
+    }
+
+    // Sum of payments in the given status (confirmed payments are the company's revenue).
+    public function sumPaymentsByStatus(string $paymentStatus): float
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT COALESCE(SUM(amount), 0)
+             FROM payments
+             WHERE status = :payment_status'
+        );
+        $statement->execute(['payment_status' => $paymentStatus]);
+        return (float) $statement->fetchColumn();
+    }
+
+    // Confirmed revenue grouped by month (YYYY-MM), starting at $fromDate (format Y-m-d H:i:s).
+    public function sumPaymentsByMonth(string $paymentStatus, string $fromDate): array
+    {
+        $statement = $this->pdo->prepare(
+            "SELECT DATE_FORMAT(COALESCE(completed_at, created_at), '%Y-%m') AS month_key,
+                    SUM(amount) AS revenue
+             FROM payments
+             WHERE status = :payment_status
+               AND COALESCE(completed_at, created_at) >= :from_date
+             GROUP BY month_key
+             ORDER BY month_key"
+        );
+        $statement->execute([
+            'payment_status' => $paymentStatus,
+            'from_date' => $fromDate,
+        ]);
+        return $statement->fetchAll();
+    }
 }

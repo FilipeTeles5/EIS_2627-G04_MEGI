@@ -50,6 +50,15 @@
       <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="kpiActiveRoutes">—</div><small>Open routes</small></div></div>
     </div>
 
+    <!-- WP4 analytics: revenue, delivery speed and couriers on active routes (api/admin/analytics.php). -->
+    <div class="row">
+      <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="kpiRevenueTotal">&mdash;</div><small>Revenue (confirmed payments)</small></div></div>
+      <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="kpiAvgDelivery">&mdash;</div><small>Average delivery time</small></div></div>
+      <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="kpiCouriersOnRoute">&mdash;</div><small>Couriers on active routes</small></div></div>
+      <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="kpiCompletedOrders">&mdash;</div><small>Completed orders</small></div></div>
+    </div>
+    <p id="adminAnalyticsStatus" class="text-danger mb-0" role="status" aria-live="polite"></p>
+
     <div class="row mt-3">
       <div class="col-lg-7 mb-4">
         <div class="cms-panel p-4 h-100">
@@ -65,6 +74,21 @@
           <a href="admin-users.html" class="btn btn-primary btn-block py-3 mb-3">Review staff applications and users</a>
           <p class="mb-1"><strong id="pendingStaffApplicationCount">—</strong> staff applications awaiting review</p>
           <p class="mb-0"><strong id="kpiUserAccounts">—</strong> user accounts</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="col-lg-7 mb-4">
+        <div class="cms-panel p-4 h-100">
+          <div class="cms-panel-title"><div><h4>Revenue by month</h4><small>Confirmed payments, last 6 months</small></div></div>
+          <div id="revenueByMonth"></div>
+        </div>
+      </div>
+      <div class="col-lg-5 mb-4">
+        <div class="cms-panel p-4 h-100">
+          <div class="cms-panel-title"><div><h4>Fleet by type</h4><small>Approved vehicles</small></div></div>
+          <div id="fleetByType"></div>
         </div>
       </div>
     </div>
@@ -151,5 +175,6 @@
 <script src="js/data.js"></script>
 <script src="js/admin.js?dashboard-backend=20261119-v2"></script>
 <script src="js/pricing-admin.js"></script>
+<script src="js/admin-analytics.js?v=20261205"></script>
 </body>
 </html>
