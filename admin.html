@@ -115,6 +115,55 @@
       </div>
     </div>
 
+    <!-- WP4: CSV import/export of users, staff, vehicles and orders (api/admin/csv-*.php, js/admin-csv.js). -->
+    <div class="row mt-3">
+      <div class="col-12 mb-4">
+        <div class="cms-panel p-4">
+          <div class="cms-panel-title"><div><h4>Import / export data</h4><small>Download records as CSV or load several records at once from a CSV file</small></div></div>
+          <div class="row">
+            <div class="col-lg-5 mb-4 mb-lg-0">
+              <h5>Export</h5>
+              <p class="small text-muted">Passwords are never included in the files.</p>
+              <a class="btn btn-outline-dark btn-block" href="api/admin/csv-export.php?type=users" download>Export users</a>
+              <a class="btn btn-outline-dark btn-block" href="api/admin/csv-export.php?type=staff" download>Export staff</a>
+              <a class="btn btn-outline-dark btn-block" href="api/admin/csv-export.php?type=vehicles" download>Export vehicles</a>
+              <a class="btn btn-outline-dark btn-block" href="api/admin/csv-export.php?type=orders" download>Export orders</a>
+            </div>
+            <div class="col-lg-7">
+              <h5>Import</h5>
+              <p class="small text-muted mb-2">Download a template, fill it in (comma or semicolon separated) and upload it. If any row has an error, nothing is imported.</p>
+              <p class="small mb-3">Templates:
+                <a href="api/admin/csv-export.php?type=users&amp;template=1" download>users</a> ·
+                <a href="api/admin/csv-export.php?type=staff&amp;template=1" download>staff</a> ·
+                <a href="api/admin/csv-export.php?type=vehicles&amp;template=1" download>vehicles</a> ·
+                <a href="api/admin/csv-export.php?type=orders&amp;template=1" download>orders</a>
+              </p>
+              <form id="csvImportForm" novalidate>
+                <div class="form-row">
+                  <div class="form-group col-md-5">
+                    <label for="csvImportType">Data to import</label>
+                    <select id="csvImportType" name="type" class="form-control" required>
+                      <option value="">Choose...</option>
+                      <option value="users">Users (clients and couriers)</option>
+                      <option value="staff">Staff</option>
+                      <option value="vehicles">Vehicles</option>
+                      <option value="orders">Orders</option>
+                    </select>
+                  </div>
+                  <div class="form-group col-md-7">
+                    <label for="csvImportFile">CSV file (up to 1 MB)</label>
+                    <input id="csvImportFile" name="file" class="form-control-file" type="file" accept=".csv,text/csv" required>
+                  </div>
+                </div>
+                <button type="submit" class="btn btn-primary">Import</button>
+              </form>
+              <div id="csvImportResult" role="status" aria-live="polite"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="row mt-3">
       <div class="col-lg-8 mb-4">
         <div class="cms-panel p-4">
@@ -189,5 +238,6 @@
 <script src="js/admin.js?dashboard-backend=20261119-v2"></script>
 <script src="js/pricing-admin.js"></script>
 <script src="js/admin-analytics.js?v=20261205-rto"></script>
+<script src="js/admin-csv.js?v=20261205"></script>
 </body>
 </html>
