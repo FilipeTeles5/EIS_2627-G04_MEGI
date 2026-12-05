@@ -531,9 +531,11 @@ It uses a paid/unassigned order and existing account/history records, inserts te
 
 WP4 adds the Courier re-weighing and Return to Origin (RTO) workflow, the Admin analytics dashboard, the public KPIs and CSV import/export. All database access uses prepared PDO statements in `src/DAL`; the rules are in `src/BLL`.
 
-### Database migration
+### Database changes and demo data
 
-Existing databases must run `database/migrations/005_rto_reweighing.sql` **once** in phpMyAdmin (select `movio` > **SQL** > paste the whole file > **Go**). It adds the `rto_hold` and `returned` order states, `orders.actual_weight_kg` and `orders.weighed_at`, the `rto_incidents` table and `payments.rto_incident_id`. Fresh installations get these changes from `database/schema.sql`.
+WP4 changes are part of the base scripts: `database/schema.sql` adds the `rto_hold` and `returned` order states, `orders.actual_weight_kg` and `orders.weighed_at`, the `rto_incidents` table and `payments.rto_incident_id`; `database/seed.sql` adds the WP4 demo data. There is no separate WP4 migration. Because `schema.sql` uses `CREATE TABLE IF NOT EXISTS`, an existing local database must be recreated to receive the new columns: in phpMyAdmin select `movio` > **Operations** > **Drop the database (DROP)**, then import `database/schema.sql` followed by `database/seed.sql`.
+
+Demo data: order 1042 (Client `mariana.silva@example.test`, Courier `tiago.costa@example.test`) is `in_progress` with 3 kg declared, ready to be weighed live. Order 1046 has a resolved incident (weighed at 8 kg; the volumetric weight still prevails, so only the distance adjustment of 11.10 EUR was charged) and its confirmed extra payment. Order 1047 (Client `ines.cardoso@example.test`, Courier `beatriz.santos@example.test`) is on `rto_hold` waiting for the Client to pay 6.96 EUR.
 
 ### Re-weighing and Return to Origin (RTO)
 

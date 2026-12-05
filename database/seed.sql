@@ -249,4 +249,64 @@ ON DUPLICATE KEY UPDATE
     created_at = VALUES(created_at),
     completed_at = VALUES(completed_at);
 
+-- WP4 demo data: re-weighing and Return to Origin (RTO).
+-- Order 1042 stays in_progress so the re-weighing can be shown live (declared 3 kg).
+-- Order 1046: weighed at 8 kg (declared 6.5 kg); the volumetric weight (0.08 m3 x 200 = 16 kg) still
+-- prevails, so only the distance adjustment was charged. Paid by the Client and resumed.
+-- Order 1047: weighed at 9 kg (declared 3.8 kg) and still on RTO hold, waiting for the Client's payment.
+UPDATE orders SET actual_weight_kg = 8.000, weighed_at = '2026-10-11 14:05:00' WHERE order_id = 1046;
+UPDATE orders SET status = 'rto_hold', actual_weight_kg = 9.000, weighed_at = '2026-10-13 10:50:00' WHERE order_id = 1047;
+
+INSERT INTO rto_incidents
+    (incident_id, order_id, courier_id, declared_weight_kg, actual_weight_kg, paid_price,
+     recalculated_price, distance_km, distance_fee, extra_amount, previous_order_status,
+     status, resolution, created_at, resolved_at)
+VALUES
+    (1, 1046, 6, 6.500, 8.000, 18.40, 18.40, 27.750, 11.10, 11.10, 'in_progress',
+     'resolved', 'resume', '2026-10-11 14:05:00', '2026-10-11 14:30:00'),
+    (2, 1047, 6, 3.800, 9.000, 9.60, 10.88, 14.200, 5.68, 6.96, 'in_progress',
+     'awaiting_payment', NULL, '2026-10-13 10:50:00', NULL)
+ON DUPLICATE KEY UPDATE
+    order_id = VALUES(order_id),
+    courier_id = VALUES(courier_id),
+    declared_weight_kg = VALUES(declared_weight_kg),
+    actual_weight_kg = VALUES(actual_weight_kg),
+    paid_price = VALUES(paid_price),
+    recalculated_price = VALUES(recalculated_price),
+    distance_km = VALUES(distance_km),
+    distance_fee = VALUES(distance_fee),
+    extra_amount = VALUES(extra_amount),
+    previous_order_status = VALUES(previous_order_status),
+    status = VALUES(status),
+    resolution = VALUES(resolution),
+    created_at = VALUES(created_at),
+    resolved_at = VALUES(resolved_at);
+
+-- The extra fee of incident 1, paid through MockGateway (linked by rto_incident_id).
+INSERT INTO payments
+    (payment_id, order_id, rto_incident_id, amount, currency, status, gateway_name, gateway_reference, created_at, completed_at)
+VALUES
+    (10, 1046, 1, 11.10, 'EUR', 'confirmed', 'MockGateway', 'demo-payment-1046-rto', '2026-10-11 14:25:00', '2026-10-11 14:25:02')
+ON DUPLICATE KEY UPDATE
+    order_id = VALUES(order_id),
+    rto_incident_id = VALUES(rto_incident_id),
+    amount = VALUES(amount),
+    currency = VALUES(currency),
+    status = VALUES(status),
+    gateway_name = VALUES(gateway_name),
+    gateway_reference = VALUES(gateway_reference),
+    created_at = VALUES(created_at),
+    completed_at = VALUES(completed_at);
+
+INSERT INTO order_status_log (log_id, order_id, changed_by_user_id, status_name, changed_at)
+VALUES
+    (19, 1046, 6, 'rto_hold', '2026-10-11 14:05:00'),
+    (20, 1046, 8, 'in_progress', '2026-10-11 14:30:00'),
+    (21, 1047, 6, 'rto_hold', '2026-10-13 10:50:00')
+ON DUPLICATE KEY UPDATE
+    order_id = VALUES(order_id),
+    changed_by_user_id = VALUES(changed_by_user_id),
+    status_name = VALUES(status_name),
+    changed_at = VALUES(changed_at);
+
 COMMIT;
