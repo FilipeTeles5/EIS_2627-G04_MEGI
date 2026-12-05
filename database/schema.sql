@@ -105,10 +105,12 @@ CREATE TABLE IF NOT EXISTS orders (
     origin_long DECIMAL(9, 6) NOT NULL,
     dest_lat DECIMAL(9, 6) NOT NULL,
     dest_long DECIMAL(9, 6) NOT NULL,
-    status ENUM('pending', 'initiated', 'in_progress', 'completed', 'cancelled')
+    status ENUM('pending', 'initiated', 'in_progress', 'completed', 'cancelled', 'rto_hold', 'returned')
         NOT NULL DEFAULT 'pending',
     attempt INT UNSIGNED NOT NULL DEFAULT 0,
     total_price DECIMAL(10, 2) NOT NULL,
+    actual_weight_kg DECIMAL(10, 3) NULL,
+    weighed_at DATETIME NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at DATETIME NULL,
     PRIMARY KEY (order_id),
@@ -199,10 +201,51 @@ CREATE TABLE IF NOT EXISTS pricing_config (
         ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- WP4 Return to Origin incidents: one row per weight discrepancy. Prices are stored so the incident can be explained later
+--    even if the Admin changes the pricing configuration.
+CREATE TABLE IF NOT EXISTS rto_incidents (
+    incident_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    order_id BIGINT UNSIGNED NOT NULL,
+    courier_id INT UNSIGNED NOT NULL,
+    declared_weight_kg DECIMAL(10, 3) NOT NULL,
+    actual_weight_kg DECIMAL(10, 3) NOT NULL,
+    paid_price DECIMAL(10, 2) NOT NULL,
+    recalculated_price DECIMAL(10, 2) NOT NULL,
+    distance_km DECIMAL(10, 3) NOT NULL,
+    distance_fee DECIMAL(10, 2) NOT NULL,
+    extra_amount DECIMAL(10, 2) NOT NULL,
+    previous_order_status ENUM('initiated', 'in_progress') NOT NULL,
+    status ENUM('awaiting_payment', 'resolved') NOT NULL DEFAULT 'awaiting_payment',
+    resolution ENUM('resume', 'return') NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    resolved_at DATETIME NULL,
+    -- Only one open incident per order: the marker is 1 while awaiting payment and NULL afterwards,
+    -- and a UNIQUE index allows many NULLs but only one 1 per order.
+    open_marker TINYINT UNSIGNED
+        GENERATED ALWAYS AS (
+            CASE WHEN status = 'awaiting_payment' THEN 1 ELSE NULL END
+        ) STORED,
+    PRIMARY KEY (incident_id),
+    UNIQUE KEY uq_rto_incidents_one_open (order_id, open_marker),
+    KEY idx_rto_incidents_order_status (order_id, status),
+    KEY idx_rto_incidents_created (created_at),
+    CONSTRAINT fk_rto_incidents_order
+        FOREIGN KEY (order_id) REFERENCES orders (order_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    CONSTRAINT fk_rto_incidents_courier
+        FOREIGN KEY (courier_id) REFERENCES users (user_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    CONSTRAINT chk_rto_incidents_weight
+        CHECK (actual_weight_kg > declared_weight_kg),
+    CONSTRAINT chk_rto_incidents_extra
+        CHECK (extra_amount > 0)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Payment attempts and gateway references; card details are deliberately not stored.
 CREATE TABLE IF NOT EXISTS payments (
     payment_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     order_id BIGINT UNSIGNED NOT NULL,
+    rto_incident_id INT UNSIGNED NULL,
     amount DECIMAL(10, 2) NOT NULL,
     currency CHAR(3) NOT NULL DEFAULT 'EUR',
     status ENUM('pending', 'confirmed', 'failed', 'cancelled') NOT NULL DEFAULT 'pending',
@@ -214,8 +257,12 @@ CREATE TABLE IF NOT EXISTS payments (
     PRIMARY KEY (payment_id),
     UNIQUE KEY uq_payments_gateway_reference (gateway_reference),
     KEY idx_payments_order_status (order_id, status),
+    KEY idx_payments_rto_incident (rto_incident_id),
     CONSTRAINT fk_payments_order
         FOREIGN KEY (order_id) REFERENCES orders (order_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT,
+    CONSTRAINT fk_payments_rto_incident
+        FOREIGN KEY (rto_incident_id) REFERENCES rto_incidents (incident_id)
         ON UPDATE CASCADE ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
