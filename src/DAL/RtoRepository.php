@@ -1,0 +1,128 @@
+<?php
+declare(strict_types=1);
+
+namespace Movio\DAL;
+
+use PDO;
+
+// WP4 data access: re-weighting and Return to Origin (RTO) incidents.
+final class RtoRepository
+{
+    private PDO $pdo;
+
+    public function __construct(PDO $pdo)
+    {
+        $this->pdo = $pdo;
+    }
+
+    // Lock an order only if it belongs to a route of this approved Courier.
+    // FOR UPDATE keeps other requests from changing the order until the transaction ends.
+    public function lockCourierOrder(int $orderId, int $courierId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT assigned.order_id, assigned.status, assigned.total_price,
+                    assigned.origin_lat, assigned.origin_long,
+                    assigned.dest_lat, assigned.dest_long,
+                    route.status AS route_status
+             FROM orders AS assigned
+             INNER JOIN routes AS route ON route.route_id = assigned.route_id
+             INNER JOIN users AS courier ON courier.user_id = route.courier_id
+             WHERE assigned.order_id = :order_id
+               AND route.courier_id = :courier_id
+               AND courier.approved_status = :approved_status
+             FOR UPDATE'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'courier_id' => $courierId,
+            'approved_status' => 'approved',
+        ]);
+        return $statement->fetch();
+    }
+
+    // Total declared weight and volume of the order's products (what the Client typed in).
+    public function getDeclaredLoad(int $orderId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT COALESCE(SUM(weight_kg), 0) AS weight_kg,
+                    COALESCE(SUM(volume_m3), 0) AS volume_m3
+             FROM products
+             WHERE order_id = :order_id'
+        );
+        $statement->execute(['order_id' => $orderId]);
+        $row = $statement->fetch();
+        return [
+            'weight_kg' => (float) ($row['weight_kg'] ?? 0),
+            'volume_m3' => (float) ($row['volume_m3'] ?? 0),
+        ];
+    }
+
+    public function saveActualWeight(int $orderId, float $actualWeightKg): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE orders
+             SET actual_weight_kg = :actual_weight_kg, weighed_at = CURRENT_TIMESTAMP
+             WHERE order_id = :order_id'
+        );
+        $statement->execute([
+            'actual_weight_kg' => $actualWeightKg,
+            'order_id' => $orderId,
+        ]);
+    }
+
+    public function createIncident(array $incident): int
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO rto_incidents
+                (order_id, courier_id, declared_weight_kg, actual_weight_kg, paid_price,
+                 recalculated_price, distance_km, distance_fee, extra_amount, previous_order_status)
+             VALUES
+                (:order_id, :courier_id, :declared_weight_kg, :actual_weight_kg, :paid_price,
+                 :recalculated_price, :distance_km, :distance_fee, :extra_amount, :previous_order_status)'
+        );
+        $statement->execute([
+            'order_id' => $incident['order_id'],
+            'courier_id' => $incident['courier_id'],
+            'declared_weight_kg' => $incident['declared_weight_kg'],
+            'actual_weight_kg' => $incident['actual_weight_kg'],
+            'paid_price' => $incident['paid_price'],
+            'recalculated_price' => $incident['recalculated_price'],
+            'distance_km' => $incident['distance_km'],
+            'distance_fee' => $incident['distance_fee'],
+            'extra_amount' => $incident['extra_amount'],
+            'previous_order_status' => $incident['previous_order_status'],
+        ]);
+        return (int) $this->pdo->lastInsertId();
+    }
+
+    // Change the status only if it is still the expected one (protects against double clicks).
+    public function setOrderStatus(int $orderId, string $from, string $to): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE orders
+             SET status = :new_status
+             WHERE order_id = :order_id
+               AND status = :old_status'
+        );
+        $statement->execute([
+            'new_status' => $to,
+            'order_id' => $orderId,
+            'old_status' => $from,
+        ]);
+        return $statement->rowCount() === 1;
+    }
+
+    // Keep the order history in the existing order_status_log table.
+    public function logStatus(int $orderId, int $userId, string $statusName): void
+    {
+        $statement = $this->pdo->prepare(
+            'INSERT INTO order_status_log (order_id, changed_by_user_id, status_name)
+             VALUES (:order_id, :user_id, :status_name)'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'user_id' => $userId,
+            'status_name' => $statusName,
+        ]);
+    }
+}
