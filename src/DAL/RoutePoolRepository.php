@@ -131,10 +131,20 @@ final class RoutePoolRepository
             $parameters[$key] = $orderId;
         }
         $statement = $this->pdo->prepare(
-            'SELECT COALESCE(SUM(weight_kg), 0) AS weight_kg,
-                    COALESCE(SUM(volume_m3), 0) AS volume_m3
-             FROM products
-             WHERE order_id IN (' . implode(', ', $placeholders) . ')'
+            'SELECT COALESCE(
+                        SUM(COALESCE(order_load.actual_weight_kg, order_load.declared_weight_kg)),
+                        0
+                    ) AS weight_kg,
+                    COALESCE(SUM(order_load.volume_m3), 0) AS volume_m3
+             FROM (
+                 SELECT order_row.order_id, order_row.actual_weight_kg,
+                        COALESCE(SUM(product.weight_kg), 0) AS declared_weight_kg,
+                        COALESCE(SUM(product.volume_m3), 0) AS volume_m3
+                 FROM orders AS order_row
+                 LEFT JOIN products AS product ON product.order_id = order_row.order_id
+                 WHERE order_row.order_id IN (' . implode(', ', $placeholders) . ')
+                 GROUP BY order_row.order_id, order_row.actual_weight_kg
+             ) AS order_load'
         );
         $statement->execute($parameters);
         return $statement->fetch();
@@ -143,11 +153,20 @@ final class RoutePoolRepository
     public function sumRouteProducts(int $routeId): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT COALESCE(SUM(product.weight_kg), 0) AS weight_kg,
-                    COALESCE(SUM(product.volume_m3), 0) AS volume_m3
-             FROM orders AS assigned
-             INNER JOIN products AS product ON product.order_id = assigned.order_id
-             WHERE assigned.route_id = :route_id'
+            'SELECT COALESCE(
+                        SUM(COALESCE(order_load.actual_weight_kg, order_load.declared_weight_kg)),
+                        0
+                    ) AS weight_kg,
+                    COALESCE(SUM(order_load.volume_m3), 0) AS volume_m3
+             FROM (
+                 SELECT assigned.order_id, assigned.actual_weight_kg,
+                        COALESCE(SUM(product.weight_kg), 0) AS declared_weight_kg,
+                        COALESCE(SUM(product.volume_m3), 0) AS volume_m3
+                 FROM orders AS assigned
+                 LEFT JOIN products AS product ON product.order_id = assigned.order_id
+                 WHERE assigned.route_id = :route_id
+                 GROUP BY assigned.order_id, assigned.actual_weight_kg
+             ) AS order_load'
         );
         $statement->execute(['route_id' => $routeId]);
         return $statement->fetch();

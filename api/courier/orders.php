@@ -138,12 +138,13 @@ try {
         if ($currentRoute !== null) {
             $routeOrderStatement = $pdo->prepare(
                 'SELECT assigned.order_id, assigned.status, assigned.created_at,
-                        COALESCE(SUM(product.weight_kg), 0) AS order_weight_kg,
+                        COALESCE(assigned.actual_weight_kg, SUM(product.weight_kg), 0) AS order_weight_kg,
                         COALESCE(SUM(product.volume_m3), 0) AS order_volume_m3
                  FROM orders AS assigned
                  LEFT JOIN products AS product ON product.order_id = assigned.order_id
                  WHERE assigned.route_id = :route_id
-                 GROUP BY assigned.order_id, assigned.status, assigned.created_at
+                 GROUP BY assigned.order_id, assigned.status, assigned.created_at,
+                          assigned.actual_weight_kg
                  ORDER BY assigned.order_id'
             );
             $routeOrderStatement->execute(['route_id' => (int) $currentRoute['route_id']]);
@@ -155,15 +156,9 @@ try {
                 'volume_m3' => $routeOrder['order_volume_m3'],
             ], $routeOrderStatement->fetchAll());
 
-            $routeCapacityStatement = $pdo->prepare(
-                'SELECT COALESCE(SUM(product.weight_kg), 0) AS weight_kg,
-                        COALESCE(SUM(product.volume_m3), 0) AS volume_m3
-                 FROM orders AS assigned
-                 INNER JOIN products AS product ON product.order_id = assigned.order_id
-                 WHERE assigned.route_id = :route_id'
+            $routeCapacity = (new RoutePoolRepository($pdo))->sumRouteProducts(
+                (int) $currentRoute['route_id']
             );
-            $routeCapacityStatement->execute(['route_id' => (int) $currentRoute['route_id']]);
-            $routeCapacity = $routeCapacityStatement->fetch();
             $startEligibilityStatement = $pdo->prepare(
                 'SELECT COUNT(*) AS order_count,
                         SUM(CASE
@@ -315,15 +310,7 @@ try {
             movioRespond(409, ['error' => 'Select an approved vehicle belonging to this Courier.']);
         }
 
-        $capacityStatement = $pdo->prepare(
-            'SELECT COALESCE(SUM(product.weight_kg), 0) AS weight_kg,
-                    COALESCE(SUM(product.volume_m3), 0) AS volume_m3
-             FROM orders AS assigned
-             INNER JOIN products AS product ON product.order_id = assigned.order_id
-             WHERE assigned.route_id = :route_id'
-        );
-        $capacityStatement->execute(['route_id' => $routeId]);
-        $routeCapacity = $capacityStatement->fetch();
+        $routeCapacity = (new RoutePoolRepository($pdo))->sumRouteProducts($routeId);
         if (
             (float) $routeCapacity['weight_kg'] > (float) $vehicle['max_weight_kg']
             || (float) $routeCapacity['volume_m3'] > (float) $vehicle['max_vol_m3']

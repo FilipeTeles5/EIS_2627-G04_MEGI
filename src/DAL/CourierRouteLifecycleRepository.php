@@ -128,19 +128,36 @@ final class CourierRouteLifecycleRepository
     public function getRouteCapacityForUpdate(int $routeId): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT product.product_id, product.weight_kg, product.volume_m3
-             FROM products AS product
-             INNER JOIN orders AS assigned ON assigned.order_id = product.order_id
+            'SELECT assigned.order_id, assigned.actual_weight_kg,
+                    product.weight_kg, product.volume_m3
+             FROM orders AS assigned
+             INNER JOIN products AS product ON product.order_id = assigned.order_id
              WHERE assigned.route_id = :route_id
-             ORDER BY product.product_id
+             ORDER BY assigned.order_id, product.product_id
              FOR UPDATE'
         );
         $statement->execute(['route_id' => $routeId]);
+        $orders = [];
+        foreach ($statement->fetchAll() as $row) {
+            $orderId = (int) $row['order_id'];
+            if (!isset($orders[$orderId])) {
+                $orders[$orderId] = [
+                    'actual_weight_kg' => $row['actual_weight_kg'],
+                    'declared_weight_kg' => 0.0,
+                    'volume_m3' => 0.0,
+                ];
+            }
+            $orders[$orderId]['declared_weight_kg'] += (float) $row['weight_kg'];
+            $orders[$orderId]['volume_m3'] += (float) $row['volume_m3'];
+        }
+
         $weight = 0.0;
         $volume = 0.0;
-        foreach ($statement->fetchAll() as $product) {
-            $weight += (float) $product['weight_kg'];
-            $volume += (float) $product['volume_m3'];
+        foreach ($orders as $order) {
+            $weight += $order['actual_weight_kg'] === null
+                ? $order['declared_weight_kg']
+                : (float) $order['actual_weight_kg'];
+            $volume += $order['volume_m3'];
         }
         return ['weight_kg' => $weight, 'volume_m3' => $volume];
     }

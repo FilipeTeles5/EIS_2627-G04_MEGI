@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/CourierProximityRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__) . '/src/DAL/AuthRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/DrivingLicenceDataValidator.php';
@@ -1138,6 +1139,62 @@ $test('volume capacity rejects values above the limit', static function () use (
     $assertThrows(OverflowException::class, static function () use ($vehicle): void {
         \Movio\BLL\RoutePoolService::assertCapacityWithinVehicle($vehicle, 100, 0.501);
     });
+});
+$loadPdo = new PDO('sqlite::memory:');
+$loadPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+$loadPdo->exec(
+    'CREATE TABLE routes (route_id INTEGER PRIMARY KEY, courier_id INTEGER, status TEXT);
+     CREATE TABLE orders (
+         order_id INTEGER PRIMARY KEY,
+         route_id INTEGER NULL,
+         actual_weight_kg REAL NULL
+     );
+     CREATE TABLE products (
+         product_id INTEGER PRIMARY KEY,
+         order_id INTEGER NOT NULL,
+         weight_kg REAL NOT NULL,
+         volume_m3 REAL NOT NULL
+     );
+     INSERT INTO routes (route_id, courier_id, status)
+     VALUES (7, 42, "planning"), (8, 42, "planning");
+     INSERT INTO orders (order_id, route_id, actual_weight_kg)
+     VALUES (1, 7, 12.0), (2, 7, NULL), (3, NULL, 9.0);
+     INSERT INTO products (product_id, order_id, weight_kg, volume_m3)
+     VALUES
+         (1, 1, 5.0, 0.1),
+         (2, 1, 3.0, 0.2),
+         (3, 2, 7.0, 0.1),
+         (4, 3, 4.0, 0.05)'
+);
+$routePoolRepository = new \Movio\DAL\RoutePoolRepository($loadPdo);
+$proximityRepository = new \Movio\DAL\CourierProximityRepository($loadPdo);
+$assertLoad = static function (array $load, float $weight, float $volume): void {
+    if (
+        abs((float) $load['weight_kg'] - $weight) > 0.0001 ||
+        abs((float) $load['volume_m3'] - $volume) > 0.0001
+    ) {
+        throw new RuntimeException('Unexpected vehicle load: ' . json_encode($load));
+    }
+};
+$test('measured weight replaces declared weight when calculating route capacity', static function () use (
+    $assertLoad,
+    $routePoolRepository,
+    $proximityRepository
+): void {
+    $assertLoad($routePoolRepository->sumRouteProducts(7), 19.0, 0.4);
+    $assertLoad($proximityRepository->getOrderLoad(1), 12.0, 0.3);
+    $routes = $proximityRepository->getOpenRoutes(42);
+    if (count($routes) !== 2) {
+        throw new RuntimeException('Expected both open routes in the vehicle-load lookup.');
+    }
+    $assertLoad($routes[0], 19.0, 0.4);
+    $assertLoad($routes[1], 0.0, 0.0);
+});
+$test('unweighed and new orders fall back to declared weight without losing volume', static function () use (
+    $assertLoad,
+    $routePoolRepository
+): void {
+    $assertLoad($routePoolRepository->sumOrderProducts([1, 2, 3]), 28.0, 0.45);
 });
 $orders = [
     ['order_id' => 12, 'origin_lat' => 41.01, 'origin_long' => -8.61, 'dest_lat' => 41.04, 'dest_long' => -8.60],

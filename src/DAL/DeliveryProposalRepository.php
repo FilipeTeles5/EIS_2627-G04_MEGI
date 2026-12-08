@@ -346,7 +346,7 @@ final class DeliveryProposalRepository
                     order_row.total_price,
                     GROUP_CONCAT(NULLIF(product.description, \'\')
                                  ORDER BY product.product_id SEPARATOR \', \') AS product_descriptions,
-                    COALESCE(SUM(product.weight_kg), 0) AS weight_kg,
+                    COALESCE(order_row.actual_weight_kg, SUM(product.weight_kg), 0) AS weight_kg,
                     COALESCE(SUM(product.volume_m3), 0) AS volume_m3
              FROM delivery_proposals AS proposal
              INNER JOIN orders AS order_row ON order_row.order_id = proposal.order_id
@@ -357,7 +357,7 @@ final class DeliveryProposalRepository
              GROUP BY proposal.proposal_id, proposal.order_id, proposal.created_at,
                       proposal.expires_at, proposal.status, order_row.origin_lat,
                       order_row.origin_long, order_row.dest_lat, order_row.dest_long,
-                      order_row.total_price
+                      order_row.total_price, order_row.actual_weight_kg
              ORDER BY proposal.created_at, proposal.proposal_id'
         );
         $statement->execute([

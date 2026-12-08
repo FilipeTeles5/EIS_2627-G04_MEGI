@@ -39,10 +39,15 @@ final class CourierProximityRepository
     public function getOrderLoad(int $orderId): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT COALESCE(SUM(weight_kg), 0) AS weight_kg,
-                    COALESCE(SUM(volume_m3), 0) AS volume_m3
-             FROM products
-             WHERE order_id = :order_id'
+            'SELECT COALESCE(
+                        order_row.actual_weight_kg,
+                        COALESCE(SUM(product.weight_kg), 0)
+                    ) AS weight_kg,
+                    COALESCE(SUM(product.volume_m3), 0) AS volume_m3
+             FROM orders AS order_row
+             LEFT JOIN products AS product ON product.order_id = order_row.order_id
+             WHERE order_row.order_id = :order_id
+             GROUP BY order_row.order_id, order_row.actual_weight_kg'
         );
         $statement->execute(['order_id' => $orderId]);
         return $statement->fetch();
@@ -52,11 +57,22 @@ final class CourierProximityRepository
     {
         $statement = $this->pdo->prepare(
             'SELECT route.route_id, route.status,
-                    COALESCE(SUM(product.weight_kg), 0) AS weight_kg,
-                    COALESCE(SUM(product.volume_m3), 0) AS volume_m3
+                    COALESCE(
+                        SUM(COALESCE(order_load.actual_weight_kg, order_load.declared_weight_kg)),
+                        0
+                    ) AS weight_kg,
+                    COALESCE(SUM(order_load.volume_m3), 0) AS volume_m3
              FROM routes AS route
-             LEFT JOIN orders AS assigned_order ON assigned_order.route_id = route.route_id
-             LEFT JOIN products AS product ON product.order_id = assigned_order.order_id
+             LEFT JOIN (
+                 SELECT assigned_order.route_id, assigned_order.order_id,
+                        assigned_order.actual_weight_kg,
+                        COALESCE(SUM(product.weight_kg), 0) AS declared_weight_kg,
+                        COALESCE(SUM(product.volume_m3), 0) AS volume_m3
+                 FROM orders AS assigned_order
+                 LEFT JOIN products AS product ON product.order_id = assigned_order.order_id
+                 GROUP BY assigned_order.route_id, assigned_order.order_id,
+                          assigned_order.actual_weight_kg
+             ) AS order_load ON order_load.route_id = route.route_id
              WHERE route.courier_id = :courier_id
                AND route.status IN (:planning_status, :active_status)
              GROUP BY route.route_id, route.status

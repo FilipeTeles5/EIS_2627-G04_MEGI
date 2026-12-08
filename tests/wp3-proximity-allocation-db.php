@@ -489,11 +489,51 @@ try {
             'courier_id' => $courierIds[0],
             'status' => 'rejected',
         ]);
+        $candidateLoad = (new CourierProximityRepository($pdo))->getOrderLoad($orderId);
+        $limitedVehicleStatement = $pdo->prepare(
+            'SELECT vehicle_types.max_weight_kg, vehicle_types.max_vol_m3
+             FROM vehicles
+             INNER JOIN vehicle_types ON vehicle_types.type_id = vehicles.type_id
+             WHERE vehicles.vehicle_id = :vehicle_id'
+        );
+        $limitedVehicleStatement->execute(['vehicle_id' => $existingVehicleIds[0]]);
+        $limitedVehicle = $limitedVehicleStatement->fetch();
+        if ($limitedVehicle === false) {
+            throw new RuntimeException('The limited fixture vehicle was not found.');
+        }
+        $declaredRouteWeight = round(
+            max(0.0, (float) $limitedVehicle['max_weight_kg'] - (float) $candidateLoad['weight_kg']),
+            3
+        );
+        $declaredRouteVolume = round(
+            max(0.0, (float) $limitedVehicle['max_vol_m3'] - (float) $candidateLoad['volume_m3']),
+            3
+        );
         $loadProduct = $pdo->prepare(
             'INSERT INTO products (order_id, description, category, weight_kg, volume_m3)
-             VALUES (:order_id, \'WP3 route capacity fixture\', \'Other\', 44.000, 0.200)'
+             VALUES (:order_id, \'WP3 route capacity fixture\', \'Other\', :weight_kg, :volume_m3)'
         );
-        $loadProduct->execute(['order_id' => $loadOrderId]);
+        $loadProduct->execute([
+            'order_id' => $loadOrderId,
+            'weight_kg' => $declaredRouteWeight,
+            'volume_m3' => $declaredRouteVolume,
+        ]);
+        $measuredRouteWeight = $declaredRouteWeight + 0.001;
+        $saveMeasuredWeight = $pdo->prepare(
+            'UPDATE orders SET actual_weight_kg = :actual_weight_kg WHERE order_id = :order_id'
+        );
+        $saveMeasuredWeight->execute([
+            'actual_weight_kg' => $measuredRouteWeight,
+            'order_id' => $loadOrderId,
+        ]);
+        $measuredCapacity = (new CourierRouteLifecycleRepository($pdo))
+            ->getRouteCapacityForUpdate($limitedRouteId);
+        if (
+            abs($measuredCapacity['weight_kg'] - $measuredRouteWeight) > 0.0001 ||
+            abs($measuredCapacity['volume_m3'] - $declaredRouteVolume) > 0.0001
+        ) {
+            throw new RuntimeException('Route capacity did not use measured weight and declared volume.');
+        }
         $afterCapacity = $service->findClosestCourier($orderId);
         if (
             $afterCapacity === null ||
