@@ -202,6 +202,18 @@ ON DUPLICATE KEY UPDATE
     status_name = VALUES(status_name),
     changed_at = VALUES(changed_at);
 
+-- Delivery-proposal history for accepted, rejected, and expired offers.
+INSERT INTO delivery_proposals (proposal_id, order_id, courier_id, created_at, status)
+VALUES
+    (1, 1042, 3, '2026-10-05 14:22:00', 'accepted'),
+    (2, 1043, 6, '2026-10-08 09:01:00', 'rejected'),
+    (3, 1043, 3, '2026-10-08 09:02:00', 'expired')
+ON DUPLICATE KEY UPDATE
+    order_id = VALUES(order_id),
+    courier_id = VALUES(courier_id),
+    created_at = VALUES(created_at),
+    status = VALUES(status);
+
 -- Sample notifications, PDF-example pricing rates, and payment outcomes.
 INSERT INTO notifications
     (notification_id, user_id, vehicle_id, message, notification_type, is_read, created_at)

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Courier vehicles, vehicle categories, and staff review history.
+-- Vehicle-type capacity columns are part of the canonical schema; standard capacities are seeded separately.
 CREATE TABLE IF NOT EXISTS vehicle_types (
     type_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
     type_name VARCHAR(40) NOT NULL,
@@ -266,6 +267,7 @@ CREATE TABLE IF NOT EXISTS payments (
         ON UPDATE CASCADE ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Persist each offer to a Courier, including its response and generated expiry.
 CREATE TABLE IF NOT EXISTS delivery_proposals (
     proposal_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     order_id BIGINT UNSIGNED NOT NULL,

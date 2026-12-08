@@ -25,6 +25,12 @@ The project uses the themed `css/style.css`, application styles in `css/cms.css`
 
 The backend uses PHP with PDO and MySQL/MariaDB. Start Apache and MySQL in XAMPP, then import `database/schema.sql` followed by `database/seed.sql` using phpMyAdmin. The schema creates the `movio` database.
 
+These two files are the canonical clean-install SQL: the schema includes the payment checkout URL, vehicle-type capacities, delivery proposals, the paid-order availability view, and WP4 RTO fields/tables; the seed includes demonstration records for every table. The standard vehicle-type capacities are Bike 45 kg/0.250 m³, Moto 30 kg/0.180 m³, Van 650 kg/3.300 m³ and Truck 3500 kg/20.000 m³ (the Truck value is provisional).
+
+`CREATE TABLE IF NOT EXISTS` does not upgrade tables in an already-created database. For an existing database, first make a verified export/backup. To use the current demo setup, recreate only a disposable local `movio` database and then import the two canonical files. Do not drop a database containing data you need; upgrading a retained database requires a separate, reviewed migration procedure.
+
+When vehicle-type capacities were added, standard types received the values listed above; custom types were backfilled from the minimum capacity of their existing vehicles, or `0` when they had none. This was an existing-database data migration and is not run by the clean-install scripts; preserve or review custom capacities separately when upgrading a database.
+
 `config/database.php` returns a PDO connection and uses these defaults for a local XAMPP installation:
 
 - Host: `127.0.0.1`
@@ -183,29 +189,7 @@ In the gateway builder, use `http://127.0.0.1/movio/client-orders.html` as the r
 
 MockGateway gateways and their transactions belong to the account that created them; GitHub access does not grant MockGateway access. Shared workspaces are not currently available, and sharing an account login is the platform's only sharing option, which it discourages. For group work, each teammate and the professor should create their own test gateway using the same schema and response templates above, then set their own local slug and API key. The code and gateway contract are shared in this repository; credentials are not. See the [MockGateway FAQ](https://mockgateway.com/faq).
 
-If you imported `database/schema.sql` before the `checkout_url` field was added to payments, run `database/migrations/001_add_payment_checkout_url.sql` once. Fresh installations should import only the current schema and seed files.
-
-Existing databases must also run `database/migrations/003_create_delivery_proposals.sql` once to add the WP3 proposal table. Fresh installations receive the table from `database/schema.sql`.
-
-## Vehicle-type capacity migration
-
-The route capacity reference is moving from the vehicle-specific `vehicles.max_weight_kg` and `vehicles.max_vol_m3` fields to `vehicle_types.max_weight_kg` and `vehicle_types.max_vol_m3`. The existing fields remain in `vehicles` temporarily for compatibility with other WP1 features.
-
-For an existing database, run `database/migrations/002_add_vehicle_type_capacity.sql` once in phpMyAdmin:
-
-1. Open `http://127.0.0.1/phpmyadmin/`, select the `movio` database and open the **SQL** tab.
-2. Open the migration file in a text editor, copy its complete contents and paste them into the SQL box.
-3. Confirm that the statement starts with `USE movio;` and select **Execute**.
-4. Check the migration with:
-   ```sql
-   SELECT type_name, max_weight_kg, max_vol_m3
-   FROM vehicle_types
-   ORDER BY type_id;
-   ```
-
-The migration adds nullable columns first, fills all existing types and only then applies `NOT NULL` and non-negative `CHECK` constraints. It does not recreate tables or remove orders, payments, routes or other existing records. It also preserves custom or additional vehicle types by deriving fallback values from vehicles of that type. The standard values are Bike 45 kg/0.250 m³, Moto 30 kg/0.180 m³, Van 650 kg/3.300 m³ and Truck 3500 kg/20.000 m³. The Truck value is provisional and can be confirmed by the group later.
-
-Fresh installations should import the updated `database/schema.sql` followed by `database/seed.sql`; they do not need to run this migration. The retained route-pooling service reads capacity from `vehicles` joined to `vehicle_types`; its assignment operation is not currently exposed to Couriers. The API response keeps `max_weight_kg` and `max_vol_m3` unchanged for frontend compatibility.
+The retained route-pooling service reads capacity from `vehicles` joined to `vehicle_types`; its assignment operation is not currently exposed to Couriers. The API response keeps `max_weight_kg` and `max_vol_m3` unchanged for frontend compatibility.
 
 ## Courier vehicle management
 
@@ -492,7 +476,7 @@ Arguments: C:\xampp\htdocs\movio\bin\dispatch-delivery-proposals.php
 
 Use the same database environment variables as Apache when they differ from the XAMPP defaults. For a one-time/manual check, run `C:\xampp\php\php.exe bin\dispatch-delivery-proposals.php --once`.
 
-For an existing database, run `database/migrations/003_create_delivery_proposals.sql` once only if `delivery_proposals` is missing, then run `database/migrations/004_exclude_pending_payments_from_available_orders.sql` once to refresh the paid-order view. Fresh installations receive both definitions from `database/schema.sql`. Confirm the table and constraints with:
+The canonical `database/schema.sql` defines both `delivery_proposals` and the paid-order view. Confirm the table and constraints with:
 
 ```sql
 SHOW CREATE TABLE delivery_proposals;
@@ -503,7 +487,7 @@ WHERE TABLE_SCHEMA = 'movio'
 ORDER BY CONSTRAINT_NAME;
 ```
 
-The state logic is in `src/BLL/DeliveryProposalService.php` and `src/BLL/DeliveryProposalWorkflowService.php`; prepared PDO statements and row locking are in `src/DAL/DeliveryProposalRepository.php`. Run the database-backed check after applying the migration:
+The state logic is in `src/BLL/DeliveryProposalService.php` and `src/BLL/DeliveryProposalWorkflowService.php`; prepared PDO statements and row locking are in `src/DAL/DeliveryProposalRepository.php`. Run the database-backed check after importing the canonical schema and seed:
 
 ```powershell
 & "C:\xampp\php\php.exe" tests\wp3-delivery-proposals-db.php
@@ -533,7 +517,7 @@ WP4 adds the Courier re-weighing and Return to Origin (RTO) workflow, the Admin 
 
 ### Database changes and demo data
 
-WP4 changes are part of the base scripts: `database/schema.sql` adds the `rto_hold` and `returned` order states, `orders.actual_weight_kg` and `orders.weighed_at`, the `rto_incidents` table and `payments.rto_incident_id`; `database/seed.sql` adds the WP4 demo data. There is no separate WP4 migration. Because `schema.sql` uses `CREATE TABLE IF NOT EXISTS`, an existing local database must be recreated to receive the new columns: in phpMyAdmin select `movio` > **Operations** > **Drop the database (DROP)**, then import `database/schema.sql` followed by `database/seed.sql`.
+WP4 changes are part of the canonical scripts: `database/schema.sql` defines the `rto_hold` and `returned` order states, `orders.actual_weight_kg` and `orders.weighed_at`, the `rto_incidents` table and `payments.rto_incident_id`; `database/seed.sql` adds the WP4 demo data. Existing databases do not receive new columns automatically; follow the backup and upgrade guidance in **Backend setup (XAMPP)**.
 
 Demo data: order 1042 (Client `mariana.silva@example.test`, Courier `tiago.costa@example.test`) is `in_progress` with 3 kg declared, ready to be weighed live. Order 1046 has a resolved incident (weighed at 8 kg; the volumetric weight still prevails, so only the distance adjustment of 11.10 EUR was charged) and its confirmed extra payment. Order 1047 (Client `ines.cardoso@example.test`, Courier `beatriz.santos@example.test`) is on `rto_hold` waiting for the Client to pay 6.96 EUR.
 

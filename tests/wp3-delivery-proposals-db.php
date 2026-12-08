@@ -12,7 +12,7 @@ if (!$pdo instanceof PDO) {
 
 $tableCheck = $pdo->query("SHOW TABLES LIKE 'delivery_proposals'");
 if ($tableCheck->fetchColumn() === false) {
-    throw new RuntimeException('Run database/migrations/003_create_delivery_proposals.sql before this test.');
+    throw new RuntimeException('Import database/schema.sql before running this test.');
 }
 
 $clientId = (int) $pdo->query(
