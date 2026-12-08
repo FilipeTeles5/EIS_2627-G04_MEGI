@@ -204,6 +204,14 @@ function rtoCourierOrderRow(order) {
         return row;
     }
 
+    if (order.actual_weight_kg !== null || order.weighed_at !== null) {
+        const notice = document.createElement('p');
+        notice.className = 'cms-alert cms-alert-info mb-0';
+        notice.textContent = 'This order has already been weighed. A second weighing is not allowed.';
+        row.appendChild(notice);
+        return row;
+    }
+
     const form = document.createElement('form');
     form.className = 'form-inline';
     form.noValidate = true;

@@ -3,7 +3,12 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierProximityRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/RtoRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
+require_once dirname(__DIR__) . '/src/BLL/RtoService.php';
+require_once dirname(__DIR__) . '/src/Services/OsrmRouteDistance.php';
+require_once dirname(__DIR__) . '/src/Services/PriceCalculator.php';
+require_once dirname(__DIR__) . '/src/Services/PricingService.php';
 require_once dirname(__DIR__) . '/src/DAL/AuthRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/DrivingLicenceDataValidator.php';
 require_once dirname(__DIR__) . '/src/BLL/AuthService.php';
@@ -998,6 +1003,61 @@ class MovioTestCourierOrderHistoryPDO extends PDO
     }
 }
 
+class MovioTestRtoStatement extends PDOStatement
+{
+    private array|false $order;
+
+    public function __construct(array|false $order)
+    {
+        $this->order = $order;
+    }
+
+    public function execute(?array $params = null): bool
+    {
+        return true;
+    }
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
+    {
+        return $this->order;
+    }
+}
+
+class MovioTestRtoPDO extends PDO
+{
+    private array|false $order;
+    private array $declaredLoad;
+    public int $weightUpdates = 0;
+
+    public function __construct(
+        array|false $order,
+        array $declaredLoad = ['weight_kg' => 10.0, 'volume_m3' => 0.1]
+    )
+    {
+        $this->order = $order;
+        $this->declaredLoad = $declaredLoad;
+    }
+
+    public function prepare(string $query, array $options = []): PDOStatement|false
+    {
+        if (
+            strpos($query, 'assigned.actual_weight_kg') === false ||
+            strpos($query, 'assigned.weighed_at') === false
+        ) {
+            if (strpos($query, 'COALESCE(SUM(weight_kg), 0)') !== false) {
+                return new MovioTestRtoStatement($this->declaredLoad);
+            }
+            if (strpos($query, 'UPDATE orders') !== false) {
+                $this->weightUpdates++;
+                return new MovioTestRtoStatement(false);
+            }
+            throw new RuntimeException('The RTO service made an unexpected repository query.');
+        }
+
+        return new MovioTestRtoStatement($this->order);
+    }
+}
+
 $historyRows = [
     [
         'order_id' => 77,
@@ -1139,6 +1199,56 @@ $test('volume capacity rejects values above the limit', static function () use (
     $assertThrows(OverflowException::class, static function () use ($vehicle): void {
         \Movio\BLL\RoutePoolService::assertCapacityWithinVehicle($vehicle, 100, 0.501);
     });
+});
+$test('an order can only be weighed once, including after a saved measurement', static function (): void {
+    foreach ([
+        ['actual_weight_kg' => 12.5, 'weighed_at' => '2026-12-08 12:00:00'],
+        ['actual_weight_kg' => 12.5, 'weighed_at' => null],
+        ['actual_weight_kg' => null, 'weighed_at' => '2026-12-08 12:00:00'],
+    ] as $measurement) {
+        $order = $measurement + [
+            'route_status' => 'active',
+            'status' => 'in_progress',
+        ];
+        $repository = new \Movio\DAL\RtoRepository(new MovioTestRtoPDO($order));
+        $service = new \Movio\BLL\RtoService(
+            $repository,
+            new \Movio\Services\PricingService(new PDO('sqlite::memory:'))
+        );
+
+        $rejected = false;
+        try {
+            $service->reweigh(1, 2, 15.0);
+        } catch (DomainException) {
+            $rejected = true;
+        }
+
+        if (!$rejected) {
+            throw new RuntimeException('A repeated weighing was not rejected before any changes or pricing.');
+        }
+    }
+});
+$test('an order without a saved measurement can be weighed normally', static function (): void {
+    $pdo = new MovioTestRtoPDO([
+        'route_status' => 'active',
+        'status' => 'in_progress',
+        'actual_weight_kg' => null,
+        'weighed_at' => null,
+        'total_price' => '10.00',
+        'origin_lat' => '41.1',
+        'origin_long' => '-8.6',
+        'dest_lat' => '41.2',
+        'dest_long' => '-8.7',
+    ]);
+    $service = new \Movio\BLL\RtoService(
+        new \Movio\DAL\RtoRepository($pdo),
+        new \Movio\Services\PricingService(new PDO('sqlite::memory:'))
+    );
+    $result = $service->reweigh(1, 2, 9.0);
+
+    if ($result['rto'] !== false || $result['actual_weight_kg'] !== 9.0 || $pdo->weightUpdates !== 1) {
+        throw new RuntimeException('The first weighing was not recorded as expected.');
+    }
 });
 $loadPdo = new PDO('sqlite::memory:');
 $loadPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);

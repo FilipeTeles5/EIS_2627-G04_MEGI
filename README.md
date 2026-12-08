@@ -549,7 +549,7 @@ Demo data: order 1042 (Client `mariana.silva@example.test`, Courier `tiago.costa
 4. In **My Orders** (`client-orders.html`) the Client sees the reason and the amounts (`GET api/orders/rto.php`) and chooses **Pay and continue delivery** or **Pay and return to sender** (`POST api/payments/rto-start.php`). The extra fee is paid through MockGateway; the payment row has `rto_incident_id` set.
 5. When `api/payments/return.php` confirms the payment, in the same transaction the incident is resolved and the order goes back to its previous state (`resume`) or becomes `returned` (`return`). A `returned` order does not block **Finish route** and needs no e-POD.
 
-Only one open incident per order is allowed (`open_marker` with a unique index), and CHECK constraints reject incidents without excess weight or with a zero extra fee.
+Each order can be weighed only once. The API rejects subsequent submissions, including after an RTO payment resumes the delivery, so the same weight difference cannot create another incident or extra charge. Only one open incident per order is allowed (`open_marker` with a unique index), and CHECK constraints reject incidents without excess weight or with a zero extra fee.
 
 Test: sign in as Courier `tiago.costa@example.test`, start a route with an `initiated`/`in_progress` order, submit a weight above the declared one, then sign in as the order's Client and pay one of the two options with the MockGateway **Success** outcome.
 

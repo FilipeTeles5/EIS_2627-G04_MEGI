@@ -21,6 +21,7 @@ final class RtoRepository
     {
         $statement = $this->pdo->prepare(
             'SELECT assigned.order_id, assigned.status, assigned.total_price,
+                    assigned.actual_weight_kg, assigned.weighed_at,
                     assigned.origin_lat, assigned.origin_long,
                     assigned.dest_lat, assigned.dest_long,
                     route.status AS route_status

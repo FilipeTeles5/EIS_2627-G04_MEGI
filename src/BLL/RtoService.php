@@ -45,6 +45,9 @@ final class RtoService
         if (!in_array($order['status'], self::WEIGHABLE_STATUSES, true)) {
             throw new DomainException('The weight can only be submitted while the order is Initiated or In Progress.');
         }
+        if ($order['actual_weight_kg'] !== null || $order['weighed_at'] !== null) {
+            throw new DomainException('This order has already been weighed. A second weighing is not allowed.');
+        }
 
         $declared = $this->repository->getDeclaredLoad($orderId);
         $this->repository->saveActualWeight($orderId, $actualWeightKg);
