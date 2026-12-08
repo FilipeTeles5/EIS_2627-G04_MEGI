@@ -70,6 +70,16 @@ function staffDecisionButton(action, id) {
     return button;
 }
 
+function staffActionButton(action, id, label, className) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.textContent = label;
+    button.dataset.action = action;
+    button.dataset.id = id;
+    return button;
+}
+
 // Add a single full-width message row, used when a table has nothing to show.
 function staffEmptyRow(body, message, columns) {
     const row = document.createElement('tr');
@@ -111,7 +121,45 @@ function staffAppendDecisionCells(row, status, id, blockReason) {
 
 // ---------- Courier applications ----------
 
-// Render the pending Courier applications returned by the Staff API.
+function staffAppendCourierAccessCells(row, courier) {
+    const statusCell = document.createElement('td');
+    statusCell.appendChild(staffStatusBadge(courier.approved_status));
+    row.appendChild(statusCell);
+
+    const decisionCell = document.createElement('td');
+    if (courier.approved_status === 'pending') {
+        decisionCell.appendChild(staffDecisionButton('approve', courier.user_id));
+        decisionCell.appendChild(staffDecisionButton('reject', courier.user_id));
+    } else if (courier.approved_status === 'approved') {
+        const suspendButton = staffActionButton(
+            'reject',
+            courier.user_id,
+            'Suspend access',
+            'btn btn-sm btn-danger'
+        );
+        if (Number(courier.has_active_route) === 1) {
+            suspendButton.disabled = true;
+            suspendButton.title = 'Finish the active route before suspending access.';
+        }
+        decisionCell.appendChild(suspendButton);
+        if (Number(courier.has_active_route) === 1) {
+            const note = document.createElement('small');
+            note.className = 'd-block text-danger mt-1';
+            note.textContent = 'Cannot suspend while a route is active.';
+            decisionCell.appendChild(note);
+        }
+    } else if (courier.approved_status === 'rejected') {
+        decisionCell.appendChild(staffActionButton(
+            'review',
+            courier.user_id,
+            'Return to review',
+            'btn btn-sm btn-outline-primary'
+        ));
+    }
+    row.appendChild(decisionCell);
+}
+
+// Render Courier applications and decided Courier accounts returned by the Staff API.
 function staffRenderCourierApplications() {
     const body = document.getElementById('courierApplicationsBody');
     if (!body) {
@@ -120,7 +168,7 @@ function staffRenderCourierApplications() {
     body.replaceChildren();
 
     if (staffCourierApplications.length === 0) {
-        staffEmptyRow(body, 'No courier applications awaiting review.', 6);
+        staffEmptyRow(body, 'No Courier accounts found.', 6);
         return;
     }
 
@@ -131,7 +179,7 @@ function staffRenderCourierApplications() {
         row.appendChild(staffCell(user.email));
         row.appendChild(staffCell(staffMaskNif(user.nif)));
         row.appendChild(staffCell(staffFormatDate(user.created_at.slice(0, 10))));
-        staffAppendDecisionCells(row, 'pending', user.user_id);
+        staffAppendCourierAccessCells(row, user);
         body.appendChild(row);
     });
 }
@@ -140,52 +188,63 @@ async function staffRefreshCourierApplications() {
     const body = document.getElementById('courierApplicationsBody');
     try {
         const result = await cmsAuthRequest('api/staff/courier-applications.php', 'GET');
-        if (!Array.isArray(result.applications) || result.applications.some(application =>
-            !application ||
-            !Number.isSafeInteger(Number(application.user_id)) ||
-            typeof application.name !== 'string' ||
-            typeof application.email !== 'string' ||
-            (application.nif !== null && typeof application.nif !== 'string') ||
-            typeof application.created_at !== 'string'
+        if (!Array.isArray(result.couriers) || result.couriers.some(courier =>
+            !courier ||
+            !Number.isSafeInteger(Number(courier.user_id)) ||
+            typeof courier.name !== 'string' ||
+            typeof courier.email !== 'string' ||
+            (courier.nif !== null && typeof courier.nif !== 'string') ||
+            typeof courier.created_at !== 'string' ||
+            !['pending', 'approved', 'rejected'].includes(courier.approved_status)
         )) {
-            throw new Error('The server returned an invalid Courier application list.');
+            throw new Error('The server returned an invalid Courier account list.');
         }
 
-        staffCourierApplications = result.applications.map(application => ({
-            ...application,
-            user_id: Number(application.user_id)
+        staffCourierApplications = result.couriers.map(courier => ({
+            ...courier,
+            user_id: Number(courier.user_id)
         }));
         staffRenderCourierApplications();
         const pendingCount = document.getElementById('kpiPendingCouriers');
-        if (pendingCount) pendingCount.textContent = String(staffCourierApplications.length);
+        if (pendingCount) {
+            pendingCount.textContent = String(staffCourierApplications.filter(
+                courier => courier.approved_status === 'pending'
+            ).length);
+        }
         if (document.getElementById('dashboardAlertsList')) staffRenderDashboard();
     } catch (error) {
-        console.error('Could not load Courier applications.', error);
+        console.error('Could not load Courier accounts.', error);
         if (body) {
             body.replaceChildren();
-            staffEmptyRow(body, 'Could not load Courier applications.', 6);
+            staffEmptyRow(body, 'Could not load Courier accounts.', 6);
         }
         const pendingCount = document.getElementById('kpiPendingCouriers');
         if (pendingCount) pendingCount.textContent = '—';
-        cmsToast(error.message || 'Could not load Courier applications.');
+        cmsToast(error.message || 'Could not load Courier accounts.');
     }
 }
 
-// Handle a click on Approve or Reject for one pending courier.
-// Reject first asks for a mandatory reason in the modal.
+// Route Courier approval, suspension and re-review actions to the Staff API.
 function staffDecideCourier(userId, action) {
     const user = staffCourierApplications.find(item => item.user_id === userId);
     if (!user) {
         return;
     }
-    if (action === 'reject') {
+    if (action === 'reject' &&
+        ['pending', 'approved'].includes(user.approved_status)) {
         staffOpenRejectModal('courier', userId, 'Courier: ' + user.name + ' (' + user.email + ')');
         return;
     }
-    void staffApplyCourierDecision(userId, 'approved', '');
+    if (action === 'approve' && user.approved_status === 'pending') {
+        void staffApplyCourierDecision(userId, 'approved', '');
+    } else if (action === 'review' && user.approved_status === 'rejected') {
+        void staffApplyCourierDecision(userId, 'pending', '');
+    }
 }
 
 async function staffApplyCourierDecision(userId, status, comment) {
+    const user = staffCourierApplications.find(item => item.user_id === userId);
+    const previousStatus = user?.approved_status;
     const body = document.getElementById('courierApplicationsBody');
     const row = body?.querySelector('tr[data-courier-id="' + userId + '"]');
     row?.querySelectorAll('button[data-action]').forEach(button => {
@@ -193,14 +252,18 @@ async function staffApplyCourierDecision(userId, status, comment) {
     });
 
     try {
-        await cmsAuthRequest('api/staff/courier-applications.php', 'PUT', {
+        const result = await cmsAuthRequest('api/staff/courier-applications.php', 'PUT', {
             user_id: userId,
             decision: status,
             review_comment: comment
         });
+        if (user) {
+            user.approved_status = result.approved_status;
+            user.review_comment = comment;
+        }
     } catch (error) {
-        console.error('Could not update the Courier application.', error);
-        cmsToast(error.message || 'Could not update the Courier application.');
+        console.error('Could not update Courier access.', error);
+        cmsToast(error.message || 'Could not update Courier access.');
         row?.querySelectorAll('button[data-action]').forEach(button => {
             button.disabled = false;
         });
@@ -208,13 +271,20 @@ async function staffApplyCourierDecision(userId, status, comment) {
     }
 
     const user = staffCourierApplications.find(item => item.user_id === userId);
-    staffCourierApplications = staffCourierApplications.filter(item => item.user_id !== userId);
     staffRenderCourierApplications();
     const pendingCount = document.getElementById('kpiPendingCouriers');
-    if (pendingCount) pendingCount.textContent = String(staffCourierApplications.length);
+    if (pendingCount) {
+        pendingCount.textContent = String(staffCourierApplications.filter(
+            courier => courier.approved_status === 'pending'
+        ).length);
+    }
     if (document.getElementById('dashboardAlertsList')) staffRenderDashboard();
-    cmsToast((user?.name || 'Courier') +
-        (status === 'approved' ? ' approved as Courier.' : ' rejected as Courier.'));
+    const actionMessage = status === 'approved'
+        ? ' approved as Courier.'
+        : status === 'rejected'
+            ? (previousStatus === 'approved' ? ' access suspended.' : ' application rejected.')
+            : ' returned for review.';
+    cmsToast((user?.name || 'Courier') + actionMessage);
     return true;
 }
 
@@ -441,7 +511,7 @@ function staffRenderVehicleReviews() {
     body.replaceChildren();
 
     if (staffVehicleApplications.length === 0) {
-        staffEmptyRow(body, 'No vehicles awaiting review or revalidation.', 8);
+        staffEmptyRow(body, 'No registered vehicles found.', 8);
         return;
     }
 
@@ -458,9 +528,58 @@ function staffRenderVehicleReviews() {
             ? 'revalidation'
             : vehicle.approval_status;
         const blockReason = staffVehicleApprovalBlock(vehicle);
-        staffAppendDecisionCells(row, displayStatus, vehicle.vehicle_id, blockReason);
+        staffAppendVehicleAccessCells(row, vehicle, displayStatus, blockReason);
         body.appendChild(row);
     });
+}
+
+function staffAppendVehicleAccessCells(row, vehicle, displayStatus, blockReason) {
+    const statusCell = document.createElement('td');
+    statusCell.appendChild(staffStatusBadge(displayStatus));
+    row.appendChild(statusCell);
+
+    const decisionCell = document.createElement('td');
+    if (vehicle.approval_status === 'pending') {
+        const approveButton = staffDecisionButton('approve', vehicle.vehicle_id);
+        if (blockReason) {
+            approveButton.disabled = true;
+            approveButton.title = blockReason;
+        }
+        decisionCell.appendChild(approveButton);
+        decisionCell.appendChild(staffDecisionButton('reject', vehicle.vehicle_id));
+        if (blockReason) {
+            const note = document.createElement('small');
+            note.className = 'd-block text-danger mt-1';
+            note.textContent = blockReason;
+            decisionCell.appendChild(note);
+        }
+    } else if (vehicle.approval_status === 'approved') {
+        const suspendButton = staffActionButton(
+            'reject',
+            vehicle.vehicle_id,
+            'Suspend',
+            'btn btn-sm btn-danger'
+        );
+        if (Number(vehicle.has_active_route) === 1) {
+            suspendButton.disabled = true;
+            suspendButton.title = 'Finish the active route before suspending this vehicle.';
+        }
+        decisionCell.appendChild(suspendButton);
+        if (Number(vehicle.has_active_route) === 1) {
+            const note = document.createElement('small');
+            note.className = 'd-block text-danger mt-1';
+            note.textContent = 'Cannot suspend while this vehicle is on an active route.';
+            decisionCell.appendChild(note);
+        }
+    } else if (vehicle.approval_status === 'rejected') {
+        decisionCell.appendChild(staffActionButton(
+            'review',
+            vehicle.vehicle_id,
+            'Return to review',
+            'btn btn-sm btn-outline-primary'
+        ));
+    }
+    row.appendChild(decisionCell);
 }
 
 function staffRenderDecisionHistory() {
@@ -501,7 +620,7 @@ async function staffRefreshVehicleApplications() {
             throw new Error('The server returned invalid vehicle review data.');
         }
         staffVehicles = result.vehicles;
-        staffVehicleApplications = result.applications;
+        staffVehicleApplications = result.vehicles;
         staffVehicleDecisionHistory = result.history;
         staffRenderVehicleReviews();
         staffRenderDecisionHistory();
@@ -525,10 +644,11 @@ async function staffRefreshVehicleApplications() {
 
 function staffDecideVehicle(vehicleId, action) {
     const vehicle = staffVehicleApplications.find(item =>
-        Number(item.vehicle_id) === vehicleId && item.approval_status === 'pending'
+        Number(item.vehicle_id) === vehicleId
     );
     if (!vehicle) return;
-    if (action === 'reject') {
+    if (action === 'reject' &&
+        ['pending', 'approved'].includes(vehicle.approval_status)) {
         staffOpenRejectModal(
             'vehicle',
             vehicleId,
@@ -536,10 +656,18 @@ function staffDecideVehicle(vehicleId, action) {
         );
         return;
     }
-    void staffApplyVehicleDecision(vehicleId, 'approved', '');
+    if (action === 'approve' && vehicle.approval_status === 'pending') {
+        void staffApplyVehicleDecision(vehicleId, 'approved', '');
+    } else if (action === 'review' && vehicle.approval_status === 'rejected') {
+        void staffApplyVehicleDecision(vehicleId, 'pending', '');
+    }
 }
 
 async function staffApplyVehicleDecision(vehicleId, decision, comment) {
+    const vehicle = staffVehicleApplications.find(item =>
+        Number(item.vehicle_id) === vehicleId
+    );
+    const previousStatus = vehicle?.approval_status;
     const row = document.querySelector(
         '#vehicleReviewsBody tr[data-vehicle-id="' + vehicleId + '"]'
     );
@@ -557,7 +685,11 @@ async function staffApplyVehicleDecision(vehicleId, decision, comment) {
             ? 'Decision saved, but the vehicle list could not be refreshed.'
             : decision === 'approved'
                 ? 'Vehicle approved.'
-                : 'Vehicle rejected.');
+                : decision === 'pending'
+                    ? 'Vehicle returned for review.'
+                    : previousStatus === 'approved'
+                        ? 'Vehicle suspended.'
+                        : 'Vehicle rejected.');
         return true;
     } catch (error) {
         console.error('Could not save the vehicle decision.', error);
@@ -640,7 +772,7 @@ const staffSeverityOrder = { danger: 0, warning: 1, success: 2 };
 function staffBuildNotifications() {
     const notifications = [];
 
-    staffVehicles.forEach(vehicle => {
+    staffVehicles.filter(vehicle => vehicle.approval_status !== 'rejected').forEach(vehicle => {
         const vehicleLabel = vehicle.license_plate + ' - ' + vehicle.model;
         const documents = [
             {
@@ -792,14 +924,16 @@ function staffRenderDashboard() {
         return;
     }
 
-    const pendingCouriers = staffCourierApplications.length;
+    const pendingCouriers = staffCourierApplications.filter(courier =>
+        courier.approved_status === 'pending'
+    ).length;
     const pendingVehicles = staffVehicleApplications.filter(vehicle =>
         vehicle.approval_status === 'pending'
     ).length;
 
     // Count expired, missing or invalid documents reported by the backend.
     let invalidDocuments = 0;
-    staffVehicles.forEach(vehicle => {
+    staffVehicles.filter(vehicle => vehicle.approval_status !== 'rejected').forEach(vehicle => {
         [vehicle.insurance_document_status, vehicle.inspection_document_status].forEach(status => {
             if (['expired', 'missing', 'invalid'].includes(status)) {
                 invalidDocuments++;

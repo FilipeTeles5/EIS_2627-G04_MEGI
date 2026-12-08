@@ -22,14 +22,19 @@ final class StaffVehicleReviewRepository
                     vehicle.type_id, vehicle_type.type_name,
                     vehicle.insurance_expiry_date, vehicle.inspection_expiry_date,
                     vehicle.insurance_expiry_doc, vehicle.inspection_expiry_doc,
-                    vehicle.approval_status, vehicle.documents_updated_at, vehicle.created_at
+                    vehicle.approval_status, vehicle.documents_updated_at, vehicle.created_at,
+                    EXISTS(
+                        SELECT 1
+                        FROM routes AS active_route
+                        WHERE active_route.vehicle_id = vehicle.vehicle_id
+                          AND active_route.status = \'active\'
+                    ) AS has_active_route
              FROM vehicles AS vehicle
              INNER JOIN users AS courier ON courier.user_id = vehicle.courier_id
              INNER JOIN vehicle_types AS vehicle_type ON vehicle_type.type_id = vehicle.type_id
-             WHERE vehicle.approval_status <> :rejected_status
              ORDER BY vehicle.created_at DESC, vehicle.vehicle_id DESC'
         );
-        $statement->execute(['rejected_status' => 'rejected']);
+        $statement->execute();
         return $statement->fetchAll();
     }
 
@@ -49,28 +54,46 @@ final class StaffVehicleReviewRepository
 
     public function getVehicleForDecision(int $vehicleId): array|false
     {
-        $statement = $this->pdo->prepare(
-            'SELECT vehicle_id, approval_status, insurance_expiry_date,
-                    inspection_expiry_date, insurance_expiry_doc, inspection_expiry_doc
-             FROM vehicles
-             WHERE vehicle_id = :vehicle_id
-             FOR UPDATE'
-        );
+        $sql = 'SELECT vehicle_id, approval_status, insurance_expiry_date,
+                       inspection_expiry_date, insurance_expiry_doc, inspection_expiry_doc
+                FROM vehicles
+                WHERE vehicle_id = :vehicle_id';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
         $statement->execute(['vehicle_id' => $vehicleId]);
         return $statement->fetch();
     }
 
-    public function applyDecision(int $vehicleId, string $decision): bool
+    public function hasActiveRoute(int $vehicleId): bool
+    {
+        $sql = 'SELECT route_id
+                FROM routes
+                WHERE vehicle_id = :vehicle_id AND status = :status
+                LIMIT 1';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute([
+            'vehicle_id' => $vehicleId,
+            'status' => 'active',
+        ]);
+        return $statement->fetchColumn() !== false;
+    }
+
+    public function applyDecision(int $vehicleId, string $from, string $decision): bool
     {
         $statement = $this->pdo->prepare(
             'UPDATE vehicles
              SET approval_status = :decision
-             WHERE vehicle_id = :vehicle_id AND approval_status = :pending_status'
+             WHERE vehicle_id = :vehicle_id AND approval_status = :current_status'
         );
         $statement->execute([
             'decision' => $decision,
             'vehicle_id' => $vehicleId,
-            'pending_status' => 'pending',
+            'current_status' => $from,
         ]);
         return $statement->rowCount() === 1;
     }

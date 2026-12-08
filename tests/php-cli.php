@@ -5,8 +5,12 @@ require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierProximityRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/RtoRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/PaymentRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/StaffCourierAccessRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/StaffVehicleReviewRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__) . '/src/BLL/RtoService.php';
+require_once dirname(__DIR__) . '/src/BLL/StaffCourierAccessService.php';
+require_once dirname(__DIR__) . '/src/BLL/StaffVehicleReviewService.php';
 require_once dirname(__DIR__) . '/src/Services/OsrmRouteDistance.php';
 require_once dirname(__DIR__) . '/src/Services/PriceCalculator.php';
 require_once dirname(__DIR__) . '/src/Services/PricingService.php';
@@ -1281,6 +1285,142 @@ $test('payment return uses the persisted status and only the first confirmation 
     ) {
         throw new RuntimeException('A stale gateway response overrode or misreported the persisted payment status.');
     }
+});
+$test('Staff Courier access transitions are controlled and active routes block suspension', static function () use (
+    $assertThrows
+): void {
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec(
+        'CREATE TABLE users (
+            user_id INTEGER PRIMARY KEY,
+            role TEXT NOT NULL,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL,
+            nif TEXT NULL,
+            approved_status TEXT NOT NULL,
+            review_comment TEXT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE routes (
+            route_id INTEGER PRIMARY KEY,
+            courier_id INTEGER NOT NULL,
+            status TEXT NOT NULL
+        );
+        INSERT INTO users VALUES
+            (1, "courier", "Pending", "pending@example.test", NULL, "pending", NULL, "2026-01-01"),
+            (2, "courier", "Approved", "approved@example.test", NULL, "approved", NULL, "2026-01-02"),
+            (3, "courier", "Rejected", "rejected@example.test", NULL, "rejected", NULL, "2026-01-03");
+        INSERT INTO routes VALUES (10, 2, "active")'
+    );
+    $service = new \Movio\BLL\StaffCourierAccessService(
+        new \Movio\DAL\StaffCourierAccessRepository($pdo)
+    );
+
+    $accounts = $service->getCourierAccounts()['couriers'];
+    if (count($accounts) !== 3 || (int) $accounts[1]['has_active_route'] !== 1) {
+        throw new RuntimeException('The Staff view did not include all Courier statuses and route activity.');
+    }
+
+    $pdo->beginTransaction();
+    $service->changeAccess(1, 'approved', '');
+    $pdo->commit();
+    $assertThrows(DomainException::class, static function () use ($pdo, $service): void {
+        $pdo->beginTransaction();
+        try {
+            $service->changeAccess(2, 'rejected', 'Suspended after staff review.');
+            $pdo->commit();
+        } catch (Throwable $exception) {
+            $pdo->rollBack();
+            throw $exception;
+        }
+    });
+
+    $pdo->exec('UPDATE routes SET status = "completed" WHERE route_id = 10');
+    $pdo->beginTransaction();
+    $service->changeAccess(2, 'rejected', 'Suspended after staff review.');
+    $pdo->commit();
+    $pdo->beginTransaction();
+    $service->changeAccess(2, 'pending', '');
+    $pdo->commit();
+
+    $status = $pdo->query('SELECT approved_status FROM users WHERE user_id = 2')->fetchColumn();
+    if ($status !== 'pending') {
+        throw new RuntimeException('A rejected Courier was not returned to pending review.');
+    }
+    $assertThrows(DomainException::class, static function () use ($service): void {
+        $service->changeAccess(3, 'approved', '');
+    });
+});
+$test('Staff vehicle management blocks active-route changes and requires re-review after rejection', static function () use (
+    $assertThrows
+): void {
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec(
+        'CREATE TABLE users (
+            user_id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL
+        );
+        CREATE TABLE vehicles (
+            vehicle_id INTEGER PRIMARY KEY,
+            courier_id INTEGER NOT NULL,
+            type_id INTEGER NOT NULL,
+            approval_status TEXT NOT NULL,
+            insurance_expiry_date TEXT NULL,
+            inspection_expiry_date TEXT NULL,
+            insurance_expiry_doc TEXT NULL,
+            inspection_expiry_doc TEXT NULL
+        );
+        CREATE TABLE routes (
+            route_id INTEGER PRIMARY KEY,
+            vehicle_id INTEGER NOT NULL,
+            status TEXT NOT NULL
+        );
+        CREATE TABLE vehicle_audit (
+            audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            vehicle_id INTEGER NOT NULL,
+            staff_id INTEGER NOT NULL,
+            decision TEXT NOT NULL,
+            comments TEXT NOT NULL,
+            audit_date TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        );
+        INSERT INTO users VALUES (1, "Courier", "courier@example.test");
+        INSERT INTO vehicles VALUES (7, 1, 1, "approved", NULL, NULL, NULL, NULL);
+        INSERT INTO routes VALUES (11, 7, "active")'
+    );
+    $service = new \Movio\BLL\StaffVehicleReviewService(
+        new \Movio\DAL\StaffVehicleReviewRepository($pdo),
+        new \Movio\Services\VehicleDocumentStorage()
+    );
+
+    $assertThrows(DomainException::class, static function () use ($pdo, $service): void {
+        $pdo->beginTransaction();
+        try {
+            $service->decide(99, 7, 'rejected', 'Vehicle suspended after review.');
+            $pdo->commit();
+        } catch (Throwable $exception) {
+            $pdo->rollBack();
+            throw $exception;
+        }
+    });
+    $pdo->exec('UPDATE routes SET status = "completed" WHERE route_id = 11');
+    $pdo->beginTransaction();
+    $service->decide(99, 7, 'rejected', 'Vehicle suspended after review.');
+    $pdo->commit();
+    $pdo->beginTransaction();
+    $service->decide(99, 7, 'pending', '');
+    $pdo->commit();
+
+    $status = $pdo->query('SELECT approval_status FROM vehicles WHERE vehicle_id = 7')->fetchColumn();
+    $auditCount = (int) $pdo->query('SELECT COUNT(*) FROM vehicle_audit')->fetchColumn();
+    if ($status !== 'pending' || $auditCount !== 1) {
+        throw new RuntimeException('Vehicle re-review status or decision audit was not saved correctly.');
+    }
+    $assertThrows(DomainException::class, static function () use ($service): void {
+        $service->decide(99, 7, 'approved', '');
+    });
 });
 $loadPdo = new PDO('sqlite::memory:');
 $loadPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);

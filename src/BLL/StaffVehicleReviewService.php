@@ -46,7 +46,7 @@ final class StaffVehicleReviewService
                 in_array($vehicle['insurance_document_status'], ['valid', 'expiring'], true) &&
                 in_array($vehicle['inspection_document_status'], ['valid', 'expiring'], true);
             $vehicle['needs_review'] = $vehicle['approval_status'] === 'pending' ||
-                !$vehicle['documents_eligible'];
+                ($vehicle['approval_status'] === 'approved' && !$vehicle['documents_eligible']);
 
             unset($vehicle['insurance_expiry_doc'], $vehicle['inspection_expiry_doc']);
         }
@@ -67,19 +67,20 @@ final class StaffVehicleReviewService
         if ($vehicleId < 1) {
             throw new InvalidArgumentException('A valid vehicle ID is required.');
         }
-        if (!is_string($decision) || !in_array($decision, ['approved', 'rejected'], true)) {
-            throw new InvalidArgumentException('Decision must be approved or rejected.');
+        if (!is_string($decision) || !in_array($decision, ['pending', 'approved', 'rejected'], true)) {
+            throw new InvalidArgumentException('Decision must be pending, approved or rejected.');
         }
         if (!is_string($comment)) {
             throw new InvalidArgumentException('Review comment must be text.');
         }
         $comment = trim($comment);
-        if ($decision === 'rejected' &&
-            preg_match('/^.{10,2000}$/us', $comment) !== 1) {
+        if ($decision === 'rejected' && preg_match('/^.{10,2000}$/us', $comment) !== 1) {
             throw new InvalidArgumentException('A rejection reason of 10 to 2000 characters is required.');
         }
         if ($decision === 'approved' && $comment === '') {
             $comment = 'Insurance and inspection documents checked and valid.';
+        } elseif ($decision === 'pending' && $comment === '') {
+            $comment = 'Vehicle returned for Staff review.';
         }
         if (strlen($comment) > 2000) {
             throw new InvalidArgumentException('Review comment must not exceed 2000 bytes.');
@@ -89,8 +90,17 @@ final class StaffVehicleReviewService
         if ($vehicle === false) {
             throw new \OutOfBoundsException('Vehicle application was not found.');
         }
-        if ($vehicle['approval_status'] !== 'pending') {
-            throw new DomainException('Only a pending vehicle application can be reviewed.');
+        $currentStatus = $vehicle['approval_status'];
+        $allowedTransitions = [
+            'pending' => ['approved', 'rejected'],
+            'approved' => ['rejected'],
+            'rejected' => ['pending'],
+        ];
+        if (!in_array($decision, $allowedTransitions[$currentStatus] ?? [], true)) {
+            throw new DomainException('This vehicle cannot make that status transition.');
+        }
+        if ($this->repository->hasActiveRoute($vehicleId)) {
+            throw new DomainException('Vehicle status cannot be changed while it is on an active route.');
         }
         if ($decision === 'approved' &&
             (!$this->documentStorage->isDocumentEligible(
@@ -110,11 +120,13 @@ final class StaffVehicleReviewService
             ))) {
             throw new DomainException('Valid, unexpired insurance and inspection documents are required for approval.');
         }
-        if (!$this->repository->applyDecision($vehicleId, $decision)) {
+        if (!$this->repository->applyDecision($vehicleId, $currentStatus, $decision)) {
             throw new RuntimeException('The vehicle application changed before the decision could be saved.');
         }
 
-        $this->repository->addAudit($vehicleId, $staffId, $decision, $comment);
+        if ($decision !== 'pending') {
+            $this->repository->addAudit($vehicleId, $staffId, $decision, $comment);
+        }
         return ['vehicle_id' => $vehicleId, 'approval_status' => $decision];
     }
 

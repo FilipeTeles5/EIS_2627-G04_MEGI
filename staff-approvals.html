@@ -5,7 +5,7 @@
     <title>Courier and vehicle reviews | Movio</title>
     <meta content="width=device-width, initial-scale=1.0" name="viewport">
     <meta content="Movio, parcel delivery, delivery management, courier services" name="keywords">
-    <meta content="Review courier applications, vehicle documents and previous decisions in Movio." name="description">
+    <meta content="Review and manage Courier accounts, vehicle documents and previous decisions in Movio." name="description">
     <link rel="preconnect" href="https://fonts.gstatic.com">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@100;200;300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.10.0/css/all.min.css" rel="stylesheet">
@@ -36,7 +36,7 @@
 <section class="cms-page-hero">
   <div class="container">
     <h1>Courier and vehicle reviews</h1>
-    <p class="mb-0">Review Courier applications, declared driving licences and vehicle documents.</p>
+    <p class="mb-0">Manage Courier access, review declared driving licences and manage vehicle approvals.</p>
     
   </div>
 </section>
@@ -44,8 +44,8 @@
 <section class="container-fluid py-5">
   <div class="container">
     <div class="cms-panel p-4 mb-4">
-      <div class="cms-panel-title"><div><h4>Courier applications</h4><small>Pending registrations awaiting Staff review</small></div></div>
-      <!-- Courier applications awaiting staff review and approval decisions. -->
+      <div class="cms-panel-title"><div><h4>Courier accounts and applications</h4><small>Review applications, suspend access, or return rejected accounts for review</small></div></div>
+      <!-- Staff manages Courier account approval and suspension from this table. -->
       <div class="table-responsive"><table class="table cms-table"><thead><tr><th>Name</th><th>Email</th><th>NIF</th><th>Created</th><th>Status</th><th>Decision</th></tr></thead><tbody id="courierApplicationsBody">
       </tbody></table></div>
     </div>
@@ -57,8 +57,8 @@
     </div>
 
     <div class="cms-panel p-4 mb-4">
-      <div class="cms-panel-title"><div><h4>Vehicles awaiting review</h4><small>Check insurance and inspection documents before approval</small></div></div>
-      <!-- Vehicles awaiting document review and approval decisions. -->
+      <div class="cms-panel-title"><div><h4>Vehicle review and management</h4><small>Review documents, suspend approved vehicles, or return rejected vehicles for review</small></div></div>
+      <!-- Staff manages vehicle approval after validating required documents. -->
       <div class="table-responsive"><table class="table cms-table"><thead><tr><th>Courier</th><th>Vehicle</th><th>Type</th><th>Insurance document</th><th>Inspection document</th><th>Documents updated</th><th>Status</th><th>Decision</th></tr></thead><tbody id="vehicleReviewsBody">
       </tbody></table></div>
     </div>
@@ -104,13 +104,13 @@
 </footer>
 <a href="#" class="btn btn-lg btn-primary back-to-top"><i class="fa fa-angle-double-up"></i></a>
 
-<!-- Modal that asks Staff for a mandatory reason before rejecting a courier or a vehicle. -->
+<!-- Modal that asks Staff for a mandatory reason before rejecting or suspending an account or vehicle. -->
 <div class="modal fade" id="rejectReasonModal" tabindex="-1" role="dialog" aria-labelledby="rejectReasonModalTitle" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered" role="document">
     <div class="modal-content">
       <form id="rejectReasonForm" novalidate>
         <div class="modal-header">
-          <h5 class="modal-title" id="rejectReasonModalTitle">Reject application</h5>
+          <h5 class="modal-title" id="rejectReasonModalTitle">Record decision</h5>
           <button type="button" class="close" data-dismiss="modal" aria-label="Close">
             <span aria-hidden="true">&times;</span>
           </button>
@@ -118,14 +118,14 @@
         <div class="modal-body">
           <p class="mb-3" id="rejectReasonTarget"></p>
           <div class="form-group mb-0">
-            <label for="rejectReasonInput">Reason for rejection</label>
+            <label for="rejectReasonInput">Reason for rejection or suspension</label>
             <textarea id="rejectReasonInput" name="comment" class="form-control" rows="3" required minlength="10" placeholder="Explain what is missing or invalid"></textarea>
             <div class="invalid-feedback">Enter a reason with at least 10 characters.</div>
           </div>
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-outline-dark" data-dismiss="modal">Cancel</button>
-          <button type="submit" class="btn btn-danger">Confirm rejection</button>
+          <button type="submit" class="btn btn-danger">Confirm decision</button>
         </div>
       </form>
     </div>

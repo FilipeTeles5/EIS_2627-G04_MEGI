@@ -388,16 +388,16 @@ try {
         $pdo->rollBack();
     }
     movioRespond(409, ['error' => $exception->getMessage()]);
-} catch (RuntimeException $exception) {
-    if (isset($pdo) && $pdo->inTransaction()) {
-        $pdo->rollBack();
-    }
-    error_log($exception->getMessage());
-    movioRespond(409, ['error' => $exception->getMessage()]);
 } catch (PDOException $exception) {
     if (isset($pdo) && $pdo->inTransaction()) {
         $pdo->rollBack();
     }
     error_log($exception->getMessage());
     movioRespond(500, ['error' => 'Could not load Courier orders.']);
+} catch (RuntimeException $exception) {
+    if (isset($pdo) && $pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    error_log($exception->getMessage());
+    movioRespond(409, ['error' => $exception->getMessage()]);
 }
