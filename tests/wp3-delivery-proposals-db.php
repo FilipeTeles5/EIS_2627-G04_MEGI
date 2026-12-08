@@ -134,7 +134,7 @@ try {
         $insertProduct = $pdo->prepare(
             'INSERT INTO products
                 (order_id, description, category, weight_kg, volume_m3)
-             VALUES (:order_id, \'WP3 test parcel\', \'Test\', :weight_kg, 0.010)'
+             VALUES (:order_id, \'WP3 test parcel\', \'Other\', :weight_kg, 0.010)'
         );
         $createOrder->execute(['client_id' => $clientId]);
         $orderId = (int) $pdo->lastInsertId();

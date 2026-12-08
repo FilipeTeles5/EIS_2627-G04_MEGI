@@ -180,7 +180,7 @@ const cmsTrackingOrders = {
         destination: 'Not available in this preview',
         lastUpdate: 'Delivery confirmed',
         itemCount: '1 item',
-        items: [{name: 'Parcel', category: 'General', weight: 'Not provided', volume: 'Not provided'}],
+        items: [{name: 'Parcel', category: 'Other', weight: 'Not provided', volume: 'Not provided'}],
         timeline: [
             {title: 'Order placed', detail: 'Recorded', state: 'done'},
             {title: 'In progress', detail: 'Delivery route #R-81', state: 'done'},
@@ -198,7 +198,7 @@ const cmsTrackingOrders = {
         destination: 'Provided with the order',
         lastUpdate: 'Awaiting route assignment',
         itemCount: '1 item',
-        items: [{name: 'Parcel', category: 'General', weight: 'Not provided', volume: 'Not provided'}],
+        items: [{name: 'Parcel', category: 'Other', weight: 'Not provided', volume: 'Not provided'}],
         timeline: [
             {title: 'Order placed', detail: 'Order received', state: 'current'},
             {title: 'Courier assigned', detail: 'Waiting for assignment', state: ''},
@@ -225,31 +225,31 @@ function cmsDefaultDemoOrders() {
         {
             id:'1043', status:'initiated', routeId:'R-88', pickup:'Porto', destination:'Braga',
             attempt:0, created_at:'2026-10-06T09:00:00Z',
-            products:[{description:'Parcel', category:'General', weight_kg:83, volume_m3:1.366, created_at:'2026-10-03T14:25:00Z'}]
+            products:[{description:'Parcel', category:'Other', weight_kg:83, volume_m3:1.366, created_at:'2026-10-03T14:25:00Z'}]
         },
         {
             id:'1041', status:'completed', routeId:'R-86', pickup:'Braga', destination:'Porto',
             courier:'Ana Silva', vehicle:'Van · 22-CD-45', attempt:1,
             created_at:'2026-10-02T10:00:00Z', completedAt:'2026-10-03T12:00:00Z',
-            products:[{description:'Parcel', category:'General', weight_kg:1, volume_m3:0.01, created_at:'2026-10-02T10:00:00Z'}],
+            products:[{description:'Parcel', category:'Other', weight_kg:1, volume_m3:0.01, created_at:'2026-10-02T10:00:00Z'}],
             proofFile:'order-1041.jpg'
         },
         {
             id:'1040', status:'completed', routeId:'R-85', pickup:'Porto', destination:'Maia',
             courier:'João Costa', vehicle:'Van · 31-EF-77', attempt:1,
             created_at:'2026-09-30T08:00:00Z', completedAt:'2026-10-01T15:00:00Z',
-            products:[{description:'Parcel', category:'General', weight_kg:1, volume_m3:0.01, created_at:'2026-09-30T08:00:00Z'}]
+            products:[{description:'Parcel', category:'Other', weight_kg:1, volume_m3:0.01, created_at:'2026-09-30T08:00:00Z'}]
         },
         {
             id:'1031', status:'completed', routeId:'R-81', pickup:'Braga', destination:'Porto',
             attempt:1, created_at:'2026-09-27T10:00:00Z', completedAt:'2026-09-28T12:00:00Z',
-            products:[{description:'Parcel', category:'General', weight_kg:1, volume_m3:0.01, created_at:'2026-09-27T10:00:00Z'}],
+            products:[{description:'Parcel', category:'Other', weight_kg:1, volume_m3:0.01, created_at:'2026-09-27T10:00:00Z'}],
             proofFile:'order-1031.jpg'
         },
         {
             id:'1028', status:'pending', routeId:null, destination:'Not provided', pickup:'Not provided',
             attempt:0, created_at:'2026-10-04T09:00:00Z',
-            products:[{description:'Parcel', category:'General', weight_kg:1, volume_m3:0.01, created_at:'2026-10-04T09:00:00Z'}]
+            products:[{description:'Parcel', category:'Other', weight_kg:1, volume_m3:0.01, created_at:'2026-10-04T09:00:00Z'}]
         }
     ];
 }
@@ -1724,7 +1724,12 @@ function cmsAddProductRow() {
             <option>Electronics</option>
             <option>Food</option>
             <option>Furniture</option>
-            <option>Clothes</option>
+            <option>Clothing</option>
+            <option>Books</option>
+            <option>Documents</option>
+            <option>Home appliances</option>
+            <option>Home</option>
+            <option>Sports</option>
             <option>Other</option>
           </select>
           <div class="invalid-feedback">Enter an item category.</div>

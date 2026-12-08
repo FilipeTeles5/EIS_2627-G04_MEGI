@@ -549,7 +549,9 @@ On **Users and staff** (`admin-users.html`) the Admin can **Revoke access** or *
 The **Import / export data** panel on `admin.html` uses:
 
 - `GET api/admin/csv-export.php?type=users|staff|vehicles|orders` downloads a UTF-8 CSV. Password hashes and NIFs are never exported; text cells starting with `=`, `+`, `-` or `@` are prefixed with `'` to prevent CSV formula injection. Add `&template=1` to download an import template with one example row.
-- `POST api/admin/csv-import.php` (multipart fields `type` and `file`, `.csv`, up to 1 MB / 1000 rows, comma or semicolon separated). Every row is validated (required fields, unique username/email/licence plate in the database and in the file, roles, coordinates, positive numbers, dates `YYYY-MM-DD`, existing Courier/Client/vehicle type). If any row is invalid nothing is imported and all errors are returned with their line numbers; otherwise all rows are inserted in one transaction.
+- `POST api/admin/csv-import.php` (multipart fields `type` and `file`, `.csv`, up to 1 MB / 1000 rows, comma or semicolon separated). Every row is validated (required fields, unique username/email/licence plate in the database and in the file, roles, coordinates, product categories, positive numbers, dates `YYYY-MM-DD`, existing Courier/Client/vehicle type). If any row is invalid nothing is imported and all errors are returned with their line numbers; otherwise all rows are inserted in one transaction.
+
+For imported orders, `category` must exactly match one of these values: `Electronics`, `Food`, `Furniture`, `Clothing`, `Books`, `Documents`, `Home appliances`, `Home`, `Sports`, or `Other`. Keep the spelling and capitalization; use `Clothing` rather than `Clothes`, and `Other` rather than generic labels such as `General`. Invalid categories are reported against their CSV row and prevent the whole file from being imported. Download the orders template with `GET api/admin/csv-export.php?type=orders&template=1`.
 
 Import columns:
 

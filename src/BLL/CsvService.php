@@ -8,6 +8,9 @@ use DomainException;
 use InvalidArgumentException;
 use Movio\DAL\CsvRepository;
 use Movio\Services\CsvFormat;
+use Movio\Services\ProductCategory;
+
+require_once dirname(__DIR__) . '/Services/ProductCategory.php';
 
 // Business rules for CSV import/export (spec section 6): which columns each file has,
 // how every row is validated, and the rule "all rows are valid or nothing is imported".
@@ -235,8 +238,8 @@ final class CsvService
         if ($values['description'] === '' || mb_strlen($values['description']) > 255) {
             $errors[] = 'description is required (up to 255 characters).';
         }
-        if ($values['category'] === '' || mb_strlen($values['category']) > 80) {
-            $errors[] = 'category is required (up to 80 characters).';
+        if (!ProductCategory::isValid($values['category'])) {
+            $errors[] = 'category must be one of: ' . implode(', ', ProductCategory::VALUES) . '.';
         }
         $weight = $this->number($values['weight_kg'], 'weight_kg', 0.001, 5000, $errors);
         $volume = $this->number($values['volume_m3'], 'volume_m3', 0.001, 100, $errors);

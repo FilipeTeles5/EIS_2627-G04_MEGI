@@ -10,6 +10,7 @@ require_once dirname(__DIR__) . '/src/BLL/CourierOrderHistoryService.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorage.php';
 require_once dirname(__DIR__) . '/src/Services/VehicleDocumentStorage.php';
+require_once dirname(__DIR__) . '/src/Services/ProductCategory.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierRouteMapService.php';
 require_once dirname(__DIR__) . '/api/bootstrap.php';
 
@@ -509,6 +510,21 @@ $test('vehicle document references cannot escape private storage', static functi
 ): void {
     if ($vehicleDocumentStorage->inspectStoredDocument('../../outside.pdf') !== false) {
         throw new RuntimeException('An unsafe vehicle document reference was accepted.');
+    }
+});
+
+$test('product category validation accepts every database enum value', static function (): void {
+    foreach (\Movio\Services\ProductCategory::VALUES as $category) {
+        if (!\Movio\Services\ProductCategory::isValid($category)) {
+            throw new RuntimeException('A supported category was rejected: ' . $category);
+        }
+    }
+});
+$test('product category validation rejects legacy and unknown values', static function (): void {
+    foreach (['', 'Clothes', 'General', 'Test', 'test', 'electronics', 'Unknown'] as $category) {
+        if (\Movio\Services\ProductCategory::isValid($category)) {
+            throw new RuntimeException('An unsupported category was accepted: ' . $category);
+        }
     }
 });
 

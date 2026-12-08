@@ -3,11 +3,13 @@ declare(strict_types=1);
 
 use Movio\Services\OsrmRouteDistanceException;
 use Movio\Services\PricingService;
+use Movio\Services\ProductCategory;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__, 2) . '/src/Services/OsrmRouteDistance.php';
 require_once dirname(__DIR__, 2) . '/src/Services/PriceCalculator.php';
 require_once dirname(__DIR__, 2) . '/src/Services/PricingService.php';
+require_once dirname(__DIR__, 2) . '/src/Services/ProductCategory.php';
 
 // Recalculate the order price on the server and persist the order and products.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
@@ -46,8 +48,13 @@ try {
         $category = trim($categoryValue);
         $weightKg = movioReadNumber($product, 'weight_kg', 0.000001);
         $productVolumeM3 = movioReadNumber($product, 'volume_m3', 0.000001);
-        if ($description === '' || strlen($description) > 255 || $category === '' || strlen($category) > 80) {
-            throw new InvalidArgumentException('Each product needs a description and category within the allowed length.');
+        if ($description === '' || strlen($description) > 255) {
+            throw new InvalidArgumentException('Each product needs a description within the allowed length.');
+        }
+        if (!ProductCategory::isValid($category)) {
+            throw new InvalidArgumentException(
+                'Each product category must be one of: ' . implode(', ', ProductCategory::VALUES) . '.'
+            );
         }
 
         $normalizedProducts[] = [

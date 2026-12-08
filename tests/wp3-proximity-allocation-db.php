@@ -392,7 +392,7 @@ try {
         ]);
         $loadProduct = $pdo->prepare(
             'INSERT INTO products (order_id, description, category, weight_kg, volume_m3)
-             VALUES (:order_id, \'WP3 route capacity fixture\', \'test\', 44.000, 0.200)'
+             VALUES (:order_id, \'WP3 route capacity fixture\', \'Other\', 44.000, 0.200)'
         );
         $loadProduct->execute(['order_id' => $loadOrderId]);
         $afterCapacity = $service->findClosestCourier($orderId);
