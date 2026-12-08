@@ -54,10 +54,12 @@ final class StaffVehicleReviewRepository
 
     public function getVehicleForDecision(int $vehicleId): array|false
     {
-        $sql = 'SELECT vehicle_id, approval_status, insurance_expiry_date,
-                       inspection_expiry_date, insurance_expiry_doc, inspection_expiry_doc
-                FROM vehicles
-                WHERE vehicle_id = :vehicle_id';
+        $sql = 'SELECT vehicle.vehicle_id, vehicle.approval_status, vehicle.insurance_expiry_date,
+                       vehicle.inspection_expiry_date, vehicle.insurance_expiry_doc,
+                       vehicle.inspection_expiry_doc, vehicle_type.type_name
+                FROM vehicles AS vehicle
+                INNER JOIN vehicle_types AS vehicle_type ON vehicle_type.type_id = vehicle.type_id
+                WHERE vehicle.vehicle_id = :vehicle_id';
         if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
             $sql .= ' FOR UPDATE';
         }

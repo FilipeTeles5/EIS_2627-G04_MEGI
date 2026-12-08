@@ -77,8 +77,8 @@ final class CourierVehicleRepository
         float $maxVolumeM3,
         ?string $insuranceExpiryDate,
         ?string $inspectionExpiryDate,
-        string $insuranceDocument,
-        string $inspectionDocument
+        ?string $insuranceDocument,
+        ?string $inspectionDocument
     ): int {
         $statement = $this->pdo->prepare(
             'INSERT INTO vehicles
@@ -147,8 +147,8 @@ final class CourierVehicleRepository
         string $model,
         float $maxWeightKg,
         float $maxVolumeM3,
-        string $insuranceExpiryDate,
-        string $inspectionExpiryDate,
+        ?string $insuranceExpiryDate,
+        ?string $inspectionExpiryDate,
         ?string $insuranceDocument,
         ?string $inspectionDocument,
         bool $documentsChanged
@@ -201,11 +201,7 @@ final class CourierVehicleRepository
              INNER JOIN vehicle_types ON vehicle_types.type_id = vehicles.type_id
              WHERE vehicles.vehicle_id = :vehicle_id
                AND vehicles.courier_id = :courier_id
-               AND vehicles.approval_status = :approval_status
-               AND vehicles.insurance_expiry_date >= CURRENT_DATE
-               AND vehicles.inspection_expiry_date >= CURRENT_DATE
-               AND vehicles.insurance_expiry_doc IS NOT NULL
-               AND vehicles.inspection_expiry_doc IS NOT NULL'
+               AND vehicles.approval_status = :approval_status'
         );
         $statement->execute([
             'vehicle_id' => $vehicleId,
@@ -227,10 +223,6 @@ final class CourierVehicleRepository
              INNER JOIN vehicle_types ON vehicle_types.type_id = vehicles.type_id
              WHERE vehicles.courier_id = :courier_id
                AND vehicles.approval_status = :approval_status
-               AND vehicles.insurance_expiry_date >= CURRENT_DATE
-               AND vehicles.inspection_expiry_date >= CURRENT_DATE
-               AND vehicles.insurance_expiry_doc IS NOT NULL
-               AND vehicles.inspection_expiry_doc IS NOT NULL
              ORDER BY vehicles.vehicle_id'
         );
         $statement->execute([

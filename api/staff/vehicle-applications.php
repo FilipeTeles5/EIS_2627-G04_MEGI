@@ -9,6 +9,7 @@ use Movio\Services\VehicleDocumentStorage;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/StaffVehicleReviewRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/StaffVehicleReviewService.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/VehicleDocumentPolicy.php';
 require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
 
 $staffId = movioRequireRole('staff');

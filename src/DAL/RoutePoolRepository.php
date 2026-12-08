@@ -34,8 +34,7 @@ final class RoutePoolRepository
 
     public function getApprovedVehicle(int $courierId, int $vehicleId): array|false
     {
-        $statement = $this->pdo->prepare(
-            'SELECT vehicles.vehicle_id, vehicles.model, vehicles.license_plate,
+        $sql = 'SELECT vehicles.vehicle_id, vehicles.model, vehicles.license_plate,
                     vehicles.type_id, vehicle_types.type_name,
                     vehicle_types.max_weight_kg, vehicle_types.max_vol_m3,
                     vehicles.insurance_expiry_date, vehicles.inspection_expiry_date,
@@ -44,13 +43,11 @@ final class RoutePoolRepository
              INNER JOIN vehicle_types ON vehicle_types.type_id = vehicles.type_id
              WHERE vehicles.vehicle_id = :vehicle_id
                AND vehicles.courier_id = :courier_id
-               AND vehicles.approval_status = :approval_status
-               AND vehicles.insurance_expiry_date >= CURRENT_DATE
-               AND vehicles.inspection_expiry_date >= CURRENT_DATE
-               AND vehicles.insurance_expiry_doc IS NOT NULL
-               AND vehicles.inspection_expiry_doc IS NOT NULL
-             FOR UPDATE'
-        );
+               AND vehicles.approval_status = :approval_status';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
         $statement->execute([
             'vehicle_id' => $vehicleId,
             'courier_id' => $courierId,

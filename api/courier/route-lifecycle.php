@@ -18,6 +18,7 @@ require_once dirname(__DIR__, 2) . '/src/DAL/DrivingLicenceVehicleEligibilityRep
 require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteLifecycleService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/DrivingLicenceVehicleEligibilityService.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/VehicleDocumentPolicy.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteMapService.php';
 require_once dirname(__DIR__, 2) . '/src/Services/OsrmRouteDistance.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorageException.php';

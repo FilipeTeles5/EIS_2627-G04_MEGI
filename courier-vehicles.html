@@ -49,7 +49,7 @@
 <section class="cms-page-hero">
   <div class="container">
     <h1>My Vehicles</h1>
-    <p class="mb-0">Register a vehicle for deliveries, provide its documents and follow its approval status.</p>
+    <p class="mb-0">Register a vehicle for deliveries and follow its approval status. Motorized vehicles require insurance and inspection documents.</p>
     
   </div>
 </section>
@@ -81,12 +81,12 @@
         <div class="form-row">
           <div class="form-group col-md-3"><label>Max weight (kg)</label><input name="max_weight_kg" type="number" step="0.001" class="form-control" readonly><div class="invalid-feedback">Select a vehicle type.</div></div>
           <div class="form-group col-md-3"><label>Max volume (m³)</label><input name="max_vol_m3" type="number" step="0.001" class="form-control" readonly><div class="invalid-feedback">Select a vehicle type.</div></div>
-          <div class="form-group col-md-3"><label>Insurance expiry</label><input required name="insurance_expiry_date" type="date" class="form-control"><div class="invalid-feedback">Enter a date that is today or later.</div></div>
-          <div class="form-group col-md-3"><label>Inspection expiry</label><input required name="inspection_expiry_date" type="date" class="form-control"><div class="invalid-feedback">Enter a date that is today or later.</div></div>
-          <div class="form-group col-md-3"><label>Insurance document (PDF, JPEG or PNG; max 5 MB)</label><input required name="insurance_document" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="form-control-file"><div class="invalid-feedback">Upload the insurance document.</div></div>
-          <div class="form-group col-md-3"><label>Inspection document (PDF, JPEG or PNG; max 5 MB)</label><input required name="inspection_document" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="form-control-file"><div class="invalid-feedback">Upload the inspection document.</div></div>
+          <div class="form-group col-md-3" data-vehicle-document-field hidden><label>Insurance expiry</label><input required data-required-for-motorized name="insurance_expiry_date" type="date" class="form-control"><div class="invalid-feedback">Enter a date that is today or later.</div></div>
+          <div class="form-group col-md-3" data-vehicle-document-field hidden><label>Inspection expiry</label><input required data-required-for-motorized name="inspection_expiry_date" type="date" class="form-control"><div class="invalid-feedback">Enter a date that is today or later.</div></div>
+          <div class="form-group col-md-3" data-vehicle-document-field hidden><label>Insurance document (PDF, JPEG or PNG; max 5 MB)</label><input required data-required-for-motorized name="insurance_document" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="form-control-file"><div class="invalid-feedback">Upload the insurance document.</div></div>
+          <div class="form-group col-md-3" data-vehicle-document-field hidden><label>Inspection document (PDF, JPEG or PNG; max 5 MB)</label><input required data-required-for-motorized name="inspection_document" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="form-control-file"><div class="invalid-feedback">Upload the inspection document.</div></div>
         </div>
-        <p class="text-muted small mb-3">Both documents are required. The vehicle remains unavailable until Staff reviews the uploaded documents.</p>
+        <p class="text-muted small mb-3" data-vehicle-document-note>Select a vehicle type to see its document requirements.</p>
         <button class="btn btn-primary px-4 py-2" type="submit">Submit vehicle details</button>
       </form>
     </div>
@@ -106,15 +106,15 @@
           <div class="form-group col-md-4"><label for="vehicleEditTypeSelect">Vehicle type</label><select required name="type_id" id="vehicleEditTypeSelect" class="form-control" disabled><option value="">Loading vehicle types...</option></select></div>
           <div class="form-group col-md-3"><label>Max weight (kg)</label><input name="max_weight_kg" type="number" step="0.001" class="form-control" readonly></div>
           <div class="form-group col-md-3"><label>Max volume (m³)</label><input name="max_vol_m3" type="number" step="0.001" class="form-control" readonly></div>
-          <div class="form-group col-md-3"><label>Insurance expiry</label><input required name="insurance_expiry_date" type="date" class="form-control"><div class="invalid-feedback">Enter a date that is today or later.</div></div>
-          <div class="form-group col-md-3"><label>Inspection expiry</label><input required name="inspection_expiry_date" type="date" class="form-control"><div class="invalid-feedback">Enter a date that is today or later.</div></div>
+          <div class="form-group col-md-3" data-vehicle-document-field hidden><label>Insurance expiry</label><input required data-required-for-motorized name="insurance_expiry_date" type="date" class="form-control"><div class="invalid-feedback">Enter a date that is today or later.</div></div>
+          <div class="form-group col-md-3" data-vehicle-document-field hidden><label>Inspection expiry</label><input required data-required-for-motorized name="inspection_expiry_date" type="date" class="form-control"><div class="invalid-feedback">Enter a date that is today or later.</div></div>
         </div>
         <p id="vehicleEditLicenceEligibilityNotice" class="cms-alert cms-alert-info mb-3 d-none" role="status"></p>
         <div class="form-row">
-          <div class="form-group col-md-6"><label>Replace insurance document (PDF, JPEG or PNG; max 5 MB, optional)</label><input name="insurance_document" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="form-control-file"></div>
-          <div class="form-group col-md-6"><label>Replace inspection document (PDF, JPEG or PNG; max 5 MB, optional)</label><input name="inspection_document" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="form-control-file"></div>
+          <div class="form-group col-md-6" data-vehicle-document-field hidden><label>Replace insurance document (PDF, JPEG or PNG; max 5 MB, optional)</label><input name="insurance_document" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="form-control-file"></div>
+          <div class="form-group col-md-6" data-vehicle-document-field hidden><label>Replace inspection document (PDF, JPEG or PNG; max 5 MB, optional)</label><input name="inspection_document" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png" class="form-control-file"></div>
         </div>
-        <p class="text-muted small mb-3">Vehicle type determines the displayed weight and volume limits. Leave document fields empty to keep the current files. Any changed field or document returns the vehicle to Staff review.</p>
+        <p class="text-muted small mb-3" data-vehicle-document-note>Select a vehicle type to see its document requirements. Any changed field or document returns the vehicle to Staff review.</p>
         <button class="btn btn-primary px-4 py-2" type="submit">Save vehicle changes</button>
       </form>
     </div>

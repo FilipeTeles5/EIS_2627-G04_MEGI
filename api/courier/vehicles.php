@@ -5,6 +5,7 @@ require_once dirname(__DIR__) . '/bootstrap.php';
 
 use Movio\BLL\CourierVehicleService;
 use Movio\BLL\DrivingLicenceVehicleEligibilityService;
+use Movio\BLL\VehicleDocumentPolicy;
 use Movio\DAL\CourierVehicleRepository;
 use Movio\DAL\DrivingLicenceVehicleEligibilityRepository;
 use Movio\Services\VehicleDocumentStorage;
@@ -13,6 +14,7 @@ require_once dirname(__DIR__, 2) . '/src/DAL/CourierVehicleRepository.php';
 require_once dirname(__DIR__, 2) . '/src/DAL/DrivingLicenceVehicleEligibilityRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierVehicleService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/DrivingLicenceVehicleEligibilityService.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/VehicleDocumentPolicy.php';
 require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
 
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
@@ -167,7 +169,9 @@ try {
             ? (($result['changed'] ?? false)
                 ? 'Vehicle details updated and submitted for Staff review.'
                 : 'No vehicle changes were made.')
-            : 'Vehicle and documents submitted for Staff review.',
+            : (VehicleDocumentPolicy::requiresDocuments($result['type_name'])
+                ? 'Vehicle and documents submitted for Staff review.'
+                : 'Bike submitted for Staff review.'),
         'vehicle' => $result,
     ]);
 } catch (InvalidArgumentException $exception) {

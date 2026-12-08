@@ -2931,6 +2931,29 @@ function cmsInitCourierDashboard() {
     });
 }
 
+function cmsSetVehicleDocumentRequirements(form, typeName) {
+    const requiresDocuments = typeName !== '' && typeName !== 'Bike';
+    form.querySelectorAll('[data-vehicle-document-field]').forEach(field => {
+        field.hidden = !requiresDocuments;
+        field.classList.toggle('d-none', !requiresDocuments);
+    });
+    form.querySelectorAll('[data-required-for-motorized]').forEach(input => {
+        input.required = requiresDocuments;
+    });
+
+    const note = form.querySelector('[data-vehicle-document-note]');
+    if (note) {
+        note.textContent = !typeName
+            ? 'Select a vehicle type to see its document requirements.'
+            : requiresDocuments
+                ? 'Both documents are required. The vehicle remains unavailable until Staff reviews them.'
+                : 'Bikes do not require insurance or inspection documents.';
+        if (form.id === 'vehicleDocumentsForm') {
+            note.textContent += ' Any changed field or document returns the vehicle to Staff review.';
+        }
+    }
+}
+
 async function cmsLoadCourierVehiclesPage() {
     const form = document.getElementById('vehicleForm');
     const updateForm = document.getElementById('vehicleDocumentsForm');
@@ -2976,18 +2999,21 @@ async function cmsLoadCourierVehiclesPage() {
                         expiring: ['Expiring soon', 'cms-badge-warning'],
                         expired: ['Expired', 'cms-badge-danger'],
                         missing: ['Missing', 'cms-badge-danger'],
-                        invalid: ['Invalid file', 'cms-badge-danger']
+                        invalid: ['Invalid file', 'cms-badge-danger'],
+                        not_required: ['Not required', 'cms-badge-success']
                     };
                     const [label, badgeClass] = labels[documentStatus] || labels.invalid;
                     const badge = document.createElement('span');
                     badge.className = 'cms-badge ' + badgeClass;
                     badge.textContent = label;
                     cell.appendChild(badge);
-                    cell.appendChild(document.createElement('br'));
-                    const details = document.createElement('small');
-                    details.className = 'text-muted';
-                    details.textContent = formatDate(expiryDate);
-                    cell.appendChild(details);
+                    if (documentStatus !== 'not_required') {
+                        cell.appendChild(document.createElement('br'));
+                        const details = document.createElement('small');
+                        details.className = 'text-muted';
+                        details.textContent = formatDate(expiryDate);
+                        cell.appendChild(details);
+                    }
                     return cell;
                 };
                 [
@@ -3006,18 +3032,22 @@ async function cmsLoadCourierVehiclesPage() {
                     vehicle.insurance_expiry_date
                 ));
                 const insuranceFile = document.createElement('td');
-                insuranceFile.textContent = ['valid', 'expiring', 'expired'].includes(vehicle.insurance_document_status)
-                    ? 'Document on file'
-                    : 'Unavailable';
+                insuranceFile.textContent = vehicle.insurance_document_status === 'not_required'
+                    ? 'Not required'
+                    : ['valid', 'expiring', 'expired'].includes(vehicle.insurance_document_status)
+                        ? 'Document on file'
+                        : 'Unavailable';
                 row.appendChild(insuranceFile);
                 row.appendChild(appendDocumentCell(
                     vehicle.inspection_document_status,
                     vehicle.inspection_expiry_date
                 ));
                 const inspectionFile = document.createElement('td');
-                inspectionFile.textContent = ['valid', 'expiring', 'expired'].includes(vehicle.inspection_document_status)
-                    ? 'Document on file'
-                    : 'Unavailable';
+                inspectionFile.textContent = vehicle.inspection_document_status === 'not_required'
+                    ? 'Not required'
+                    : ['valid', 'expiring', 'expired'].includes(vehicle.inspection_document_status)
+                        ? 'Document on file'
+                        : 'Unavailable';
                 row.appendChild(inspectionFile);
                 const statusCell = document.createElement('td');
                 const badge = document.createElement('span');
@@ -3094,7 +3124,12 @@ async function cmsLoadCourierVehiclesPage() {
             const selected = typeSelect.options[typeSelect.selectedIndex];
             form.elements.max_weight_kg.value = selected?.dataset.maxWeight || '';
             form.elements.max_vol_m3.value = selected?.dataset.maxVolume || '';
+            cmsSetVehicleDocumentRequirements(
+                form,
+                selected?.value ? selected.textContent.trim() : ''
+            );
         };
+        cmsSetVehicleDocumentRequirements(form, '');
 
         if (updateForm) {
             const vehicleSelect = updateForm.elements.vehicle_id;
@@ -3104,7 +3139,12 @@ async function cmsLoadCourierVehiclesPage() {
                 const selected = editTypeSelect.options[editTypeSelect.selectedIndex];
                 updateForm.elements.max_weight_kg.value = selected?.dataset.maxWeight || '';
                 updateForm.elements.max_vol_m3.value = selected?.dataset.maxVolume || '';
+                cmsSetVehicleDocumentRequirements(
+                    updateForm,
+                    selected?.value ? selected.textContent.split(' (')[0].trim() : ''
+                );
             };
+            cmsSetVehicleDocumentRequirements(updateForm, '');
             vehicleSelect.replaceChildren();
             const updatePlaceholder = document.createElement('option');
             updatePlaceholder.value = '';
@@ -3198,12 +3238,13 @@ async function cmsSubmitCourierVehicle(event) {
             'model',
             'type_id',
             'insurance_expiry_date',
-            'inspection_expiry_date',
-            'insurance_document',
-            'inspection_document'
+            'inspection_expiry_date'
         ].forEach(name => {
-            const field = form.elements[name];
-            payload.append(name, field.type === 'file' ? field.files[0] : field.value.trim());
+            payload.append(name, form.elements[name].value.trim());
+        });
+        ['insurance_document', 'inspection_document'].forEach(name => {
+            const file = form.elements[name].files[0];
+            if (file) payload.append(name, file);
         });
         const result = await cmsAuthRequest('api/courier/vehicles.php', 'POST', payload);
         cmsToast(result.message || 'Vehicle submitted for review.');

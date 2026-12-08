@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierProximityRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/CourierVehicleRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/CourierRouteLifecycleRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/RtoRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/PaymentRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/StaffCourierAccessRepository.php';
@@ -11,6 +13,7 @@ require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__) . '/src/BLL/RtoService.php';
 require_once dirname(__DIR__) . '/src/BLL/StaffCourierAccessService.php';
 require_once dirname(__DIR__) . '/src/BLL/StaffVehicleReviewService.php';
+require_once dirname(__DIR__) . '/src/BLL/VehicleDocumentPolicy.php';
 require_once dirname(__DIR__) . '/src/Services/OsrmRouteDistance.php';
 require_once dirname(__DIR__) . '/src/Services/PriceCalculator.php';
 require_once dirname(__DIR__) . '/src/Services/PricingService.php';
@@ -19,6 +22,8 @@ require_once dirname(__DIR__) . '/src/BLL/DrivingLicenceDataValidator.php';
 require_once dirname(__DIR__) . '/src/BLL/AuthService.php';
 require_once dirname(__DIR__) . '/src/DAL/DrivingLicenceVehicleEligibilityRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/DrivingLicenceVehicleEligibilityService.php';
+require_once dirname(__DIR__) . '/src/BLL/CourierVehicleService.php';
+require_once dirname(__DIR__) . '/src/BLL/CourierRouteLifecycleService.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierDrivingLicenceRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierDrivingLicenceService.php';
 require_once dirname(__DIR__) . '/src/DAL/StaffDrivingLicenceReviewRepository.php';
@@ -436,6 +441,182 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
             $expired['vehicle_types']['Truck']['eligible']
         ) {
             throw new RuntimeException('An expired previously-approved licence remained eligible.');
+        }
+    });
+    $vehiclePolicyPdo = new PDO('sqlite::memory:', '', '', [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+    $vehiclePolicyPdo->exec(
+        'CREATE TABLE vehicle_types (
+            type_id INTEGER PRIMARY KEY,
+            type_name TEXT NOT NULL,
+            max_weight_kg REAL NOT NULL,
+            max_vol_m3 REAL NOT NULL
+        );
+        CREATE TABLE vehicles (
+            vehicle_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            courier_id INTEGER NOT NULL,
+            type_id INTEGER NOT NULL,
+            license_plate TEXT NOT NULL,
+            model TEXT NOT NULL,
+            max_weight_kg REAL NOT NULL,
+            max_vol_m3 REAL NOT NULL,
+            insurance_expiry_date TEXT NULL,
+            inspection_expiry_date TEXT NULL,
+            insurance_expiry_doc TEXT NULL,
+            inspection_expiry_doc TEXT NULL,
+            approval_status TEXT NOT NULL,
+            documents_updated_at TEXT NULL
+        );
+        INSERT INTO vehicle_types VALUES
+            (1, "Bike", 25, 0.2),
+            (2, "Moto", 30, 0.1)'
+    );
+    $vehiclePolicyStorage = new \Movio\Services\VehicleDocumentStorage();
+    $courierVehicleService = new \Movio\BLL\CourierVehicleService(
+        new \Movio\DAL\CourierVehicleRepository($vehiclePolicyPdo),
+        $eligibilityService,
+        $vehiclePolicyStorage
+    );
+    $test('Bike registration and route eligibility do not require insurance or inspection documents', static function () use (
+        $courierVehicleService,
+        $eligibilityService,
+        $vehiclePolicyPdo,
+        $vehiclePolicyStorage
+    ): void {
+        $registered = $courierVehicleService->registerVehicle(
+            1,
+            [
+                'license_plate' => 'AA-00-AA',
+                'model' => 'City Bike',
+                'type_id' => '1',
+            ],
+            []
+        );
+        if ($registered['insurance_expiry_date'] !== null ||
+            $registered['inspection_expiry_date'] !== null) {
+            throw new RuntimeException('Bike registration unexpectedly required or stored document dates.');
+        }
+
+        $vehiclePolicyPdo->exec(
+            'UPDATE vehicles SET approval_status = "approved" WHERE vehicle_id = ' .
+            (int) $registered['vehicle_id']
+        );
+        $vehicleData = $courierVehicleService->getVehicleData(1)['vehicles'][0];
+        if ($vehicleData['insurance_document_status'] !== 'not_required' ||
+            $vehicleData['inspection_document_status'] !== 'not_required' ||
+            !$vehicleData['documents_eligible']) {
+            throw new RuntimeException('Bike document status was not reported as not required.');
+        }
+        $bike = $courierVehicleService->getApprovedVehicle(1, (int) $registered['vehicle_id']);
+        if ($bike === false || !$courierVehicleService->hasValidDocuments($bike)) {
+            throw new RuntimeException('An approved Bike without vehicle documents was not eligible.');
+        }
+
+        $routePool = new \Movio\BLL\RoutePoolService(
+            new \Movio\DAL\RoutePoolRepository($vehiclePolicyPdo),
+            $eligibilityService,
+            $vehiclePolicyStorage
+        );
+        $routeVehicle = $routePool->requireApprovedVehicle(1, (int) $registered['vehicle_id']);
+        if ($routeVehicle['type_name'] !== 'Bike') {
+            throw new RuntimeException('The Bike was not available for route assignment.');
+        }
+
+        $motorizedVehicle = [
+            'type_name' => 'Moto',
+            'insurance_expiry_date' => (new DateTimeImmutable('+1 year'))->format('Y-m-d'),
+            'inspection_expiry_date' => (new DateTimeImmutable('+1 year'))->format('Y-m-d'),
+            'insurance_expiry_doc' => null,
+            'inspection_expiry_doc' => null,
+        ];
+        if ($courierVehicleService->hasValidDocuments($motorizedVehicle)) {
+            throw new RuntimeException('A motorized vehicle without documents was treated as eligible.');
+        }
+    });
+    $routeStartPdo = new PDO('sqlite::memory:', '', '', [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+    $routeStartPdo->exec(
+        'CREATE TABLE users (
+            user_id INTEGER PRIMARY KEY,
+            role TEXT NOT NULL,
+            approved_status TEXT NOT NULL
+        );
+        CREATE TABLE vehicle_types (
+            type_id INTEGER PRIMARY KEY,
+            type_name TEXT NOT NULL,
+            max_weight_kg REAL NOT NULL,
+            max_vol_m3 REAL NOT NULL
+        );
+        CREATE TABLE vehicles (
+            vehicle_id INTEGER PRIMARY KEY,
+            type_id INTEGER NOT NULL,
+            approval_status TEXT NOT NULL,
+            insurance_expiry_date TEXT NULL,
+            inspection_expiry_date TEXT NULL,
+            insurance_expiry_doc TEXT NULL,
+            inspection_expiry_doc TEXT NULL
+        );
+        CREATE TABLE routes (
+            route_id INTEGER PRIMARY KEY,
+            courier_id INTEGER NOT NULL,
+            vehicle_id INTEGER NOT NULL,
+            status TEXT NOT NULL
+        );
+        CREATE TABLE orders (
+            order_id INTEGER PRIMARY KEY,
+            route_id INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            completed_at TEXT NULL,
+            origin_lat REAL NULL,
+            origin_long REAL NULL,
+            dest_lat REAL NULL,
+            dest_long REAL NULL
+        );
+        INSERT INTO users VALUES
+            (1, "courier", "approved"),
+            (2, "courier", "approved");
+        INSERT INTO vehicle_types VALUES
+            (1, "Bike", 25, 0.2),
+            (2, "Moto", 30, 0.1);
+        INSERT INTO vehicles VALUES
+            (1, 1, "approved", NULL, NULL, NULL, NULL),
+            (2, 2, "approved", NULL, NULL, NULL, NULL);
+        INSERT INTO routes VALUES
+            (1, 1, 1, "planning"),
+            (2, 2, 2, "planning")'
+    );
+    $routeLifecycle = new \Movio\BLL\CourierRouteLifecycleService(
+        new \Movio\DAL\CourierRouteLifecycleRepository($routeStartPdo),
+        new \Movio\Services\EpodStorage(),
+        $eligibilityService,
+        $vehiclePolicyStorage
+    );
+    $test('Bike route start passes document checks while motorized routes still require documents', static function () use (
+        $routeLifecycle
+    ): void {
+        try {
+            $routeLifecycle->transition('start_route', 1, null, 1);
+            throw new RuntimeException('An empty Bike route unexpectedly started.');
+        } catch (DomainException $exception) {
+            if ($exception->getMessage() !== 'A route must contain at least one order before it can start.') {
+                throw new RuntimeException('Bike route start was blocked before reaching the order check: ' .
+                    $exception->getMessage());
+            }
+        }
+
+        try {
+            $routeLifecycle->transition('start_route', 2, null, 2);
+            throw new RuntimeException('A motorized route without documents unexpectedly passed validation.');
+        } catch (DomainException $exception) {
+            if ($exception->getMessage() !==
+                'The route vehicle needs valid, unexpired insurance and inspection documents.') {
+                throw new RuntimeException('The motorized route failed for an unexpected reason: ' .
+                    $exception->getMessage());
+            }
         }
     });
 
@@ -1352,7 +1533,7 @@ $test('Staff Courier access transitions are controlled and active routes block s
         $service->changeAccess(3, 'approved', '');
     });
 });
-$test('Staff vehicle management blocks active-route changes and requires re-review after rejection', static function () use (
+$test('Staff exempts Bikes from document review while protecting motorized vehicle approval and active routes', static function () use (
     $assertThrows
 ): void {
     $pdo = new PDO('sqlite::memory:');
@@ -1367,11 +1548,19 @@ $test('Staff vehicle management blocks active-route changes and requires re-revi
             vehicle_id INTEGER PRIMARY KEY,
             courier_id INTEGER NOT NULL,
             type_id INTEGER NOT NULL,
+            license_plate TEXT NOT NULL,
+            model TEXT NOT NULL,
             approval_status TEXT NOT NULL,
             insurance_expiry_date TEXT NULL,
             inspection_expiry_date TEXT NULL,
             insurance_expiry_doc TEXT NULL,
-            inspection_expiry_doc TEXT NULL
+            inspection_expiry_doc TEXT NULL,
+            documents_updated_at TEXT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE vehicle_types (
+            type_id INTEGER PRIMARY KEY,
+            type_name TEXT NOT NULL
         );
         CREATE TABLE routes (
             route_id INTEGER PRIMARY KEY,
@@ -1387,13 +1576,28 @@ $test('Staff vehicle management blocks active-route changes and requires re-revi
             audit_date TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         INSERT INTO users VALUES (1, "Courier", "courier@example.test");
-        INSERT INTO vehicles VALUES (7, 1, 1, "approved", NULL, NULL, NULL, NULL);
+        INSERT INTO vehicle_types VALUES (1, "Bike"), (2, "Moto");
+        INSERT INTO vehicles VALUES
+            (7, 1, 1, "AA-00-AA", "City Bike", "approved", NULL, NULL, NULL, NULL, NULL, "2026-01-01"),
+            (8, 1, 2, "BB-00-BB", "City Moto", "pending", NULL, NULL, NULL, NULL, NULL, "2026-01-02");
         INSERT INTO routes VALUES (11, 7, "active")'
     );
     $service = new \Movio\BLL\StaffVehicleReviewService(
         new \Movio\DAL\StaffVehicleReviewRepository($pdo),
         new \Movio\Services\VehicleDocumentStorage()
     );
+    $reviewData = $service->getReviewData();
+    $bikeReview = array_values(array_filter(
+        $reviewData['vehicles'],
+        static fn(array $vehicle): bool => (int) $vehicle['vehicle_id'] === 7
+    ))[0] ?? null;
+    if ($bikeReview === null ||
+        $bikeReview['insurance_document_status'] !== 'not_required' ||
+        $bikeReview['inspection_document_status'] !== 'not_required' ||
+        !$bikeReview['documents_eligible'] ||
+        $bikeReview['needs_review']) {
+        throw new RuntimeException('Staff review did not recognize the Bike document exemption.');
+    }
 
     $assertThrows(DomainException::class, static function () use ($pdo, $service): void {
         $pdo->beginTransaction();
@@ -1412,14 +1616,17 @@ $test('Staff vehicle management blocks active-route changes and requires re-revi
     $pdo->beginTransaction();
     $service->decide(99, 7, 'pending', '');
     $pdo->commit();
+    $pdo->beginTransaction();
+    $service->decide(99, 7, 'approved', '');
+    $pdo->commit();
 
     $status = $pdo->query('SELECT approval_status FROM vehicles WHERE vehicle_id = 7')->fetchColumn();
     $auditCount = (int) $pdo->query('SELECT COUNT(*) FROM vehicle_audit')->fetchColumn();
-    if ($status !== 'pending' || $auditCount !== 1) {
-        throw new RuntimeException('Vehicle re-review status or decision audit was not saved correctly.');
+    if ($status !== 'approved' || $auditCount !== 2) {
+        throw new RuntimeException('Bike approval or its decision audit was not saved correctly.');
     }
     $assertThrows(DomainException::class, static function () use ($service): void {
-        $service->decide(99, 7, 'approved', '');
+        $service->decide(99, 8, 'approved', '');
     });
 });
 $loadPdo = new PDO('sqlite::memory:');

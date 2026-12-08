@@ -136,21 +136,22 @@ final class CourierRouteLifecycleService
             throw new DomainException('The route vehicle must be approved.');
         }
         $this->drivingLicenceEligibility->requireEligibleType($courierId, $route['type_name']);
-        if (!$this->vehicleDocumentStorage->isDocumentEligible(
-            is_string($route['insurance_expiry_date'] ?? null)
-                ? $route['insurance_expiry_date']
-                : null,
-            is_string($route['insurance_expiry_doc'] ?? null)
-                ? $route['insurance_expiry_doc']
-                : null
-        ) || !$this->vehicleDocumentStorage->isDocumentEligible(
-            is_string($route['inspection_expiry_date'] ?? null)
-                ? $route['inspection_expiry_date']
-                : null,
-            is_string($route['inspection_expiry_doc'] ?? null)
-                ? $route['inspection_expiry_doc']
-                : null
-        )) {
+        if (VehicleDocumentPolicy::requiresDocuments($route['type_name']) &&
+            (!$this->vehicleDocumentStorage->isDocumentEligible(
+                is_string($route['insurance_expiry_date'] ?? null)
+                    ? $route['insurance_expiry_date']
+                    : null,
+                is_string($route['insurance_expiry_doc'] ?? null)
+                    ? $route['insurance_expiry_doc']
+                    : null
+            ) || !$this->vehicleDocumentStorage->isDocumentEligible(
+                is_string($route['inspection_expiry_date'] ?? null)
+                    ? $route['inspection_expiry_date']
+                    : null,
+                is_string($route['inspection_expiry_doc'] ?? null)
+                    ? $route['inspection_expiry_doc']
+                    : null
+            ))) {
             throw new DomainException('The route vehicle needs valid, unexpired insurance and inspection documents.');
         }
         if ($this->repository->getOtherActiveRoutesForUpdate($courierId, $routeId) !== []) {

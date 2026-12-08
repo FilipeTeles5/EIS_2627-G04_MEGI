@@ -58,22 +58,23 @@ final class RoutePoolService
     {
         $vehicle = $this->repository->getApprovedVehicle($courierId, $vehicleId);
         if ($vehicle === false ||
-            !$this->documentStorage->isDocumentEligible(
-                is_string($vehicle['insurance_expiry_date'] ?? null)
-                    ? $vehicle['insurance_expiry_date']
-                    : null,
-                is_string($vehicle['insurance_expiry_doc'] ?? null)
-                    ? $vehicle['insurance_expiry_doc']
-                    : null
-            ) ||
-            !$this->documentStorage->isDocumentEligible(
-                is_string($vehicle['inspection_expiry_date'] ?? null)
-                    ? $vehicle['inspection_expiry_date']
-                    : null,
-                is_string($vehicle['inspection_expiry_doc'] ?? null)
-                    ? $vehicle['inspection_expiry_doc']
-                    : null
-            )) {
+            (VehicleDocumentPolicy::requiresDocuments($vehicle['type_name']) &&
+                (!$this->documentStorage->isDocumentEligible(
+                    is_string($vehicle['insurance_expiry_date'] ?? null)
+                        ? $vehicle['insurance_expiry_date']
+                        : null,
+                    is_string($vehicle['insurance_expiry_doc'] ?? null)
+                        ? $vehicle['insurance_expiry_doc']
+                        : null
+                ) ||
+                !$this->documentStorage->isDocumentEligible(
+                    is_string($vehicle['inspection_expiry_date'] ?? null)
+                        ? $vehicle['inspection_expiry_date']
+                        : null,
+                    is_string($vehicle['inspection_expiry_doc'] ?? null)
+                        ? $vehicle['inspection_expiry_doc']
+                        : null
+                )))) {
             throw new InvalidArgumentException('Select an approved vehicle belonging to this Courier.');
         }
         $this->drivingLicenceEligibility->requireEligibleType($courierId, $vehicle['type_name']);

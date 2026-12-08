@@ -458,7 +458,8 @@ const staffDocumentBadge = {
     expiring: ['Expiring soon', 'cms-badge-warning'],
     expired: ['Expired', 'cms-badge-danger'],
     missing: ['Missing', 'cms-badge-danger'],
-    invalid: ['Invalid file', 'cms-badge-danger']
+    invalid: ['Invalid file', 'cms-badge-danger'],
+    not_required: ['Not required', 'cms-badge-success']
 };
 
 function staffDocumentCell(vehicle, documentType) {
@@ -472,12 +473,14 @@ function staffDocumentCell(vehicle, documentType) {
     badge.textContent = label;
     cell.appendChild(badge);
 
-    const date = document.createElement('small');
-    date.className = 'd-block text-muted mt-1';
-    date.textContent = staffFormatFullDate(expiryDate);
-    cell.appendChild(date);
+    if (status !== 'not_required') {
+        const date = document.createElement('small');
+        date.className = 'd-block text-muted mt-1';
+        date.textContent = staffFormatFullDate(expiryDate);
+        cell.appendChild(date);
+    }
 
-    if (status !== 'missing' && status !== 'invalid') {
+    if (['valid', 'expiring', 'expired'].includes(status)) {
         const link = document.createElement('a');
         link.className = 'd-block small mt-1';
         link.href = 'api/staff/vehicle-document.php?vehicle_id=' +
@@ -493,6 +496,9 @@ function staffVehicleApprovalBlock(vehicle) {
     const problems = [];
     [['insurance', vehicle.insurance_document_status],
         ['inspection', vehicle.inspection_document_status]].forEach(([name, status]) => {
+        if (status === 'not_required') {
+            return;
+        }
         if (!['valid', 'expiring'].includes(status)) {
             problems.push(name + ' ' + status);
         }

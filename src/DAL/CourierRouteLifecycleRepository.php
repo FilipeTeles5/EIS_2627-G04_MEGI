@@ -16,14 +16,15 @@ final class CourierRouteLifecycleRepository
 
     public function lockApprovedCourier(int $courierId): bool
     {
-        $statement = $this->pdo->prepare(
-            'SELECT user_id
+        $sql = 'SELECT user_id
              FROM users
              WHERE user_id = :courier_id
                AND role = :role
-               AND approved_status = :approved_status
-             FOR UPDATE'
-        );
+               AND approved_status = :approved_status';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
         $statement->execute([
             'courier_id' => $courierId,
             'role' => 'courier',
@@ -34,8 +35,7 @@ final class CourierRouteLifecycleRepository
 
     public function getOwnedRouteForUpdate(int $routeId, int $courierId): array|false
     {
-        $statement = $this->pdo->prepare(
-            'SELECT route.route_id, route.status, route.vehicle_id,
+        $sql = 'SELECT route.route_id, route.status, route.vehicle_id,
                     vehicle.approval_status AS vehicle_approval_status,
                     vehicle.insurance_expiry_date, vehicle.inspection_expiry_date,
                     vehicle.insurance_expiry_doc, vehicle.inspection_expiry_doc,
@@ -45,9 +45,11 @@ final class CourierRouteLifecycleRepository
              INNER JOIN vehicles AS vehicle ON vehicle.vehicle_id = route.vehicle_id
              INNER JOIN vehicle_types AS vehicle_type ON vehicle_type.type_id = vehicle.type_id
              WHERE route.route_id = :route_id
-               AND route.courier_id = :courier_id
-             FOR UPDATE'
-        );
+               AND route.courier_id = :courier_id';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
         $statement->execute([
             'route_id' => $routeId,
             'courier_id' => $courierId,
@@ -77,15 +79,16 @@ final class CourierRouteLifecycleRepository
 
     public function getOtherActiveRoutesForUpdate(int $courierId, int $exceptRouteId): array
     {
-        $statement = $this->pdo->prepare(
-            'SELECT route_id
+        $sql = 'SELECT route_id
              FROM routes
              WHERE courier_id = :courier_id
                AND status = :status
                AND route_id <> :route_id
-             ORDER BY route_id
-             FOR UPDATE'
-        );
+             ORDER BY route_id';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
         $statement->execute([
             'courier_id' => $courierId,
             'status' => 'active',
@@ -96,14 +99,15 @@ final class CourierRouteLifecycleRepository
 
     public function getRouteOrdersForUpdate(int $routeId): array
     {
-        $statement = $this->pdo->prepare(
-            'SELECT order_id, route_id, status, completed_at,
+        $sql = 'SELECT order_id, route_id, status, completed_at,
                     origin_lat, origin_long, dest_lat, dest_long
              FROM orders
              WHERE route_id = :route_id
-             ORDER BY order_id
-             FOR UPDATE'
-        );
+             ORDER BY order_id';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
         $statement->execute(['route_id' => $routeId]);
         return $statement->fetchAll();
     }

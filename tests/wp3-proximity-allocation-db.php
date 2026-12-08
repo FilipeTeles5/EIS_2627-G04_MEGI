@@ -22,6 +22,7 @@ require_once dirname(__DIR__) . '/src/BLL/CourierOrderHistoryService.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierVehicleService.php';
 require_once dirname(__DIR__) . '/src/BLL/DrivingLicenceVehicleEligibilityService.php';
 require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
+require_once dirname(__DIR__) . '/src/BLL/VehicleDocumentPolicy.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierProximityService.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierRouteLifecycleService.php';
 require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';

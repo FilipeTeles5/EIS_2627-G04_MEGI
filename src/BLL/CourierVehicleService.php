@@ -30,17 +30,23 @@ final class CourierVehicleService
         $vehicles = $this->repository->getVehiclesByCourier($courierId);
         $eligibility = $this->drivingLicenceEligibility->getCourierEligibility($courierId);
         foreach ($vehicles as &$vehicle) {
-            $vehicle['insurance_document_status'] = $this->documentStorage->documentStatus(
-                $vehicle['insurance_expiry_date'],
-                $vehicle['insurance_expiry_doc']
-            );
-            $vehicle['inspection_document_status'] = $this->documentStorage->documentStatus(
-                $vehicle['inspection_expiry_date'],
-                $vehicle['inspection_expiry_doc']
-            );
-            $vehicle['documents_eligible'] =
-                in_array($vehicle['insurance_document_status'], ['valid', 'expiring'], true) &&
-                in_array($vehicle['inspection_document_status'], ['valid', 'expiring'], true);
+            if (VehicleDocumentPolicy::requiresDocuments($vehicle['type_name'])) {
+                $vehicle['insurance_document_status'] = $this->documentStorage->documentStatus(
+                    $vehicle['insurance_expiry_date'],
+                    $vehicle['insurance_expiry_doc']
+                );
+                $vehicle['inspection_document_status'] = $this->documentStorage->documentStatus(
+                    $vehicle['inspection_expiry_date'],
+                    $vehicle['inspection_expiry_doc']
+                );
+                $vehicle['documents_eligible'] =
+                    in_array($vehicle['insurance_document_status'], ['valid', 'expiring'], true) &&
+                    in_array($vehicle['inspection_document_status'], ['valid', 'expiring'], true);
+            } else {
+                $vehicle['insurance_document_status'] = 'not_required';
+                $vehicle['inspection_document_status'] = 'not_required';
+                $vehicle['documents_eligible'] = true;
+            }
             $vehicleEligibility = $this->drivingLicenceEligibility->assessType(
                 $eligibility['licence'],
                 $vehicle['type_name']
@@ -89,24 +95,39 @@ final class CourierVehicleService
         if ($type === false) {
             throw new InvalidArgumentException('The selected vehicle type does not exist.');
         }
+        $requiresDocuments = VehicleDocumentPolicy::requiresDocuments($type['type_name']);
         $this->drivingLicenceEligibility->requireEligibleType($courierId, $type['type_name']);
         if ($this->repository->licensePlateExists($licensePlate)) {
             throw new InvalidArgumentException('A vehicle with this license plate already exists.');
         }
 
-        $insuranceExpiry = $this->validateExpiryDate($request['insurance_expiry_date'] ?? null, 'insurance_expiry_date');
-        $inspectionExpiry = $this->validateExpiryDate($request['inspection_expiry_date'] ?? null, 'inspection_expiry_date');
+        $insuranceExpiry = $this->validateExpiryDate(
+            $request['insurance_expiry_date'] ?? null,
+            'insurance_expiry_date',
+            $requiresDocuments
+        );
+        $inspectionExpiry = $this->validateExpiryDate(
+            $request['inspection_expiry_date'] ?? null,
+            'inspection_expiry_date',
+            $requiresDocuments
+        );
 
         $storedDocuments = [];
         try {
             $insuranceDocument = $this->documentStorage->storeUploadedDocument(
-                $uploads['insurance_document'] ?? null
+                $uploads['insurance_document'] ?? null,
+                $requiresDocuments
             );
-            $storedDocuments[] = $insuranceDocument;
+            if ($insuranceDocument !== null) {
+                $storedDocuments[] = $insuranceDocument;
+            }
             $inspectionDocument = $this->documentStorage->storeUploadedDocument(
-                $uploads['inspection_document'] ?? null
+                $uploads['inspection_document'] ?? null,
+                $requiresDocuments
             );
-            $storedDocuments[] = $inspectionDocument;
+            if ($inspectionDocument !== null) {
+                $storedDocuments[] = $inspectionDocument;
+            }
             $vehicleId = $this->repository->insertVehicle(
                 $courierId,
                 (int) $typeId,
@@ -188,6 +209,7 @@ final class CourierVehicleService
         if ($type === false) {
             throw new InvalidArgumentException('The selected vehicle type does not exist.');
         }
+        $requiresDocuments = VehicleDocumentPolicy::requiresDocuments($type['type_name']);
         if ((int) $typeId !== (int) $vehicle['type_id']) {
             $this->drivingLicenceEligibility->requireEligibleType($courierId, $type['type_name']);
         }
@@ -197,11 +219,13 @@ final class CourierVehicleService
 
         $insuranceExpiry = $this->validateExpiryDate(
             $request['insurance_expiry_date'] ?? $vehicle['insurance_expiry_date'],
-            'insurance_expiry_date'
+            'insurance_expiry_date',
+            $requiresDocuments
         );
         $inspectionExpiry = $this->validateExpiryDate(
             $request['inspection_expiry_date'] ?? $vehicle['inspection_expiry_date'],
-            'inspection_expiry_date'
+            'inspection_expiry_date',
+            $requiresDocuments
         );
 
         $storedDocuments = [];
@@ -314,6 +338,10 @@ final class CourierVehicleService
 
     public function hasValidDocuments(array $vehicle): bool
     {
+        if (!VehicleDocumentPolicy::requiresDocuments($vehicle['type_name'])) {
+            return true;
+        }
+
         return $this->documentStorage->isDocumentEligible(
             is_string($vehicle['insurance_expiry_date'] ?? null)
                 ? $vehicle['insurance_expiry_date']
@@ -331,10 +359,17 @@ final class CourierVehicleService
         );
     }
 
-    private function validateExpiryDate(mixed $value, string $fieldName): ?string
+    private function validateExpiryDate(
+        mixed $value,
+        string $fieldName,
+        bool $required
+    ): ?string
     {
         if ($value === null || $value === '') {
-            throw new InvalidArgumentException($fieldName . ' is required.');
+            if ($required) {
+                throw new InvalidArgumentException($fieldName . ' is required.');
+            }
+            return null;
         }
         if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value)) {
             throw new InvalidArgumentException($fieldName . ' must use the YYYY-MM-DD format.');

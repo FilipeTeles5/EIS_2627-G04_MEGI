@@ -26,25 +26,31 @@ final class StaffVehicleReviewService
     {
         $vehicles = $this->repository->getVehiclesForReview();
         foreach ($vehicles as &$vehicle) {
-            $vehicle['insurance_document_status'] = $this->documentStorage->documentStatus(
-                is_string($vehicle['insurance_expiry_date'])
-                    ? $vehicle['insurance_expiry_date']
-                    : null,
-                is_string($vehicle['insurance_expiry_doc'])
-                    ? $vehicle['insurance_expiry_doc']
-                    : null
-            );
-            $vehicle['inspection_document_status'] = $this->documentStorage->documentStatus(
-                is_string($vehicle['inspection_expiry_date'])
-                    ? $vehicle['inspection_expiry_date']
-                    : null,
-                is_string($vehicle['inspection_expiry_doc'])
-                    ? $vehicle['inspection_expiry_doc']
-                    : null
-            );
-            $vehicle['documents_eligible'] =
-                in_array($vehicle['insurance_document_status'], ['valid', 'expiring'], true) &&
-                in_array($vehicle['inspection_document_status'], ['valid', 'expiring'], true);
+            if (VehicleDocumentPolicy::requiresDocuments($vehicle['type_name'])) {
+                $vehicle['insurance_document_status'] = $this->documentStorage->documentStatus(
+                    is_string($vehicle['insurance_expiry_date'])
+                        ? $vehicle['insurance_expiry_date']
+                        : null,
+                    is_string($vehicle['insurance_expiry_doc'])
+                        ? $vehicle['insurance_expiry_doc']
+                        : null
+                );
+                $vehicle['inspection_document_status'] = $this->documentStorage->documentStatus(
+                    is_string($vehicle['inspection_expiry_date'])
+                        ? $vehicle['inspection_expiry_date']
+                        : null,
+                    is_string($vehicle['inspection_expiry_doc'])
+                        ? $vehicle['inspection_expiry_doc']
+                        : null
+                );
+                $vehicle['documents_eligible'] =
+                    in_array($vehicle['insurance_document_status'], ['valid', 'expiring'], true) &&
+                    in_array($vehicle['inspection_document_status'], ['valid', 'expiring'], true);
+            } else {
+                $vehicle['insurance_document_status'] = 'not_required';
+                $vehicle['inspection_document_status'] = 'not_required';
+                $vehicle['documents_eligible'] = true;
+            }
             $vehicle['needs_review'] = $vehicle['approval_status'] === 'pending' ||
                 ($vehicle['approval_status'] === 'approved' && !$vehicle['documents_eligible']);
 
@@ -78,7 +84,7 @@ final class StaffVehicleReviewService
             throw new InvalidArgumentException('A rejection reason of 10 to 2000 characters is required.');
         }
         if ($decision === 'approved' && $comment === '') {
-            $comment = 'Insurance and inspection documents checked and valid.';
+            $comment = 'Vehicle approved by Staff.';
         } elseif ($decision === 'pending' && $comment === '') {
             $comment = 'Vehicle returned for Staff review.';
         }
@@ -103,6 +109,7 @@ final class StaffVehicleReviewService
             throw new DomainException('Vehicle status cannot be changed while it is on an active route.');
         }
         if ($decision === 'approved' &&
+            VehicleDocumentPolicy::requiresDocuments($vehicle['type_name']) &&
             (!$this->documentStorage->isDocumentEligible(
                 is_string($vehicle['insurance_expiry_date'])
                     ? $vehicle['insurance_expiry_date']
