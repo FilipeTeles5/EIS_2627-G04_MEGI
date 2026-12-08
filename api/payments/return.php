@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use Movio\BLL\RtoService;
 use Movio\BLL\DeliveryProposalWorkflowFactory;
+use Movio\DAL\PaymentRepository;
 use Movio\DAL\RtoRepository;
 use Movio\Services\MockGatewayClient;
 use Movio\Services\MockGatewayException;
@@ -10,6 +11,7 @@ use Movio\Services\PricingService;
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__, 2) . '/src/Services/MockGatewayClient.php';
+require_once dirname(__DIR__, 2) . '/src/DAL/PaymentRepository.php';
 // WP4: an extra RTO payment also releases the order from RTO hold.
 require_once dirname(__DIR__, 2) . '/src/Services/OsrmRouteDistance.php';
 require_once dirname(__DIR__, 2) . '/src/Services/PriceCalculator.php';
@@ -105,24 +107,18 @@ try {
         $pdo->beginTransaction();
     }
 
-    $updateStatement = $pdo->prepare(
-        'UPDATE payments
-         SET status = :status, completed_at = :completed_at
-         WHERE payment_id = :payment_id AND status = :pending_status'
+    $paymentState = (new PaymentRepository($pdo))->updatePendingPaymentStatus(
+        $paymentId,
+        $localStatus,
+        $localStatus === 'pending' ? null : date('Y-m-d H:i:s')
     );
-    $updateStatement->execute([
-        'status' => $localStatus,
-        'completed_at' => $localStatus === 'pending' ? null : date('Y-m-d H:i:s'),
-        'payment_id' => $paymentId,
-        'pending_status' => 'pending',
-    ]);
+    $persistedStatus = $paymentState['status'];
+    $firstConfirmation = $paymentState['transitioned'] && $persistedStatus === 'confirmed';
 
-    if ($localStatus === 'confirmed') {
+    if ($firstConfirmation) {
         if ($isRtoPayment) {
-            if ($updateStatement->rowCount() === 1) {
-                $rtoService = new RtoService(new RtoRepository($pdo), new PricingService($pdo));
-                $rtoService->resolvePaidIncident((int) $payment['rto_incident_id'], $clientId);
-            }
+            $rtoService = new RtoService(new RtoRepository($pdo), new PricingService($pdo));
+            $rtoService->resolvePaidIncident((int) $payment['rto_incident_id'], $clientId);
         } else {
             try {
                 DeliveryProposalWorkflowFactory::create($pdo)->dispatchNextProposal(
@@ -139,7 +135,7 @@ try {
         $pdo->commit();
     }
 
-    $finish($localStatus);
+    $finish($persistedStatus);
 } catch (MockGatewayException $exception) {
     error_log($exception->getMessage());
     if ($jsonResponse) {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierProximityRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/RtoRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/PaymentRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__) . '/src/BLL/RtoService.php';
 require_once dirname(__DIR__) . '/src/Services/OsrmRouteDistance.php';
@@ -1248,6 +1249,37 @@ $test('an order without a saved measurement can be weighed normally', static fun
 
     if ($result['rto'] !== false || $result['actual_weight_kg'] !== 9.0 || $pdo->weightUpdates !== 1) {
         throw new RuntimeException('The first weighing was not recorded as expected.');
+    }
+});
+$test('payment return uses the persisted status and only the first confirmation transitions', static function (): void {
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec(
+        'CREATE TABLE payments (
+            payment_id INTEGER PRIMARY KEY,
+            status TEXT NOT NULL,
+            completed_at TEXT NULL
+        );
+        INSERT INTO payments (payment_id, status) VALUES (1, "pending")'
+    );
+    $repository = new \Movio\DAL\PaymentRepository($pdo);
+
+    $firstConfirmation = $repository->updatePendingPaymentStatus(
+        1,
+        'confirmed',
+        '2026-12-08 15:00:00'
+    );
+    $staleFailure = $repository->updatePendingPaymentStatus(
+        1,
+        'failed',
+        '2026-12-08 15:01:00'
+    );
+
+    if (
+        $firstConfirmation !== ['status' => 'confirmed', 'transitioned' => true] ||
+        $staleFailure !== ['status' => 'confirmed', 'transitioned' => false]
+    ) {
+        throw new RuntimeException('A stale gateway response overrode or misreported the persisted payment status.');
     }
 });
 $loadPdo = new PDO('sqlite::memory:');
