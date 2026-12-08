@@ -2472,7 +2472,7 @@ async function cmsInitRoleAccess() {
                 'courier-vehicles.html': 'Your vehicles are loaded and updated through the database; changed details are submitted for Staff review.',
                 'staff.html': 'Courier applications, vehicle reviews and document alerts are loaded from the database.',
                 'staff-approvals.html': 'Courier applications and vehicle decisions are loaded and saved through the Staff API.',
-                'profile.html': 'Personal details are saved to the database. Couriers can also add or update driving licence details; sign-in email and account role cannot be changed here.'
+                'profile.html': 'Personal details are saved to the database. Couriers can manage their starting location and driving licence details; sign-in email and account role cannot be changed here.'
             };
             const notice = document.createElement('p');
             notice.className = 'cms-demo-notice';
@@ -4559,6 +4559,9 @@ document.addEventListener('DOMContentLoaded', async () => {
         const submitButton = accountProfileForm.querySelector('button[type="submit"]');
         const role = cmsGetRole();
         const profileLayout = document.getElementById('accountProfileLayout');
+        const initialLocationSection = document.getElementById('courierInitialLocationSection');
+        const initialLatitudeInput = accountProfileForm.elements.initial_latitude;
+        const initialLongitudeInput = accountProfileForm.elements.initial_longitude;
         const drivingLicenceColumn = document.getElementById('courierDrivingLicenceColumn');
         const drivingLicenceSection = document.getElementById('courierDrivingLicenceSection');
         const drivingLicenceForm = document.getElementById('courierDrivingLicenceForm');
@@ -4584,6 +4587,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
         usernameInput.addEventListener('input', validateUsername);
         nifInput.addEventListener('input', validateNif);
+        const validateInitialLocationPair = () => {
+            if (!initialLatitudeInput || !initialLongitudeInput) return;
+            const latitudeIsSet = initialLatitudeInput.value.trim() !== '';
+            const longitudeIsSet = initialLongitudeInput.value.trim() !== '';
+            const pairIsValid = latitudeIsSet === longitudeIsSet;
+            const message = pairIsValid ? '' : 'Enter both starting-location coordinates or leave both blank.';
+            initialLatitudeInput.setCustomValidity(message);
+            initialLongitudeInput.setCustomValidity(message);
+        };
+        [initialLatitudeInput, initialLongitudeInput].filter(Boolean).forEach(input => {
+            input.addEventListener('input', validateInitialLocationPair);
+            input.addEventListener('change', validateInitialLocationPair);
+        });
 
         if (drivingLicenceSection && role === 'courier') {
             const licenceNumber = drivingLicenceForm.elements.licence_number;
@@ -4789,6 +4805,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             accountProfileForm.elements.phone.value = profile.phone || '';
             accountProfileForm.elements.nif.value = profile.nif || '';
             document.getElementById('accountProfileRole').textContent = cmsRoles[profile.role].label;
+            if (initialLocationSection) {
+                const isCourier = profile.role === 'courier';
+                initialLocationSection.classList.toggle('d-none', !isCourier);
+                if (isCourier) {
+                    initialLatitudeInput.value = profile.initial_latitude ?? '';
+                    initialLongitudeInput.value = profile.initial_longitude ?? '';
+                    validateInitialLocationPair();
+                }
+            }
             validateUsername();
             validateNif();
             submitButton.disabled = false;
@@ -4813,6 +4838,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             event.preventDefault();
             validateUsername();
             validateNif();
+            validateInitialLocationPair();
             if (!cmsValidate(accountProfileForm)) return;
             const updatedProfile = {
                 name: accountProfileForm.elements.name.value.trim(),
@@ -4820,6 +4846,10 @@ document.addEventListener('DOMContentLoaded', async () => {
                 phone: accountProfileForm.elements.phone.value.trim(),
                 nif: accountProfileForm.elements.nif.value.trim()
             };
+            if (role === 'courier') {
+                updatedProfile.initial_latitude = initialLatitudeInput.value.trim();
+                updatedProfile.initial_longitude = initialLongitudeInput.value.trim();
+            }
             if (!updatedProfile.name || !updatedProfile.username) {
                 cmsToast('Name and username are required.');
                 return;
@@ -4842,6 +4872,11 @@ document.addEventListener('DOMContentLoaded', async () => {
                 accountProfileForm.elements.username.value = savedProfile.username;
                 accountProfileForm.elements.phone.value = savedProfile.phone || '';
                 accountProfileForm.elements.nif.value = savedProfile.nif || '';
+                if (role === 'courier') {
+                    initialLatitudeInput.value = savedProfile.initial_latitude ?? '';
+                    initialLongitudeInput.value = savedProfile.initial_longitude ?? '';
+                    validateInitialLocationPair();
+                }
                 const cachedProfile = {
                     name: savedProfile.name,
                     username: savedProfile.username,

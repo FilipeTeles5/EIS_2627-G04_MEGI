@@ -224,6 +224,14 @@ try {
         ]);
         $testCourierId = (int) $pdo->lastInsertId();
         $testVehicleId = $createVehicle($testCourierId, $vanTypeId, 'T');
+        $createUser->execute([
+            'username' => 'wp3-initial-location-' . $suffix,
+            'password_hash' => password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT),
+            'email' => 'wp3-initial-location-' . $suffix . '@example.test',
+            'name' => 'WP3 Initial Location Fixture',
+        ]);
+        $initialLocationCourierId = (int) $pdo->lastInsertId();
+        $initialLocationVehicleId = $createVehicle($initialLocationCourierId, $bikeTypeId, 'I');
         $insertLicence = $pdo->prepare(
             'INSERT INTO driving_licences (courier_id, licence_number, expiry_date, approval_status)
              VALUES (:courier_id, :licence_number, DATE_ADD(CURRENT_DATE, INTERVAL 365 DAY), \'approved\')'
@@ -466,6 +474,77 @@ try {
         ) {
             throw new RuntimeException('The nearest of three distinct eligible delivery locations was not selected.');
         }
+
+        $startingLatitude = (float) $originLatitude;
+        $startingLongitude = (float) $originLongitude;
+        $saveInitialLocation = $pdo->prepare(
+            'UPDATE users
+             SET initial_latitude = :latitude, initial_longitude = :longitude
+             WHERE user_id = :courier_id'
+        );
+        $saveInitialLocation->execute([
+            'latitude' => $startingLatitude,
+            'longitude' => $startingLongitude,
+            'courier_id' => $initialLocationCourierId,
+        ]);
+        $locationCandidates = $historyRepository->getLastKnownLocationsForApprovedCouriers();
+        $initialLocationFound = false;
+        $insertLocationProbeProposal = $pdo->prepare(
+            'INSERT INTO delivery_proposals (order_id, courier_id, created_at, status)
+             VALUES (:order_id, :courier_id, :created_at, \'rejected\')'
+        );
+        foreach ($locationCandidates as $locationCandidate) {
+            $candidateCourierId = (int) $locationCandidate['courier_id'];
+            if ($candidateCourierId === $initialLocationCourierId) {
+                $initialLocationFound = $locationCandidate['location_source'] === 'initial';
+                continue;
+            }
+            $insertLocationProbeProposal->execute([
+                'order_id' => $orderId,
+                'courier_id' => $candidateCourierId,
+                'created_at' => date('Y-m-d H:i:s'),
+            ]);
+        }
+        if (!$initialLocationFound) {
+            throw new RuntimeException('An approved Courier with a starting location was not included in dispatch candidates.');
+        }
+
+        $initialSelection = $service->findClosestCourier($orderId);
+        if (
+            $initialSelection === null ||
+            $initialSelection['courier_id'] !== $initialLocationCourierId ||
+            $initialSelection['distance_km'] !== round(
+                \Movio\BLL\CourierRouteMapService::greatCircleDistance(
+                    [(float) $originLatitude, (float) $originLongitude],
+                    [$startingLatitude, $startingLongitude]
+                ),
+                3
+            ) ||
+            $initialSelection['vehicle_id'] !== $initialLocationVehicleId ||
+            $initialSelection['location']['source'] !== 'initial' ||
+            $initialSelection['location']['order_id'] !== null ||
+            $initialSelection['location']['completed_at'] !== null
+        ) {
+            throw new RuntimeException('Dispatch did not use an eligible Courier starting location.');
+        }
+        $deleteLocationProbeProposal = $pdo->prepare(
+            'DELETE FROM delivery_proposals
+             WHERE order_id = :order_id AND courier_id = :courier_id'
+        );
+        foreach ($locationCandidates as $locationCandidate) {
+            $candidateCourierId = (int) $locationCandidate['courier_id'];
+            if ($candidateCourierId !== $initialLocationCourierId) {
+                $deleteLocationProbeProposal->execute([
+                    'order_id' => $orderId,
+                    'courier_id' => $candidateCourierId,
+                ]);
+            }
+        }
+        $saveInitialLocation->execute([
+            'latitude' => null,
+            'longitude' => null,
+            'courier_id' => $initialLocationCourierId,
+        ]);
 
         $insertProposal = $pdo->prepare(
             'INSERT INTO delivery_proposals (order_id, courier_id, created_at, status)

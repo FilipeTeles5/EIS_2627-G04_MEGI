@@ -30,6 +30,7 @@ require_once dirname(__DIR__) . '/src/DAL/StaffDrivingLicenceReviewRepository.ph
 require_once dirname(__DIR__) . '/src/BLL/StaffDrivingLicenceReviewService.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierOrderHistoryRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierOrderHistoryService.php';
+require_once dirname(__DIR__) . '/src/BLL/CourierInitialLocation.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorage.php';
 require_once dirname(__DIR__) . '/src/Services/VehicleDocumentStorage.php';
@@ -66,6 +67,89 @@ $test('session identity rejects invalid roles and user IDs', static function ():
     $_SESSION = ['user_id' => 0, 'role' => 'client'];
     if (movioCurrentUser() !== null) {
         throw new RuntimeException('An invalid user ID was accepted.');
+    }
+});
+
+$test('Courier starting coordinates must be a complete valid pair', static function (): void {
+    $location = \Movio\BLL\CourierInitialLocation::fromInput('41.123456', '-8.123456');
+    if ($location !== ['latitude' => 41.123456, 'longitude' => -8.123456]) {
+        throw new RuntimeException('Valid starting coordinates were not normalized correctly.');
+    }
+    if (\Movio\BLL\CourierInitialLocation::fromInput('', null) !== null) {
+        throw new RuntimeException('A blank starting location was not treated as cleared.');
+    }
+
+    foreach (
+        [
+            ['41.1', ''],
+            ['north', '-8.1'],
+            [90.000001, 0],
+            [0, -180.000001],
+            [INF, 0],
+        ] as [$latitude, $longitude]
+    ) {
+        try {
+            \Movio\BLL\CourierInitialLocation::fromInput($latitude, $longitude);
+        } catch (InvalidArgumentException) {
+            continue;
+        }
+        throw new RuntimeException('Invalid starting coordinates were accepted.');
+    }
+});
+
+$test('Dispatch locations prefer completed deliveries and use initial coordinates otherwise', static function (): void {
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
+    $pdo->exec(
+        'CREATE TABLE users (
+            user_id INTEGER PRIMARY KEY,
+            role TEXT NOT NULL,
+            approved_status TEXT NOT NULL,
+            initial_latitude REAL NULL,
+            initial_longitude REAL NULL
+        );
+        CREATE TABLE routes (
+            route_id INTEGER PRIMARY KEY,
+            courier_id INTEGER NOT NULL
+        );
+        CREATE TABLE orders (
+            order_id INTEGER PRIMARY KEY,
+            route_id INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            completed_at TEXT NULL,
+            dest_lat REAL NOT NULL,
+            dest_long REAL NOT NULL
+        );
+        INSERT INTO users VALUES
+            (1, \'courier\', \'approved\', 41.1, -8.6),
+            (2, \'courier\', \'approved\', 40.0, -8.0),
+            (3, \'courier\', \'pending\', 42.0, -9.0),
+            (4, \'courier\', \'approved\', NULL, NULL);
+        INSERT INTO routes VALUES (20, 2);
+        INSERT INTO orders VALUES
+            (200, 20, \'completed\', \'2026-01-01 10:00:00\', 41.2, -8.7),
+            (201, 20, \'completed\', \'2026-02-01 10:00:00\', 41.3, -8.8);'
+    );
+
+    $repository = new \Movio\DAL\CourierOrderHistoryRepository($pdo);
+    $locations = $repository->getLastKnownLocationsForApprovedCouriers();
+    if (
+        count($locations) !== 2 ||
+        (int) $locations[0]['courier_id'] !== 1 ||
+        $locations[0]['location_source'] !== 'initial' ||
+        $locations[0]['order_id'] !== null ||
+        abs((float) $locations[0]['latitude'] - 41.1) > 0.000001 ||
+        (int) $locations[1]['courier_id'] !== 2 ||
+        $locations[1]['location_source'] !== 'completed_delivery' ||
+        (int) $locations[1]['order_id'] !== 201 ||
+        abs((float) $locations[1]['latitude'] - 41.3) > 0.000001
+    ) {
+        throw new RuntimeException('Dispatch locations did not apply the expected precedence and eligibility rules.');
+    }
+
+    $historicalLocations = $repository->getLastCompletedDeliveriesForApprovedCouriers();
+    if (count($historicalLocations) !== 1 || (int) $historicalLocations[0]['courier_id'] !== 2) {
+        throw new RuntimeException('The completed-delivery lookup included non-historical locations.');
     }
 });
 

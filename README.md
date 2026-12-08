@@ -515,11 +515,31 @@ The test creates temporary eligible Couriers, paid orders, vehicle documents and
 
 ## WP3 Courier proximity selection
 
-`src/BLL/CourierProximityService.php::findClosestCourier($orderId)` remains the internal nearest-Courier selector used by the proposal workflow. It only considers orders returned by `courier_available_orders` (pending, unassigned and payment-confirmed). A Courier's location is the destination of their most recently completed delivery, ordered by `completed_at` and then `order_id`; Couriers without that history are excluded without a fallback location.
+`src/BLL/CourierProximityService.php::findClosestCourier($orderId)` remains the internal nearest-Courier selector used by the proposal workflow. It only considers orders returned by `courier_available_orders` (pending, unassigned and payment-confirmed). A Courier's location is the destination of their most recently completed delivery, ordered by `completed_at` and then `order_id`. Until the first completed delivery, Dispatch uses the approximate starting coordinates saved by that Courier in `profile.html`. The starting location is not live GPS tracking; leaving both fields blank keeps a Courier without delivery history out of proximity dispatch.
 
-The selector filters to approved Courier accounts and uses `CourierVehicleService` to require an approved, licence-eligible vehicle. Motorized vehicles must also have valid, unexpired insurance and inspection documents; Bikes are exempt. It excludes any Courier already contacted for that order and stops when the order already has a pending or accepted proposal. Distances use the shared Haversine/great-circle calculation in `CourierRouteMapService`, in kilometres, with a deterministic Courier-ID tie-break. Results include the selected Courier, distance, location, suitable vehicle and any reusable planning Route.
+The selector filters to approved Courier accounts and uses `CourierVehicleService` to require an approved, licence-eligible vehicle. Motorized vehicles must also have valid, unexpired insurance and inspection documents; Bikes are exempt. It excludes any Courier already contacted for that order and stops when the order already has a pending or accepted proposal. Distances use the shared Haversine/great-circle calculation in `CourierRouteMapService`, in kilometres, with a deterministic Courier-ID tie-break. Results include the selected Courier, distance, location source (`completed_delivery` or `initial`), suitable vehicle and any reusable planning Route.
 
 Route availability and capacity follow the existing `RoutePoolService` rules: an active Route or inconsistent multiple planning Routes makes the Courier unavailable, while a single planning Route remains eligible if its existing load plus the new order fits an approved vehicle. This preserves Route pooling without bypassing the existing assignment checks.
+
+For an existing `movio` database, `CREATE TABLE IF NOT EXISTS` in `database/schema.sql` does not add the new nullable fields to an already-created `users` table. Run this once in phpMyAdmin before using the profile or Dispatch changes; it preserves existing rows:
+
+```sql
+ALTER TABLE users
+    ADD COLUMN initial_latitude DECIMAL(9, 6) NULL,
+    ADD COLUMN initial_longitude DECIMAL(9, 6) NULL,
+    ADD CONSTRAINT chk_users_initial_location_pair CHECK (
+        (initial_latitude IS NULL AND initial_longitude IS NULL)
+        OR (initial_latitude IS NOT NULL AND initial_longitude IS NOT NULL)
+    ),
+    ADD CONSTRAINT chk_users_initial_latitude CHECK (
+        initial_latitude IS NULL OR initial_latitude BETWEEN -90 AND 90
+    ),
+    ADD CONSTRAINT chk_users_initial_longitude CHECK (
+        initial_longitude IS NULL OR initial_longitude BETWEEN -180 AND 180
+    );
+```
+
+Couriers can set or clear both values in their profile. The application validates that both coordinates are supplied together and fall within valid latitude/longitude ranges; seed data intentionally does not invent a starting location.
 
 Run the database-backed integration test from the repository root:
 
@@ -527,7 +547,7 @@ Run the database-backed integration test from the repository root:
 & "C:\xampp\php\php.exe" tests\wp3-proximity-allocation-db.php
 ```
 
-It uses a paid/unassigned order and existing account/history records, inserts temporary Courier, vehicle, Route, order, product and proposal fixtures inside a transaction, and rolls back all database rows. It creates valid PDF documents in a temporary private directory and removes them afterward. The test checks three distinct delivery locations, the nearest selection, invalid documents, pending/unapproved Couriers, missing locations, proposal history, payment eligibility, planning-route pooling, capacity and active-route handling. The Courier page shows pending proposals and provides Accept/Reject actions; the order queue itself remains unavailable for manual Courier assignment.
+It uses a paid/unassigned order and existing account/history records, inserts temporary Courier, vehicle, Route, order, product and proposal fixtures inside a transaction, and rolls back all database rows. It creates valid PDF documents in a temporary private directory and removes them afterward. The test checks three distinct delivery locations, initial-location fallback and precedence, the nearest selection, invalid documents, pending/unapproved Couriers, missing locations, proposal history, payment eligibility, planning-route pooling, capacity and active-route handling. The Courier page shows pending proposals and provides Accept/Reject actions; the order queue itself remains unavailable for manual Courier assignment.
 
 ## WP4 Re-weighing, RTO, analytics and CSV
 

@@ -75,10 +75,19 @@ final class CourierOrderHistoryRepository
 
     public function getLastCompletedDeliveriesForApprovedCouriers(): array
     {
+        return array_values(array_filter(
+            $this->getLastKnownLocationsForApprovedCouriers(),
+            static fn(array $location): bool => $location['location_source'] === 'completed_delivery'
+        ));
+    }
+
+    public function getLastKnownLocationsForApprovedCouriers(): array
+    {
         $statement = $this->pdo->query(
             'SELECT courier.user_id AS courier_id, completed.order_id,
                     completed.completed_at, completed.dest_lat AS latitude,
-                    completed.dest_long AS longitude
+                    completed.dest_long AS longitude,
+                    \'completed_delivery\' AS location_source
              FROM users AS courier
              INNER JOIN routes AS assigned_route
                  ON assigned_route.courier_id = courier.user_id
@@ -104,7 +113,26 @@ final class CourierOrderHistoryRepository
                          )
                      )
                )
-             ORDER BY courier.user_id'
+             UNION ALL
+             SELECT courier.user_id AS courier_id, NULL AS order_id,
+                    NULL AS completed_at, courier.initial_latitude AS latitude,
+                    courier.initial_longitude AS longitude,
+                    \'initial\' AS location_source
+             FROM users AS courier
+             WHERE courier.role = \'courier\'
+               AND courier.approved_status = \'approved\'
+               AND courier.initial_latitude IS NOT NULL
+               AND courier.initial_longitude IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM orders AS completed
+                   INNER JOIN routes AS assigned_route
+                       ON assigned_route.route_id = completed.route_id
+                   WHERE assigned_route.courier_id = courier.user_id
+                     AND completed.status = \'completed\'
+                     AND completed.completed_at IS NOT NULL
+               )
+             ORDER BY courier_id'
         );
         return $statement->fetchAll();
     }

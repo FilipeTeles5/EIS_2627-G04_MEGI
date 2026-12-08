@@ -49,7 +49,7 @@ final class CourierProximityService
 
         $orderLoad = $this->repository->getOrderLoad($orderId);
         $bestCandidate = null;
-        foreach ($this->historyRepository->getLastCompletedDeliveriesForApprovedCouriers() as $location) {
+        foreach ($this->historyRepository->getLastKnownLocationsForApprovedCouriers() as $location) {
             $courierId = (int) $location['courier_id'];
             if (self::hasProposalHistory($proposalStates, $courierId)) {
                 continue;
@@ -80,12 +80,14 @@ final class CourierProximityService
                 $distance < $bestCandidate['distance'] ||
                 ($distance === $bestCandidate['distance'] && $courierId < $bestCandidate['courier_id'])
             ) {
+                $hasCompletedDelivery = $location['location_source'] === 'completed_delivery';
                 $bestCandidate = [
                     'courier_id' => $courierId,
                     'distance' => $distance,
                     'location' => [
-                        'order_id' => (int) $location['order_id'],
-                        'completed_at' => (string) $location['completed_at'],
+                        'source' => $location['location_source'],
+                        'order_id' => $hasCompletedDelivery ? (int) $location['order_id'] : null,
+                        'completed_at' => $hasCompletedDelivery ? (string) $location['completed_at'] : null,
                         'latitude' => $courierLocation[0],
                         'longitude' => $courierLocation[1],
                     ],

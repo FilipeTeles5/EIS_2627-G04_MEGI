@@ -3,6 +3,10 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
+use Movio\BLL\CourierInitialLocation;
+
+require_once dirname(__DIR__, 2) . '/src/BLL/CourierInitialLocation.php';
+
 // Read and update only the signed-in user's editable profile fields.
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 if (!in_array($method, ['GET', 'PUT'], true)) {
@@ -15,7 +19,8 @@ $userId = movioRequireAuthenticated()['user_id'];
 try {
     $pdo = movioDatabase();
     $profileStatement = $pdo->prepare(
-        'SELECT username, email, name, phone, nif, role
+        'SELECT username, email, name, phone, nif, role,
+                initial_latitude, initial_longitude
          FROM users
          WHERE user_id = :user_id'
     );
@@ -30,9 +35,14 @@ try {
     }
 
     $request = movioReadJsonRequest();
-    $unexpectedFields = array_diff(array_keys($request), ['name', 'username', 'phone', 'nif']);
+    $allowedFields = ['name', 'username', 'phone', 'nif'];
+    if ($currentProfile['role'] === 'courier') {
+        $allowedFields[] = 'initial_latitude';
+        $allowedFields[] = 'initial_longitude';
+    }
+    $unexpectedFields = array_diff(array_keys($request), $allowedFields);
     if ($unexpectedFields) {
-        movioRespond(422, ['error' => 'Only name, username, phone and NIF can be changed here.']);
+        movioRespond(422, ['error' => 'The request contains fields that cannot be changed here.']);
     }
 
     $name = $request['name'] ?? null;
@@ -74,18 +84,41 @@ try {
         movioRespond(422, ['error' => 'Enter a valid 9-digit Portuguese NIF or leave it blank.']);
     }
 
-    $updateStatement = $pdo->prepare(
-        'UPDATE users
-         SET username = :username, name = :name, phone = :phone, nif = :nif
-         WHERE user_id = :user_id'
-    );
-    $updateStatement->execute([
+    $hasInitialLatitude = array_key_exists('initial_latitude', $request);
+    $hasInitialLongitude = array_key_exists('initial_longitude', $request);
+    if ($hasInitialLatitude !== $hasInitialLongitude) {
+        movioRespond(422, ['error' => 'Enter both starting-location coordinates or leave both blank.']);
+    }
+
+    $initialLocation = null;
+    if ($hasInitialLatitude) {
+        try {
+            $initialLocation = CourierInitialLocation::fromInput(
+                $request['initial_latitude'],
+                $request['initial_longitude']
+            );
+        } catch (InvalidArgumentException $exception) {
+            movioRespond(422, ['error' => $exception->getMessage()]);
+        }
+    }
+
+    $updateSql = 'UPDATE users
+         SET username = :username, name = :name, phone = :phone, nif = :nif';
+    $updateParameters = [
         'username' => $username,
         'name' => $name,
         'phone' => $phone === '' ? null : $phone,
         'nif' => $nif === '' ? null : $nif,
-        'user_id' => $userId,
-    ]);
+    ];
+    if ($hasInitialLatitude) {
+        $updateSql .= ', initial_latitude = :initial_latitude, initial_longitude = :initial_longitude';
+        $updateParameters['initial_latitude'] = $initialLocation['latitude'] ?? null;
+        $updateParameters['initial_longitude'] = $initialLocation['longitude'] ?? null;
+    }
+    $updateSql .= ' WHERE user_id = :user_id';
+    $updateParameters['user_id'] = $userId;
+    $updateStatement = $pdo->prepare($updateSql);
+    $updateStatement->execute($updateParameters);
 
     $_SESSION['name'] = $name;
     $profileStatement->execute(['user_id' => $userId]);

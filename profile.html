@@ -88,6 +88,25 @@
                 <div class="invalid-feedback">Enter a valid 9-digit Portuguese NIF or leave this field blank.</div>
               </div>
             </div>
+            <section id="courierInitialLocationSection" class="d-none" aria-labelledby="courierInitialLocationHeading">
+              <div class="form-group">
+                <h3 id="courierInitialLocationHeading" class="h5">Starting location</h3>
+                <p class="small text-muted">Set an approximate base point for your first delivery proposals. It is used until you complete a delivery, after which your latest completed delivery is used. This is not live location tracking.</p>
+              </div>
+              <div class="form-row">
+                <div class="form-group col-md-6">
+                  <label for="profileInitialLatitude">Starting latitude</label>
+                  <input id="profileInitialLatitude" name="initial_latitude" type="number" min="-90" max="90" step="0.000001" class="form-control">
+                  <div class="invalid-feedback">Enter a latitude between -90 and 90, and provide both coordinates.</div>
+                </div>
+                <div class="form-group col-md-6">
+                  <label for="profileInitialLongitude">Starting longitude</label>
+                  <input id="profileInitialLongitude" name="initial_longitude" type="number" min="-180" max="180" step="0.000001" class="form-control">
+                  <div class="invalid-feedback">Enter a longitude between -180 and 180, and provide both coordinates.</div>
+                </div>
+              </div>
+              <p class="small text-muted">Leave both fields blank to clear the starting location. Couriers without a starting location or completed deliveries are not eligible for proximity dispatch.</p>
+            </section>
             <div class="form-group">
               <label>Account role</label>
               <p id="accountProfileRole" class="cms-profile-role mb-0"></p>
@@ -216,6 +235,6 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js?profile-driving-licence=20261208-v2"></script>
+<script src="js/cms.js?profile-initial-location=20261208-v1"></script>
 </body>
 </html>

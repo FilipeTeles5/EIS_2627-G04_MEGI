@@ -12,6 +12,8 @@ CREATE TABLE IF NOT EXISTS users (
     email VARCHAR(254) NOT NULL,
     name VARCHAR(120) NOT NULL,
     phone VARCHAR(30) NULL,
+    initial_latitude DECIMAL(9, 6) NULL,
+    initial_longitude DECIMAL(9, 6) NULL,
     nif VARCHAR(20) NULL,
     role ENUM('client', 'courier', 'staff', 'admin') NOT NULL,
     approved_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'approved',
@@ -19,7 +21,17 @@ CREATE TABLE IF NOT EXISTS users (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id),
     UNIQUE KEY uq_users_username (username),
-    UNIQUE KEY uq_users_email (email)
+    UNIQUE KEY uq_users_email (email),
+    CONSTRAINT chk_users_initial_location_pair CHECK (
+        (initial_latitude IS NULL AND initial_longitude IS NULL)
+        OR (initial_latitude IS NOT NULL AND initial_longitude IS NOT NULL)
+    ),
+    CONSTRAINT chk_users_initial_latitude CHECK (
+        initial_latitude IS NULL OR initial_latitude BETWEEN -90 AND 90
+    ),
+    CONSTRAINT chk_users_initial_longitude CHECK (
+        initial_longitude IS NULL OR initial_longitude BETWEEN -180 AND 180
+    )
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- A Courier may have zero or one driving licence; categories are stored separately.
