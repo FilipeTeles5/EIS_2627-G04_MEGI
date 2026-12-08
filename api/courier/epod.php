@@ -4,14 +4,18 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/bootstrap.php';
 
 use Movio\BLL\CourierRouteLifecycleService;
+use Movio\BLL\DrivingLicenceVehicleEligibilityService;
 use Movio\DAL\CourierRouteLifecycleRepository;
+use Movio\DAL\DrivingLicenceVehicleEligibilityRepository;
 use Movio\Services\EpodStorage;
 use Movio\Services\EpodStorageException;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierRouteLifecycleRepository.php';
+require_once dirname(__DIR__, 2) . '/src/DAL/DrivingLicenceVehicleEligibilityRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteMapService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteLifecycleService.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/DrivingLicenceVehicleEligibilityService.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorage.php';
 require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
@@ -127,7 +131,10 @@ try {
     $pdo = movioDatabase();
     $service = new CourierRouteLifecycleService(
         new CourierRouteLifecycleRepository($pdo),
-        $storage
+        $storage,
+        new DrivingLicenceVehicleEligibilityService(
+            new DrivingLicenceVehicleEligibilityRepository($pdo)
+        )
     );
     $stage = 'begin_transaction';
     if (!$pdo->beginTransaction()) {

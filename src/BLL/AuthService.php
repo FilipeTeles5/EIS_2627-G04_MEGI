@@ -57,11 +57,31 @@ final class AuthService
         ];
     }
 
-    public function register(array $account, string $password): array
+    public function register(
+        array $account,
+        string $password,
+        ?string $hasDrivingLicence = null,
+        ?array $drivingLicence = null
+    ): array
     {
         $role = $account['role'] ?? null;
         if (!is_string($role)) {
             throw new InvalidArgumentException('Choose a supported account type.');
+        }
+
+        $licence = null;
+        if ($role === 'courier') {
+            if (!in_array($hasDrivingLicence, ['yes', 'no'], true)) {
+                throw new InvalidArgumentException('Select whether you have a driving licence.');
+            }
+            if ($hasDrivingLicence === 'yes') {
+                $licence = DrivingLicenceDataValidator::validate($drivingLicence ?? []);
+            }
+        } elseif (
+            $hasDrivingLicence !== null ||
+            $drivingLicence !== null
+        ) {
+            throw new InvalidArgumentException('Driving licence details are only accepted for Courier accounts.');
         }
 
         switch ($role) {
@@ -86,7 +106,8 @@ final class AuthService
             throw new RuntimeException('Could not secure the account password.');
         }
 
-        $userId = $this->repository->createAccount($account, $passwordHash);
+        $userId = $this->repository->createAccount($account, $passwordHash, $licence);
+
         return [
             'user_id' => $userId,
             'username' => $account['username'],
@@ -95,4 +116,5 @@ final class AuthService
             'role' => $account['role'],
         ];
     }
+
 }

@@ -1,6 +1,7 @@
 // Account and vehicle review decisions use the PHP API.
 
 let staffCourierApplications = [];
+let staffDrivingLicenceReviews = [];
 let staffVehicles = [];
 let staffVehicleApplications = [];
 let staffVehicleDecisionHistory = [];
@@ -215,6 +216,169 @@ async function staffApplyCourierDecision(userId, status, comment) {
     cmsToast((user?.name || 'Courier') +
         (status === 'approved' ? ' approved as Courier.' : ' rejected as Courier.'));
     return true;
+}
+
+// ---------- Driving licence reviews ----------
+
+function staffDrivingLicenceButton(action, userId) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = action === 'approved'
+        ? 'btn btn-sm btn-success mr-1'
+        : 'btn btn-sm btn-danger';
+    button.textContent = action === 'approved' ? 'Approve licence' : 'Reject licence';
+    button.dataset.action = action;
+    button.dataset.id = userId;
+    return button;
+}
+
+function staffRenderDrivingLicenceReviews() {
+    const body = document.getElementById('drivingLicenceReviewsBody');
+    if (!body) {
+        return;
+    }
+    body.replaceChildren();
+
+    if (staffDrivingLicenceReviews.length === 0) {
+        staffEmptyRow(body, 'No Courier accounts are available.', 5);
+        return;
+    }
+
+    staffDrivingLicenceReviews.forEach(courier => {
+        const row = document.createElement('tr');
+        row.dataset.courierId = String(courier.user_id);
+
+        const courierCell = document.createElement('td');
+        const courierName = document.createElement('strong');
+        courierName.textContent = courier.name;
+        const courierEmail = document.createElement('small');
+        courierEmail.className = 'd-block text-muted';
+        courierEmail.textContent = courier.email;
+        courierCell.append(courierName, courierEmail);
+        row.appendChild(courierCell);
+
+        const licenceCell = document.createElement('td');
+        if (!courier.has_driving_licence) {
+            licenceCell.textContent = 'No driving licence registered — bicycle deliveries only.';
+        } else {
+            licenceCell.textContent = 'Number: ' + courier.licence_number +
+                ' | Categories: ' + courier.categories.join(', ') +
+                ' | Expiry date: ' + staffFormatFullDate(courier.expiry_date);
+        }
+        row.appendChild(licenceCell);
+
+        const statusCell = document.createElement('td');
+        if (courier.has_driving_licence) {
+            statusCell.appendChild(staffStatusBadge(courier.licence_approval_status));
+        } else {
+            statusCell.textContent = 'Not registered';
+        }
+        row.appendChild(statusCell);
+
+        const accountCell = document.createElement('td');
+        accountCell.appendChild(staffStatusBadge(courier.account_approval_status));
+        row.appendChild(accountCell);
+
+        const decisionCell = document.createElement('td');
+        if (courier.licence_approval_status === 'pending') {
+            const approveButton = staffDrivingLicenceButton('approved', courier.user_id);
+            if (courier.licence_expired) {
+                approveButton.disabled = true;
+                approveButton.title = 'Expired licences cannot be approved.';
+            }
+            decisionCell.append(
+                approveButton,
+                staffDrivingLicenceButton('rejected', courier.user_id)
+            );
+            if (courier.licence_expired) {
+                const note = document.createElement('small');
+                note.className = 'd-block text-danger mt-1';
+                note.textContent = 'Expired licences cannot be approved.';
+                decisionCell.appendChild(note);
+            }
+        } else {
+            decisionCell.textContent = '-';
+        }
+        row.appendChild(decisionCell);
+        body.appendChild(row);
+    });
+}
+
+async function staffRefreshDrivingLicenceReviews() {
+    const body = document.getElementById('drivingLicenceReviewsBody');
+    try {
+        const result = await cmsAuthRequest('api/staff/driving-licences.php', 'GET');
+        const validStatuses = ['pending', 'approved', 'rejected'];
+        if (!Array.isArray(result.couriers) || result.couriers.some(courier =>
+            !courier ||
+            !Number.isSafeInteger(Number(courier.user_id)) ||
+            typeof courier.name !== 'string' ||
+            typeof courier.email !== 'string' ||
+            typeof courier.has_driving_licence !== 'boolean' ||
+            !Array.isArray(courier.categories) ||
+            courier.categories.some(category => typeof category !== 'string') ||
+            typeof courier.account_approval_status !== 'string' ||
+            (courier.has_driving_licence &&
+                (typeof courier.licence_number !== 'string' ||
+                    typeof courier.expiry_date !== 'string' ||
+                    !validStatuses.includes(courier.licence_approval_status) ||
+                    typeof courier.licence_expired !== 'boolean')) ||
+            (!courier.has_driving_licence &&
+                (courier.licence_number !== null ||
+                    courier.expiry_date !== null ||
+                    courier.licence_approval_status !== null ||
+                    courier.categories.length !== 0))
+        )) {
+            throw new Error('The server returned invalid driving licence information.');
+        }
+
+        staffDrivingLicenceReviews = result.couriers.map(courier => ({
+            ...courier,
+            user_id: Number(courier.user_id)
+        }));
+        staffRenderDrivingLicenceReviews();
+    } catch (error) {
+        console.error('Could not load driving licence information.', error);
+        if (body) {
+            body.replaceChildren();
+            staffEmptyRow(body, 'Could not load driving licence information.', 5);
+        }
+        cmsToast(error.message || 'Could not load driving licence information.');
+    }
+}
+
+async function staffApplyDrivingLicenceDecision(userId, decision) {
+    const body = document.getElementById('drivingLicenceReviewsBody');
+    const row = body?.querySelector('tr[data-courier-id="' + userId + '"]');
+    row?.querySelectorAll('button[data-action]').forEach(button => {
+        button.disabled = true;
+    });
+
+    try {
+        await cmsAuthRequest('api/staff/driving-licences.php', 'PUT', {
+            user_id: userId,
+            decision
+        });
+    } catch (error) {
+        console.error('Could not update the driving licence decision.', error);
+        cmsToast(error.message || 'Could not update the driving licence decision.');
+        row?.querySelectorAll('button[data-action]').forEach(button => {
+            button.disabled = false;
+        });
+        return;
+    }
+
+    cmsToast(decision === 'approved' ? 'Driving licence approved.' : 'Driving licence rejected.');
+    void staffRefreshDrivingLicenceReviews();
+}
+
+function staffDecideDrivingLicence(userId, action) {
+    if (!staffDrivingLicenceReviews.some(courier =>
+        courier.user_id === userId && courier.licence_approval_status === 'pending'
+    )) {
+        return;
+    }
+    void staffApplyDrivingLicenceDecision(userId, action);
 }
 
 // ---------- Vehicle reviews ----------
@@ -702,6 +866,9 @@ document.addEventListener('DOMContentLoaded', () => {
     ) {
         void staffRefreshCourierApplications();
     }
+    if (document.getElementById('drivingLicenceReviewsBody')) {
+        void staffRefreshDrivingLicenceReviews();
+    }
     if (
         document.getElementById('vehicleReviewsBody') ||
         document.getElementById('kpiPendingVehicles') ||
@@ -712,6 +879,7 @@ document.addEventListener('DOMContentLoaded', () => {
     staffRenderNotifications();
     staffRenderDashboard();
     staffBindDecisionButtons('courierApplicationsBody', staffDecideCourier);
+    staffBindDecisionButtons('drivingLicenceReviewsBody', staffDecideDrivingLicence);
     staffBindDecisionButtons('vehicleReviewsBody', staffDecideVehicle);
 
     const rejectForm = document.getElementById('rejectReasonForm');

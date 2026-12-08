@@ -2472,7 +2472,7 @@ async function cmsInitRoleAccess() {
                 'courier-vehicles.html': 'Your vehicles are loaded and updated through the database; changed details are submitted for Staff review.',
                 'staff.html': 'Courier applications, vehicle reviews and document alerts are loaded from the database.',
                 'staff-approvals.html': 'Courier applications and vehicle decisions are loaded and saved through the Staff API.',
-                'profile.html': 'Personal details are loaded and saved to the database. Sign-in email and account role cannot be changed here.'
+                'profile.html': 'Personal details are saved to the database. Couriers can also add or update driving licence details; sign-in email and account role cannot be changed here.'
             };
             const notice = document.createElement('p');
             notice.className = 'cms-demo-notice';
@@ -3024,6 +3024,19 @@ async function cmsLoadCourierVehiclesPage() {
                 badge.className = 'cms-badge ' + statusClass;
                 badge.textContent = statusLabel;
                 statusCell.appendChild(badge);
+                const drivingEligibility = document.createElement('span');
+                drivingEligibility.className = 'cms-badge ml-1 ' +
+                    (vehicle.driving_licence_eligible ? 'cms-badge-success' : 'cms-badge-danger');
+                drivingEligibility.textContent = vehicle.driving_licence_eligible
+                    ? 'Eligible to drive'
+                    : 'Licence restriction';
+                statusCell.appendChild(drivingEligibility);
+                if (!vehicle.driving_licence_eligible && vehicle.driving_licence_ineligibility_reason) {
+                    const reason = document.createElement('small');
+                    reason.className = 'd-block text-danger mt-1';
+                    reason.textContent = vehicle.driving_licence_ineligibility_reason;
+                    statusCell.appendChild(reason);
+                }
                 row.appendChild(statusCell);
                 const updatedCell = document.createElement('td');
                 updatedCell.textContent = formatDate(vehicle.documents_updated_at);
@@ -3048,6 +3061,19 @@ async function cmsLoadCourierVehiclesPage() {
             });
         }
 
+        [document.getElementById('vehicleLicenceEligibilityNotice'),
+            document.getElementById('vehicleEditLicenceEligibilityNotice')]
+            .filter(Boolean)
+            .forEach(notice => {
+                if (typeof result.eligibility_notice === 'string' && result.eligibility_notice !== '') {
+                    notice.textContent = result.eligibility_notice;
+                    notice.classList.remove('d-none');
+                } else {
+                    notice.textContent = '';
+                    notice.classList.add('d-none');
+                }
+            });
+
         const typeSelect = form.elements.type_id;
         typeSelect.disabled = false;
         typeSelect.replaceChildren();
@@ -3055,7 +3081,7 @@ async function cmsLoadCourierVehiclesPage() {
         placeholder.value = '';
         placeholder.textContent = 'Select vehicle type';
         typeSelect.appendChild(placeholder);
-        result.vehicle_types.forEach(type => {
+        result.vehicle_types.filter(type => type.eligible).forEach(type => {
             const option = document.createElement('option');
             option.value = String(type.type_id);
             option.textContent = type.type_name;
@@ -3074,20 +3100,6 @@ async function cmsLoadCourierVehiclesPage() {
             const vehicleSelect = updateForm.elements.vehicle_id;
             const editTypeSelect = updateForm.elements.type_id;
             const previousVehicleId = vehicleSelect.value;
-            editTypeSelect.replaceChildren();
-            const editTypePlaceholder = document.createElement('option');
-            editTypePlaceholder.value = '';
-            editTypePlaceholder.textContent = 'Select vehicle type';
-            editTypeSelect.appendChild(editTypePlaceholder);
-            result.vehicle_types.forEach(type => {
-                const option = document.createElement('option');
-                option.value = String(type.type_id);
-                option.textContent = type.type_name;
-                option.dataset.maxWeight = String(type.max_weight_kg);
-                option.dataset.maxVolume = String(type.max_vol_m3);
-                editTypeSelect.appendChild(option);
-            });
-            editTypeSelect.disabled = result.vehicle_types.length === 0;
             editTypeSelect.onchange = () => {
                 const selected = editTypeSelect.options[editTypeSelect.selectedIndex];
                 updateForm.elements.max_weight_kg.value = selected?.dataset.maxWeight || '';
@@ -3114,6 +3126,27 @@ async function cmsLoadCourierVehiclesPage() {
                 );
                 updateForm.elements.license_plate.value = vehicle?.license_plate || '';
                 updateForm.elements.model.value = vehicle?.model || '';
+                editTypeSelect.replaceChildren();
+                const editTypePlaceholder = document.createElement('option');
+                editTypePlaceholder.value = '';
+                editTypePlaceholder.textContent = vehicle ? 'Select an eligible vehicle type' : 'Select a vehicle first';
+                editTypeSelect.appendChild(editTypePlaceholder);
+                result.vehicle_types.forEach(type => {
+                    const isCurrentType = vehicle &&
+                        Number(vehicle.type_id) === Number(type.type_id);
+                    if (!type.eligible && !isCurrentType) return;
+                    const option = document.createElement('option');
+                    option.value = String(type.type_id);
+                    option.textContent = type.eligible
+                        ? type.type_name
+                        : type.type_name + ' (not eligible for your driving licence)';
+                    option.disabled = !type.eligible;
+                    option.dataset.maxWeight = String(type.max_weight_kg);
+                    option.dataset.maxVolume = String(type.max_vol_m3);
+                    editTypeSelect.appendChild(option);
+                });
+                editTypeSelect.disabled = !vehicle ||
+                    !result.vehicle_types.some(type => type.eligible);
                 editTypeSelect.value = vehicle ? String(vehicle.type_id) : '';
                 editTypeSelect.dispatchEvent(new Event('change'));
                 updateForm.elements.insurance_expiry_date.value = vehicle?.insurance_expiry_date || '';
@@ -4272,6 +4305,20 @@ document.addEventListener('DOMContentLoaded', async () => {
         const roleHint = document.getElementById('registerRoleHint');
         const submitButton = registerForm.querySelector('button[type="submit"]');
         const nifInput = registerForm.elements.nif;
+        const drivingLicenceQuestion = document.getElementById('drivingLicenceQuestion');
+        const drivingLicenceDetails = document.getElementById('drivingLicenceDetails');
+        const drivingLicenceBikeNotice = document.getElementById('drivingLicenceBikeNotice');
+        const licenceAnswerError = document.getElementById('drivingLicenceAnswerError');
+        const licenceCategoriesError = document.getElementById('drivingLicenceCategoriesError');
+        const licenceNumberInput = registerForm.elements.driving_licence_number;
+        const licenceExpiryInput = registerForm.elements.driving_licence_expiry;
+        const licenceCategoryInputs = [...registerForm.querySelectorAll('.driving-licence-category')];
+        const licenceAnswerInputs = [...registerForm.querySelectorAll('input[name="has_driving_licence"]')];
+        const minimumLicenceDate = new Date();
+        minimumLicenceDate.setMinutes(minimumLicenceDate.getMinutes() - minimumLicenceDate.getTimezoneOffset());
+        licenceExpiryInput.min = minimumLicenceDate.toISOString().slice(0, 10);
+        let licenceAnswerAttempted = false;
+        let licenceCategoriesAttempted = false;
         const validateNif = () => {
             const value = nifInput.value.trim();
             nifInput.setCustomValidity(
@@ -4282,6 +4329,80 @@ document.addEventListener('DOMContentLoaded', async () => {
         };
         nifInput.addEventListener('input', validateNif);
         validateNif();
+        const setLicenceFeedbackVisible = (feedback, visible) => {
+            feedback.classList.toggle('d-none', !visible);
+            feedback.classList.toggle('d-block', visible);
+        };
+        const clearDrivingLicenceDetails = () => {
+            licenceNumberInput.value = '';
+            licenceExpiryInput.value = '';
+            licenceNumberInput.setCustomValidity('');
+            licenceExpiryInput.setCustomValidity('');
+            [licenceNumberInput, licenceExpiryInput].forEach(input => {
+                input.classList.remove('is-invalid');
+            });
+            licenceCategoryInputs.forEach(input => {
+                input.checked = false;
+            });
+            licenceCategoriesAttempted = false;
+            setLicenceFeedbackVisible(licenceCategoriesError, false);
+        };
+        const clearDrivingLicence = () => {
+            licenceAnswerInputs.forEach(input => {
+                input.checked = false;
+                input.required = false;
+                input.classList.remove('is-invalid');
+            });
+            licenceAnswerAttempted = false;
+            setLicenceFeedbackVisible(licenceAnswerError, false);
+            clearDrivingLicenceDetails();
+        };
+        const updateDrivingLicenceFields = () => {
+            const isCourier = roleSelect.value === 'courier';
+            drivingLicenceQuestion.classList.toggle('d-none', !isCourier);
+            licenceAnswerInputs.forEach(input => {
+                input.required = isCourier;
+            });
+            const answer = licenceAnswerInputs.find(input => input.checked)?.value || '';
+            const hasLicence = isCourier && answer === 'yes';
+            const hasNoLicence = isCourier && answer === 'no';
+            drivingLicenceDetails.classList.toggle('d-none', !hasLicence);
+            drivingLicenceBikeNotice.classList.toggle('d-none', !hasNoLicence);
+            setLicenceFeedbackVisible(
+                licenceAnswerError,
+                licenceAnswerAttempted && !answer
+            );
+            licenceAnswerInputs.forEach(input => {
+                input.classList.toggle('is-invalid', licenceAnswerAttempted && !answer);
+            });
+            [
+                licenceNumberInput,
+                licenceExpiryInput
+            ].forEach(input => {
+                input.disabled = !hasLicence;
+                input.required = hasLicence && input === licenceNumberInput;
+            });
+            licenceExpiryInput.required = hasLicence;
+            licenceCategoryInputs.forEach(input => {
+                input.disabled = !hasLicence;
+            });
+            if (!isCourier) clearDrivingLicence();
+            if (isCourier && answer === 'no') clearDrivingLicenceDetails();
+            updateLicenceCategoryValidity();
+        };
+        const updateLicenceCategoryValidity = () => {
+            const hasCategory = licenceCategoryInputs.some(input => input.checked);
+            const requiresCategory = roleSelect.value === 'courier' &&
+                licenceAnswerInputs.some(input => input.checked && input.value === 'yes');
+            const isInvalid = requiresCategory && !hasCategory;
+            setLicenceFeedbackVisible(
+                licenceCategoriesError,
+                isInvalid && licenceCategoriesAttempted
+            );
+        };
+        const updateLicenceFieldValidity = input => {
+            input.classList.toggle('is-invalid', !cmsIsControlValid(input));
+        };
         const updateRoleHint = () => {
             if (roleHint && roleSelect) {
                 const roleMessages = {
@@ -4301,13 +4422,46 @@ document.addEventListener('DOMContentLoaded', async () => {
                         : 'Submit ' + (roleLabels[role] || 'Account') + ' Application';
                 }
             }
+            updateDrivingLicenceFields();
         };
         roleSelect?.addEventListener('change', updateRoleHint);
+        licenceAnswerInputs.forEach(input => input.addEventListener('change', event => {
+            licenceAnswerAttempted = false;
+            setLicenceFeedbackVisible(licenceAnswerError, false);
+            licenceAnswerInputs.forEach(answerInput => answerInput.classList.remove('is-invalid'));
+            if (event.currentTarget.value === 'yes') {
+                clearDrivingLicenceDetails();
+            }
+            updateDrivingLicenceFields();
+        }));
+        licenceCategoryInputs.forEach(input => input.addEventListener('change', () => {
+            licenceCategoriesAttempted = true;
+            updateLicenceCategoryValidity();
+        }));
+        [licenceNumberInput, licenceExpiryInput].forEach(input => {
+            ['input', 'change'].forEach(eventName => {
+                input.addEventListener(eventName, () => updateLicenceFieldValidity(input));
+            });
+        });
         updateRoleHint();
         registerForm.addEventListener('submit', async e => {
             e.preventDefault();
-            if (!cmsValidate(registerForm)) return;
             const role = registerForm.elements['role'].value;
+            if (role === 'courier' && !licenceAnswerInputs.some(input => input.checked)) {
+                licenceAnswerAttempted = true;
+                setLicenceFeedbackVisible(licenceAnswerError, true);
+                licenceAnswerInputs.forEach(input => input.classList.add('is-invalid'));
+                licenceAnswerInputs[0].focus();
+                return;
+            }
+            licenceCategoriesAttempted = role === 'courier' &&
+                licenceAnswerInputs.some(input => input.checked && input.value === 'yes');
+            updateLicenceCategoryValidity();
+            if (!cmsValidate(registerForm)) return;
+            if (licenceCategoriesAttempted &&
+                !licenceCategoryInputs.some(input => input.checked)) {
+                return;
+            }
             const profile = {
                 name: registerForm.elements.name.value.trim(),
                 username: registerForm.elements.username.value.trim(),
@@ -4317,6 +4471,17 @@ document.addEventListener('DOMContentLoaded', async () => {
                 role,
                 password: registerForm.elements.password.value
             };
+            const hasDrivingLicence = licenceAnswerInputs.find(input => input.checked)?.value;
+            if (role === 'courier') {
+                profile.has_driving_licence = hasDrivingLicence || '';
+                if (hasDrivingLicence === 'yes') {
+                    profile.driving_licence_number = licenceNumberInput.value.trim();
+                    profile.driving_licence_expiry = licenceExpiryInput.value;
+                    profile.driving_licence_categories = licenceCategoryInputs
+                        .filter(input => input.checked)
+                        .map(input => input.value);
+                }
+            }
             if (submitButton) submitButton.disabled = true;
             try {
                 const response = await cmsAuthRequest('api/auth/register.php', 'POST', profile);
@@ -4352,6 +4517,11 @@ document.addEventListener('DOMContentLoaded', async () => {
         const status = document.getElementById('accountProfileStatus');
         const submitButton = accountProfileForm.querySelector('button[type="submit"]');
         const role = cmsGetRole();
+        const profileLayout = document.getElementById('accountProfileLayout');
+        const drivingLicenceColumn = document.getElementById('courierDrivingLicenceColumn');
+        const drivingLicenceSection = document.getElementById('courierDrivingLicenceSection');
+        const drivingLicenceForm = document.getElementById('courierDrivingLicenceForm');
+        let loadCourierDrivingLicence = null;
         const email = sessionStorage.getItem(cmsEmailKey) || '';
         const nifInput = accountProfileForm.elements.nif;
         const usernameInput = accountProfileForm.elements.username;
@@ -4374,6 +4544,195 @@ document.addEventListener('DOMContentLoaded', async () => {
         usernameInput.addEventListener('input', validateUsername);
         nifInput.addEventListener('input', validateNif);
 
+        if (drivingLicenceSection && role === 'courier') {
+            const licenceNumber = drivingLicenceForm.elements.licence_number;
+            const licenceExpiry = drivingLicenceForm.elements.expiry_date;
+            const licenceCategories = [...drivingLicenceForm.querySelectorAll('.driving-licence-category')];
+            const categoryError = document.getElementById('courierDrivingLicenceCategoriesError');
+            const licenceNotice = document.getElementById('courierDrivingLicenceNotice');
+            const routeLockNotice = document.getElementById('courierDrivingLicenceRouteLock');
+            const noLicenceMessage = document.getElementById('courierNoDrivingLicence');
+            const licenceDetails = document.getElementById('courierDrivingLicenceDetails');
+            const licenceCategoriesDisplay = document.getElementById('courierDrivingLicenceCategories');
+            const vehicleTypesDisplay = document.getElementById('courierDrivingLicenceVehicleTypes');
+            const approvalDisplay = document.getElementById('courierDrivingLicenceApproval');
+            const addButton = document.getElementById('courierDrivingLicenceAddButton');
+            const editButton = document.getElementById('courierDrivingLicenceEditButton');
+            const cancelButton = document.getElementById('courierDrivingLicenceCancelButton');
+            const licenceStatus = document.getElementById('courierDrivingLicenceFormStatus');
+            const licenceSubmitButton = drivingLicenceForm.querySelector('button[type="submit"]');
+            let currentLicenceResponse = null;
+            let categoriesAttempted = false;
+
+            const minimumLicenceDate = new Date();
+            minimumLicenceDate.setMinutes(minimumLicenceDate.getMinutes() - minimumLicenceDate.getTimezoneOffset());
+            licenceExpiry.min = minimumLicenceDate.toISOString().slice(0, 10);
+
+            const updateCategoriesValidity = () => {
+                const hasCategory = licenceCategories.some(input => input.checked);
+                categoryError.classList.toggle('d-none', !categoriesAttempted || hasCategory);
+                categoryError.classList.toggle('d-block', categoriesAttempted && !hasCategory);
+                return hasCategory;
+            };
+            const formatLicenceDate = value => {
+                const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
+                return match ? `${match[3]}/${match[2]}/${match[1]}` : String(value);
+            };
+            const renderChips = (container, values, className) => {
+                container.textContent = '';
+                values.forEach(value => {
+                    const chip = document.createElement('span');
+                    chip.className = className;
+                    chip.textContent = value;
+                    container.appendChild(chip);
+                });
+            };
+            const resetLicenceValidation = () => {
+                categoriesAttempted = false;
+                drivingLicenceForm.classList.remove('was-validated');
+                [licenceNumber, licenceExpiry, ...licenceCategories]
+                    .forEach(input => input.classList.remove('is-invalid'));
+                categoryError.classList.add('d-none');
+                categoryError.classList.remove('d-block');
+                licenceStatus.textContent = '';
+                licenceStatus.classList.remove('text-danger', 'text-success');
+            };
+            const renderLicence = response => {
+                if (
+                    !response ||
+                    !Array.isArray(response.allowed_vehicle_types) ||
+                    typeof response.route_active !== 'boolean' ||
+                    !(response.licence === null || typeof response.licence === 'object')
+                ) {
+                    throw new Error('The server returned invalid driving licence information.');
+                }
+                currentLicenceResponse = response;
+                const licence = response.licence;
+                const hasLicence = licence !== null;
+                addButton.disabled = response.route_active;
+                editButton.disabled = response.route_active;
+                addButton.setAttribute('aria-disabled', String(response.route_active));
+                editButton.setAttribute('aria-disabled', String(response.route_active));
+                routeLockNotice.classList.toggle('d-none', !response.route_active);
+                noLicenceMessage.classList.toggle('d-none', hasLicence);
+                licenceDetails.classList.toggle('d-none', !hasLicence);
+                addButton.classList.toggle('d-none', hasLicence);
+                editButton.classList.toggle('d-none', !hasLicence);
+
+                if (!hasLicence) {
+                    licenceNotice.textContent = '';
+                    licenceNotice.classList.add('d-none');
+                    return;
+                }
+
+                document.getElementById('courierDrivingLicenceNumber').textContent = licence.licence_number;
+                renderChips(licenceCategoriesDisplay, licence.categories, 'cms-driving-licence-chip');
+                document.getElementById('courierDrivingLicenceExpiry').textContent =
+                    formatLicenceDate(licence.expiry_date);
+                const approvalStatus = String(licence.approval_status);
+                const statusStyles = {
+                    approved: 'cms-badge-success',
+                    pending: 'cms-badge-warning',
+                    rejected: 'cms-badge-danger'
+                };
+                approvalDisplay.className = 'cms-badge ' +
+                    (licence.expired ? 'cms-badge-danger' : (statusStyles[approvalStatus] || 'cms-badge-muted'));
+                approvalDisplay.textContent = approvalStatus.charAt(0).toUpperCase() + approvalStatus.slice(1) +
+                    (licence.expired ? ' (expired)' : '');
+                const allowedVehicleTypes = response.allowed_vehicle_types;
+                renderChips(
+                    vehicleTypesDisplay,
+                    allowedVehicleTypes.length ? allowedVehicleTypes : ['None'],
+                    'cms-driving-licence-chip'
+                );
+                if (typeof response.message === 'string' && response.message !== '') {
+                    licenceNotice.textContent = response.message;
+                    licenceNotice.classList.remove('d-none');
+                } else {
+                    licenceNotice.textContent = '';
+                    licenceNotice.classList.add('d-none');
+                }
+            };
+            const openLicenceEditor = () => {
+                if (currentLicenceResponse?.route_active) return;
+                const licence = currentLicenceResponse?.licence;
+                licenceNumber.value = licence?.licence_number || '';
+                licenceExpiry.value = licence?.expiry_date || '';
+                licenceCategories.forEach(input => {
+                    input.checked = Boolean(licence?.categories.includes(input.value));
+                });
+                resetLicenceValidation();
+                drivingLicenceForm.classList.remove('d-none');
+                licenceNumber.focus();
+            };
+            const closeLicenceEditor = () => {
+                drivingLicenceForm.classList.add('d-none');
+                resetLicenceValidation();
+            };
+
+            licenceCategories.forEach(input => input.addEventListener('change', () => {
+                categoriesAttempted = true;
+                updateCategoriesValidity();
+            }));
+            [licenceNumber, licenceExpiry].forEach(input => {
+                ['input', 'change'].forEach(eventName => {
+                    input.addEventListener(eventName, () => {
+                        input.classList.toggle('is-invalid', !cmsIsControlValid(input));
+                    });
+                });
+            });
+            addButton.addEventListener('click', openLicenceEditor);
+            editButton.addEventListener('click', openLicenceEditor);
+            cancelButton.addEventListener('click', closeLicenceEditor);
+            drivingLicenceForm.addEventListener('submit', async event => {
+                event.preventDefault();
+                categoriesAttempted = true;
+                const hasCategory = updateCategoriesValidity();
+                const fieldsValid = cmsValidate(drivingLicenceForm);
+                if (!fieldsValid || !hasCategory) return;
+
+                const payload = {
+                    licence_number: licenceNumber.value.trim(),
+                    expiry_date: licenceExpiry.value,
+                    categories: licenceCategories.filter(input => input.checked).map(input => input.value)
+                };
+                licenceSubmitButton.disabled = true;
+                licenceStatus.textContent = 'Saving driving licence...';
+                licenceStatus.classList.remove('text-danger', 'text-success');
+                try {
+                    const response = await cmsAuthRequest('api/courier/driving-licence.php', 'PUT', payload);
+                    renderLicence(response);
+                    const successMessage = response.submission_message ||
+                        (response.changed
+                            ? 'Driving licence submitted for Staff approval.'
+                            : 'No changes were made; the existing approval status was preserved.');
+                    licenceStatus.textContent = successMessage;
+                    licenceStatus.classList.add('text-success');
+                    if (!response.message) {
+                        licenceNotice.textContent = successMessage;
+                        licenceNotice.classList.remove('d-none');
+                    }
+                    closeLicenceEditor();
+                    cmsToast(successMessage);
+                } catch (error) {
+                    console.error('Could not update the driving licence.', error);
+                    licenceStatus.textContent = error.message || 'Could not save your driving licence.';
+                    licenceStatus.classList.add('text-danger');
+                    cmsToast(licenceStatus.textContent);
+                } finally {
+                    licenceSubmitButton.disabled = false;
+                }
+            });
+
+            loadCourierDrivingLicence = () => cmsAuthRequest('api/courier/driving-licence.php', 'GET')
+                .then(renderLicence)
+                .catch(error => {
+                    console.error('Could not load Courier driving licence information.', error);
+                    licenceNotice.textContent = error.message || 'Could not load driving licence information.';
+                    licenceNotice.classList.remove('d-none');
+                });
+        }
+
         try {
             const response = await cmsAuthRequest('api/auth/profile.php', 'GET');
             const profile = response.user;
@@ -4392,6 +4751,16 @@ document.addEventListener('DOMContentLoaded', async () => {
             validateUsername();
             validateNif();
             submitButton.disabled = false;
+            if (profile.role === 'courier' && loadCourierDrivingLicence) {
+                profileLayout.classList.add('cms-profile-layout--courier');
+                drivingLicenceColumn.classList.remove('d-none');
+                drivingLicenceSection.classList.remove('d-none');
+                loadCourierDrivingLicence();
+            } else if (drivingLicenceSection) {
+                profileLayout.classList.remove('cms-profile-layout--courier');
+                drivingLicenceColumn.classList.add('d-none');
+                drivingLicenceSection.classList.add('d-none');
+            }
         } catch (error) {
             console.error('Could not load the account profile.', error);
             status.textContent = error.message || 'Could not load your profile. Refresh the page to try again.';

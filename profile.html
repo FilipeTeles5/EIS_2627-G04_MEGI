@@ -9,7 +9,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@100;200;300;400;500;600;700;800;900&display=swap" rel="stylesheet">
     <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.10.0/css/all.min.css" rel="stylesheet">
     <link href="css/style.css" rel="stylesheet">
-    <link href="css/cms.css" rel="stylesheet">
+    <link href="css/cms.css?profile-layout=20261208-v2" rel="stylesheet">
 </head>
 <body>
 <!-- Shared public navigation with a session-aware account menu. -->
@@ -49,8 +49,8 @@
 <!-- Editable personal details and read-only account identity. -->
 <main class="container-fluid py-5">
   <div class="container">
-    <div class="row justify-content-center">
-      <div class="col-lg-8 mb-4">
+    <div id="accountProfileLayout" class="row cms-profile-layout justify-content-center align-items-start">
+      <div id="accountProfileColumn" class="col-12 col-lg-8 cms-profile-personal-column mb-4">
         <section class="cms-panel p-4 p-md-5">
           <div class="cms-panel-title">
             <div><h2 class="h4">Personal details</h2><small>Changes are saved to your account.</small></div>
@@ -97,6 +97,88 @@
           </form>
         </section>
       </div>
+      <div id="courierDrivingLicenceColumn" class="col-12 cms-profile-driving-licence-column d-none mb-4">
+        <section id="courierDrivingLicenceSection" class="cms-panel p-4 p-md-4" aria-labelledby="courierDrivingLicenceHeading">
+          <div class="cms-panel-title">
+            <div><h2 id="courierDrivingLicenceHeading" class="h4">Driving licence</h2><small>Manage your licence details and Staff approval status.</small></div>
+          </div>
+          <p id="courierDrivingLicenceNotice" class="cms-alert cms-alert-info d-none" role="status"></p>
+          <p id="courierNoDrivingLicence" class="cms-driving-licence-empty d-none">No driving licence registered</p>
+          <div id="courierDrivingLicenceDetails" class="d-none">
+            <div class="cms-driving-licence-facts">
+              <div class="cms-driving-licence-fact">
+                <span class="cms-driving-licence-label">Licence number</span>
+                <strong id="courierDrivingLicenceNumber" class="cms-driving-licence-value"></strong>
+              </div>
+              <div class="cms-driving-licence-fact">
+                <span class="cms-driving-licence-label">Expiry date</span>
+                <strong id="courierDrivingLicenceExpiry" class="cms-driving-licence-value"></strong>
+              </div>
+              <div class="cms-driving-licence-fact">
+                <span class="cms-driving-licence-label">Approval status</span>
+                <span id="courierDrivingLicenceApproval" class="cms-badge"></span>
+              </div>
+              <div class="cms-driving-licence-fact cms-driving-licence-fact-wide">
+                <span class="cms-driving-licence-label">Driving licence categories</span>
+                <div id="courierDrivingLicenceCategories" class="cms-driving-licence-chip-list" aria-label="Driving licence categories"></div>
+              </div>
+            </div>
+            <div class="cms-driving-licence-vehicles">
+              <div class="cms-driving-licence-vehicles-heading">
+                <i class="fa fa-truck" aria-hidden="true"></i>
+                <span>Allowed vehicle types</span>
+              </div>
+              <div id="courierDrivingLicenceVehicleTypes" class="cms-driving-licence-chip-list cms-driving-licence-vehicle-list"></div>
+            </div>
+          </div>
+          <div class="cms-driving-licence-actions">
+            <button id="courierDrivingLicenceEditButton" class="btn btn-primary cms-driving-licence-edit-btn d-none" type="button" aria-describedby="courierDrivingLicenceRouteLock">Update driving licence</button>
+            <button id="courierDrivingLicenceAddButton" class="btn btn-primary cms-driving-licence-edit-btn d-none" type="button" aria-describedby="courierDrivingLicenceRouteLock">Add driving licence</button>
+            <p id="courierDrivingLicenceRouteLock" class="cms-alert cms-alert-info cms-driving-licence-route-lock d-none" role="status">Driving licence details cannot be changed while you have an active route.</p>
+          </div>
+          <form id="courierDrivingLicenceForm" class="needs-validation d-none" novalidate>
+            <div class="form-row">
+              <div class="form-group col-md-6">
+                <label for="courierDrivingLicenceNumberInput">Driving licence number</label>
+                <input id="courierDrivingLicenceNumberInput" name="licence_number" class="form-control" maxlength="100" required>
+                <div class="invalid-feedback">Enter your driving licence number.</div>
+              </div>
+              <div class="form-group col-md-6">
+                <label for="courierDrivingLicenceExpiryInput">Expiry date</label>
+                <input id="courierDrivingLicenceExpiryInput" name="expiry_date" type="date" class="form-control" required>
+                <div class="invalid-feedback">Enter a valid, non-expired date.</div>
+              </div>
+            </div>
+            <fieldset class="form-group">
+              <legend class="h6">Driving licence categories</legend>
+              <div class="form-row">
+                <div class="col-md-4 col-sm-6">
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="profileLicenceCategoryAM" name="categories[]" value="AM"><label class="custom-control-label" for="profileLicenceCategoryAM">AM</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="profileLicenceCategoryA1" name="categories[]" value="A1"><label class="custom-control-label" for="profileLicenceCategoryA1">A1</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="profileLicenceCategoryA2" name="categories[]" value="A2"><label class="custom-control-label" for="profileLicenceCategoryA2">A2</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="profileLicenceCategoryA" name="categories[]" value="A"><label class="custom-control-label" for="profileLicenceCategoryA">A</label></div>
+                </div>
+                <div class="col-md-4 col-sm-6">
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="profileLicenceCategoryB1" name="categories[]" value="B1"><label class="custom-control-label" for="profileLicenceCategoryB1">B1</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="profileLicenceCategoryB" name="categories[]" value="B"><label class="custom-control-label" for="profileLicenceCategoryB">B</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="profileLicenceCategoryBE" name="categories[]" value="BE"><label class="custom-control-label" for="profileLicenceCategoryBE">BE</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="profileLicenceCategoryC1" name="categories[]" value="C1"><label class="custom-control-label" for="profileLicenceCategoryC1">C1</label></div>
+                </div>
+                <div class="col-md-4 col-sm-6">
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="profileLicenceCategoryC1E" name="categories[]" value="C1E"><label class="custom-control-label" for="profileLicenceCategoryC1E">C1E</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="profileLicenceCategoryC" name="categories[]" value="C"><label class="custom-control-label" for="profileLicenceCategoryC">C</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="profileLicenceCategoryCE" name="categories[]" value="CE"><label class="custom-control-label" for="profileLicenceCategoryCE">CE</label></div>
+                </div>
+              </div>
+              <div class="small text-muted">Select at least one category shown on your licence.</div>
+              <div id="courierDrivingLicenceCategoriesError" class="invalid-feedback d-none">Select at least one valid category.</div>
+            </fieldset>
+            <button class="btn btn-primary px-4" type="submit">Save driving licence</button>
+            <button id="courierDrivingLicenceCancelButton" class="btn btn-outline-secondary ml-2" type="button">Cancel</button>
+            <p id="courierDrivingLicenceFormStatus" class="mb-0 mt-3" role="status" aria-live="polite"></p>
+          </form>
+        </section>
+      </div>
     </div>
   </div>
 </main>
@@ -134,6 +216,6 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js?profile-backend=20261119-v3"></script>
+<script src="js/cms.js?profile-driving-licence=20261208-v2"></script>
 </body>
 </html>

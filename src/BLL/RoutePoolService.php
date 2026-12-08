@@ -11,14 +11,16 @@ use RuntimeException;
 final class RoutePoolService
 {
     private RoutePoolRepository $repository;
+    private DrivingLicenceVehicleEligibilityService $drivingLicenceEligibility;
     private VehicleDocumentStorage $documentStorage;
 
     public function __construct(
         RoutePoolRepository $repository,
+        DrivingLicenceVehicleEligibilityService $drivingLicenceEligibility,
         ?VehicleDocumentStorage $documentStorage = null
-    )
-    {
+    ) {
         $this->repository = $repository;
+        $this->drivingLicenceEligibility = $drivingLicenceEligibility;
         $this->documentStorage = $documentStorage ?? new VehicleDocumentStorage();
     }
 
@@ -74,6 +76,7 @@ final class RoutePoolService
             )) {
             throw new InvalidArgumentException('Select an approved vehicle belonging to this Courier.');
         }
+        $this->drivingLicenceEligibility->requireEligibleType($courierId, $vehicle['type_name']);
         return $vehicle;
     }
 

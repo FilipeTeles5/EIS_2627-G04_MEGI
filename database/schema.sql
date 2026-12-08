@@ -22,6 +22,31 @@ CREATE TABLE IF NOT EXISTS users (
     UNIQUE KEY uq_users_email (email)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- A Courier may have zero or one driving licence; categories are stored separately.
+CREATE TABLE IF NOT EXISTS driving_licences (
+    licence_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+    courier_id INT UNSIGNED NOT NULL,
+    licence_number VARCHAR(100) NOT NULL,
+    expiry_date DATE NOT NULL,
+    approval_status ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (licence_id),
+    UNIQUE KEY uq_driving_licences_courier (courier_id),
+    CONSTRAINT fk_driving_licences_courier
+        FOREIGN KEY (courier_id) REFERENCES users (user_id)
+        ON UPDATE CASCADE ON DELETE RESTRICT
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS driving_licence_categories (
+    licence_id INT UNSIGNED NOT NULL,
+    category ENUM('AM', 'A1', 'A2', 'A', 'B1', 'B', 'BE', 'C1', 'C1E', 'C', 'CE') NOT NULL,
+    PRIMARY KEY (licence_id, category),
+    CONSTRAINT fk_driving_licence_categories_licence
+        FOREIGN KEY (licence_id) REFERENCES driving_licences (licence_id)
+        ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Courier vehicles, vehicle categories, and staff review history.
 -- Vehicle-type capacity columns are part of the canonical schema; standard capacities are seeded separately.
 CREATE TABLE IF NOT EXISTS vehicle_types (

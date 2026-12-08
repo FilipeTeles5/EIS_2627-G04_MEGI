@@ -12,20 +12,23 @@ use Throwable;
 final class CourierVehicleService
 {
     private CourierVehicleRepository $repository;
+    private DrivingLicenceVehicleEligibilityService $drivingLicenceEligibility;
     private VehicleDocumentStorage $documentStorage;
 
     public function __construct(
         CourierVehicleRepository $repository,
+        DrivingLicenceVehicleEligibilityService $drivingLicenceEligibility,
         ?VehicleDocumentStorage $documentStorage = null
-    )
-    {
+    ) {
         $this->repository = $repository;
+        $this->drivingLicenceEligibility = $drivingLicenceEligibility;
         $this->documentStorage = $documentStorage ?? new VehicleDocumentStorage();
     }
 
     public function getVehicleData(int $courierId): array
     {
         $vehicles = $this->repository->getVehiclesByCourier($courierId);
+        $eligibility = $this->drivingLicenceEligibility->getCourierEligibility($courierId);
         foreach ($vehicles as &$vehicle) {
             $vehicle['insurance_document_status'] = $this->documentStorage->documentStatus(
                 $vehicle['insurance_expiry_date'],
@@ -38,12 +41,31 @@ final class CourierVehicleService
             $vehicle['documents_eligible'] =
                 in_array($vehicle['insurance_document_status'], ['valid', 'expiring'], true) &&
                 in_array($vehicle['inspection_document_status'], ['valid', 'expiring'], true);
+            $vehicleEligibility = $this->drivingLicenceEligibility->assessType(
+                $eligibility['licence'],
+                $vehicle['type_name']
+            );
+            $vehicle['driving_licence_eligible'] = $vehicleEligibility['eligible'];
+            $vehicle['driving_licence_ineligibility_reason'] = $vehicleEligibility['reason'];
         }
         unset($vehicle);
 
+        $vehicleTypes = $this->repository->getTypes();
+        foreach ($vehicleTypes as &$vehicleType) {
+            $vehicleEligibility = $this->drivingLicenceEligibility->assessType(
+                $eligibility['licence'],
+                $vehicleType['type_name']
+            );
+            $vehicleType['eligible'] = $vehicleEligibility['eligible'];
+            $vehicleType['eligibility_reason'] = $vehicleEligibility['reason'];
+        }
+        unset($vehicleType);
+
         return [
             'vehicles' => $vehicles,
-            'vehicle_types' => $this->repository->getTypes(),
+            'vehicle_types' => $vehicleTypes,
+            'licence_eligibility' => $eligibility['licence'],
+            'eligibility_notice' => $eligibility['restriction_message'],
         ];
     }
 
@@ -67,6 +89,7 @@ final class CourierVehicleService
         if ($type === false) {
             throw new InvalidArgumentException('The selected vehicle type does not exist.');
         }
+        $this->drivingLicenceEligibility->requireEligibleType($courierId, $type['type_name']);
         if ($this->repository->licensePlateExists($licensePlate)) {
             throw new InvalidArgumentException('A vehicle with this license plate already exists.');
         }
@@ -165,6 +188,9 @@ final class CourierVehicleService
         if ($type === false) {
             throw new InvalidArgumentException('The selected vehicle type does not exist.');
         }
+        if ((int) $typeId !== (int) $vehicle['type_id']) {
+            $this->drivingLicenceEligibility->requireEligibleType($courierId, $type['type_name']);
+        }
         if ($this->repository->licensePlateExists($licensePlate, (int) $vehicleId)) {
             throw new InvalidArgumentException('A vehicle with this license plate already exists.');
         }
@@ -253,18 +279,32 @@ final class CourierVehicleService
         ];
     }
 
-    public function getApprovedVehicles(int $courierId): array
+    public function getApprovedVehicles(int $courierId, bool $forUpdate = false): array
     {
+        $eligibility = $this->drivingLicenceEligibility->getCourierEligibility($courierId, $forUpdate);
         return array_values(array_filter(
             $this->repository->getApprovedVehicles($courierId),
-            fn(array $vehicle): bool => $this->hasValidDocuments($vehicle)
+            fn(array $vehicle): bool => $this->hasValidDocuments($vehicle) &&
+                $this->drivingLicenceEligibility->assessType(
+                    $eligibility['licence'],
+                    $vehicle['type_name']
+                )['eligible']
         ));
     }
 
-    public function getApprovedVehicle(int $courierId, int $vehicleId): array|false
+    public function getApprovedVehicle(int $courierId, int $vehicleId, bool $forUpdate = false): array|false
     {
         $vehicle = $this->repository->getApprovedVehicle($courierId, $vehicleId);
-        return $vehicle !== false && $this->hasValidDocuments($vehicle) ? $vehicle : false;
+        if ($vehicle === false || !$this->hasValidDocuments($vehicle)) {
+            return false;
+        }
+        $eligibility = $this->drivingLicenceEligibility->getCourierEligibility($courierId, $forUpdate);
+        return $this->drivingLicenceEligibility->assessType(
+            $eligibility['licence'],
+            $vehicle['type_name']
+        )['eligible']
+            ? $vehicle
+            : false;
     }
 
     public function documentStatus(?string $expiryDate, ?string $filename): string

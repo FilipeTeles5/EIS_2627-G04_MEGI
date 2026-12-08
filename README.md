@@ -65,7 +65,9 @@ The project has no Composer or test-framework dependency. Run its database-indep
 & "C:\xampp\php\php.exe" tests\php-cli.php
 ```
 
-The checks cover authentication and password hashing, the Client/Courier/Staff registration approval states, vehicle-document privacy and expiry eligibility, weight/volume capacity limits, stable route-stop ordering and pickup-before-delivery, PNG validation, blank-signature rejection and the e-POD upload-size limit. They use temporary files only and do not connect to or alter MySQL. The test runner requires `fileinfo` and `zlib`; it does not require GD.
+The checks cover authentication and password hashing, the Client/Courier/Staff registration approval states, Courier licence persistence and Staff review (including account independence, rejection, expiry and Courier-only decisions), vehicle-document privacy and expiry eligibility, weight/volume capacity limits, stable route-stop ordering and pickup-before-delivery, PNG validation, blank-signature rejection and the e-POD upload-size limit. They use SQLite in memory and temporary files only; they do not connect to or alter MySQL. The test runner requires `fileinfo` and `zlib`; it does not require GD.
+
+The MySQL-backed WP3 checks `tests\wp3-proximity-allocation-db.php` and `tests\wp3-delivery-proposals-db.php` require the schema and demo data to be present. They create temporary fixtures in a transaction and roll the database changes back. The proximity test also verifies that a licence-ineligible Courier is excluded from Dispatch and cannot start a route with a Van; the proposal test verifies licence revalidation at acceptance. Run these only against a disposable development database.
 
 Run `& "C:\xampp\php\php.exe" tests\wp3-session-revalidation-db.php` with the local database available to verify that pending/rejected Staff and Courier accounts, and sessions with a stale role, are denied. The test uses a transaction and rolls back its account-state changes.
 
@@ -76,6 +78,12 @@ Implemented WP2 functionality includes vehicle-type capacity checks, approved-ve
 Mutating route/order operations require an approved Courier and an approved, owned vehicle where applicable. Protected pages and APIs revalidate the session's current role and approval status; if a Courier becomes unapproved, the existing session can no longer read or mutate Courier data. The operational policy for resolving that Courier's active route remains intentionally unspecified; this implementation does not invent a reassignment or completion path.
 
 WP3 delivery-proposal selection, dispatch, Courier authorization, route assignment after acceptance and the Courier dashboard proposal interface are implemented. Couriers receive eligible paid orders as proposals and cannot claim arbitrary unassigned orders. WP4 re-weighing and Return-to-Origin (RTO) are implemented (see **WP4 Re-weighing, RTO, analytics and CSV** below): an order on `rto_hold` blocks route progress and a `returned` order does not block route completion. Unresolved cancellations still conservatively block normal route completion.
+
+### Driving licence and vehicle compatibility
+
+Motorized vehicle eligibility is determined by the Courier's registered licence: Moto requires an approved, unexpired category A licence, Van requires category B, and Truck requires category C. A Bike does not require a licence. The same server-side rule is applied when registering or changing a vehicle type, assigning orders to a route, starting a route and selecting or accepting a Dispatch proposal. Vehicles that are no longer eligible remain listed and are not automatically deleted or unapproved.
+
+If a licence expires or loses approval while a route is active, the route and its existing deliveries are not automatically cancelled or interrupted. The current route workflow remains available to finish it; the ineligible motorized vehicle is excluded from new assignments and cannot start another route. Operational handling beyond that existing flow (for example pausing or reassigning an active route) remains for a later policy decision.
 
 ## Multi-stop Courier route maps
 
@@ -367,6 +375,16 @@ SetEnv EPOD_STORAGE_DIR "C:/xampp/private/movio-epods"
 ```
 
 Keep the directory outside `htdocs`; the API rejects a configured directory inside `DOCUMENT_ROOT`. Grant the Apache service identity read/write/modify access to the private directory and limit access for other Windows accounts. On Linux, create the directory with restrictive permissions (the application requests mode `0700` for a new directory and `0600` for stored files). Enable PHP `file_uploads`, `fileinfo`, `zlib` and `pdo_mysql`; set `upload_max_filesize=5M` and `post_max_size=12M` in the PHP configuration used by Apache, then restart it. The application rejects empty files, files above 5 MB, images wider/taller than 4096 pixels or above 8 megapixels, mismatched MIME/image formats, and unsupported proof types. Photos accept JPEG or PNG; signatures accept PNG only. Signature PNG data is decoded and must contain enough visible non-white strokes to distinguish it from a blank canvas. This content check does not verify the recipient's identity or the legal authenticity of a signature.
+
+## Driving licence registration
+
+Courier registration now asks whether the applicant has a driving licence. Selecting **No** creates the ordinary pending Courier application without a licence row and does not reject the application. Selecting **Yes** requires a licence number, at least one supported category and a non-expired expiry date. The account, pending licence and categories are inserted in one database transaction. No driving licence document is collected or stored. Staff review declared licence information separately from the Courier account and can approve or reject a pending licence; an expired licence cannot be approved. The licence decision does not change account approval. Vehicle-category compatibility is enforced as described above.
+
+Driving licences use `driving_licences` (one optional row per Courier) and `driving_licence_categories` (one row per selected category). For an existing database, back it up and execute the table SQL for these tables from `database/schema.sql` in phpMyAdmin; importing the whole schema does not update existing tables. If the previous version of this feature was already applied, remove its now-unused column with `ALTER TABLE driving_licences DROP COLUMN document_path;`. The seed uses clearly fictional licence numbers: Courier 3 has approved category B for the Van, and Courier 6 has approved categories A and A1 for the Moto. It also includes pending, rejected and expired examples; Courier 11 remains without a licence and has a bicycle. The Staff licence table lists all Couriers, including already-approved accounts and accounts without a licence, so licence decisions remain independent of account decisions.
+
+The Staff-only `GET` and `PUT api/staff/driving-licences.php` endpoint lists these declared details and saves `approved` or `rejected` decisions for pending licences. Approval of an expired licence is rejected by the server; neither decision changes `users.approved_status`. This stage does not verify licence documents.
+
+Approved Couriers can add or update their own licence from **My profile** through `GET` and `PUT api/courier/driving-licence.php`. A new or changed submission returns to `pending`; submitting unchanged details preserves the current approval. Updates are transactional, reject expired dates, and are blocked while that Courier has an active route. The Staff licence list includes updated submissions, and the vehicle eligibility service reads the current approval and categories on every request, so a later Staff approval restores compatible vehicle eligibility without changing vehicle records.
 
 ## Vehicle document review
 

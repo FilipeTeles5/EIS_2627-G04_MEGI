@@ -4,11 +4,15 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/bootstrap.php';
 
 use Movio\BLL\CourierVehicleService;
+use Movio\BLL\DrivingLicenceVehicleEligibilityService;
 use Movio\DAL\CourierVehicleRepository;
+use Movio\DAL\DrivingLicenceVehicleEligibilityRepository;
 use Movio\Services\VehicleDocumentStorage;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierVehicleRepository.php';
+require_once dirname(__DIR__, 2) . '/src/DAL/DrivingLicenceVehicleEligibilityRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierVehicleService.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/DrivingLicenceVehicleEligibilityService.php';
 require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
 
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
@@ -36,7 +40,14 @@ try {
     }
 
     $documentStorage = new VehicleDocumentStorage();
-    $service = new CourierVehicleService(new CourierVehicleRepository($pdo), $documentStorage);
+    $licenceEligibility = new DrivingLicenceVehicleEligibilityService(
+        new DrivingLicenceVehicleEligibilityRepository($pdo)
+    );
+    $service = new CourierVehicleService(
+        new CourierVehicleRepository($pdo),
+        $licenceEligibility,
+        $documentStorage
+    );
 
     if ($method === 'GET') {
         movioRespond(200, $service->getVehicleData($courierId));

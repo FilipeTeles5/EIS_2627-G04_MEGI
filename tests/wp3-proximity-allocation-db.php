@@ -2,20 +2,28 @@
 declare(strict_types=1);
 
 use Movio\BLL\CourierProximityService;
+use Movio\BLL\CourierRouteLifecycleService;
 use Movio\BLL\CourierVehicleService;
+use Movio\BLL\DrivingLicenceVehicleEligibilityService;
 use Movio\DAL\CourierOrderHistoryRepository;
 use Movio\DAL\CourierProximityRepository;
+use Movio\DAL\CourierRouteLifecycleRepository;
 use Movio\DAL\CourierVehicleRepository;
+use Movio\DAL\DrivingLicenceVehicleEligibilityRepository;
 use Movio\Services\VehicleDocumentStorage;
 
 require_once dirname(__DIR__) . '/src/DAL/CourierOrderHistoryRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierProximityRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/CourierRouteLifecycleRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierVehicleRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/DrivingLicenceVehicleEligibilityRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierRouteMapService.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierOrderHistoryService.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierVehicleService.php';
+require_once dirname(__DIR__) . '/src/BLL/DrivingLicenceVehicleEligibilityService.php';
 require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierProximityService.php';
+require_once dirname(__DIR__) . '/src/BLL/CourierRouteLifecycleService.php';
 require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorage.php';
@@ -215,6 +223,29 @@ try {
         ]);
         $testCourierId = (int) $pdo->lastInsertId();
         $testVehicleId = $createVehicle($testCourierId, $vanTypeId, 'T');
+        $insertLicence = $pdo->prepare(
+            'INSERT INTO driving_licences (courier_id, licence_number, expiry_date, approval_status)
+             VALUES (:courier_id, :licence_number, DATE_ADD(CURRENT_DATE, INTERVAL 365 DAY), \'approved\')'
+        );
+        $insertCategory = $pdo->prepare(
+            'INSERT INTO driving_licence_categories (licence_id, category)
+             VALUES (:licence_id, :category)'
+        );
+        $addVanLicence = static function (int $courierId, string $suffix) use (
+            $insertLicence,
+            $insertCategory,
+            $pdo
+        ): void {
+            $insertLicence->execute([
+                'courier_id' => $courierId,
+                'licence_number' => 'WP3-DEMO-' . $suffix,
+            ]);
+            $insertCategory->execute([
+                'licence_id' => (int) $pdo->lastInsertId(),
+                'category' => 'B',
+            ]);
+        };
+        $addVanLicence($testCourierId, $suffix . 'T');
 
         $createUser->execute([
             'username' => 'wp3-invalid-docs-' . $suffix,
@@ -223,6 +254,7 @@ try {
             'name' => 'WP3 Invalid Documents Fixture',
         ]);
         $invalidDocsCourierId = (int) $pdo->lastInsertId();
+        $addVanLicence($invalidDocsCourierId, $suffix . 'X');
         $invalidVehicle = $pdo->prepare(
             'INSERT INTO vehicles
                 (courier_id, type_id, license_plate, model, max_weight_kg, max_vol_m3,
@@ -292,6 +324,67 @@ try {
             'completed_at' => date('Y-m-d H:i:s'),
         ]);
 
+        $createUser->execute([
+            'username' => 'wp3-no-licence-van-' . $suffix,
+            'password_hash' => password_hash(bin2hex(random_bytes(24)), PASSWORD_DEFAULT),
+            'email' => 'wp3-no-licence-van-' . $suffix . '@example.test',
+            'name' => 'WP3 No Licence Van Fixture',
+        ]);
+        $noLicenceVanCourierId = (int) $pdo->lastInsertId();
+        $noLicenceVanId = $createVehicle($noLicenceVanCourierId, $vanTypeId, 'U');
+        $createRoute->execute([
+            'courier_id' => $noLicenceVanCourierId,
+            'vehicle_id' => $noLicenceVanId,
+            'status' => 'completed',
+        ]);
+        $createOrder->execute([
+            'client_id' => $clientId,
+            'route_id' => (int) $pdo->lastInsertId(),
+            'origin_lat' => $originLatitude,
+            'origin_long' => $originLongitude,
+            'dest_lat' => $originLatitude,
+            'dest_long' => $originLongitude,
+            'status' => 'completed',
+            'total_price' => '0.00',
+            'completed_at' => date('Y-m-d H:i:s'),
+        ]);
+        $createRoute->execute([
+            'courier_id' => $noLicenceVanCourierId,
+            'vehicle_id' => $noLicenceVanId,
+            'status' => 'planning',
+        ]);
+        $ineligibleRouteId = (int) $pdo->lastInsertId();
+        $lifecycleService = new CourierRouteLifecycleService(
+            new CourierRouteLifecycleRepository($pdo),
+            new \Movio\Services\EpodStorage(),
+            new DrivingLicenceVehicleEligibilityService(
+                new DrivingLicenceVehicleEligibilityRepository($pdo)
+            ),
+            new VehicleDocumentStorage()
+        );
+        $ineligibleRouteStartRejected = false;
+        try {
+            $lifecycleService->transition(
+                'start_route',
+                $ineligibleRouteId,
+                null,
+                $noLicenceVanCourierId
+            );
+        } catch (DomainException) {
+            $ineligibleRouteStartRejected = true;
+        }
+        $routeStatusStatement = $pdo->prepare(
+            'SELECT status FROM routes WHERE route_id = :route_id'
+        );
+        $routeStatusStatement->execute(['route_id' => $ineligibleRouteId]);
+        if (
+            !$ineligibleRouteStartRejected ||
+            $routeStatusStatement->fetchColumn() !== 'planning'
+        ) {
+            throw new RuntimeException('An ineligible motorized vehicle started or changed its route.');
+        }
+        echo "PASS: A Courier without a licence cannot start a route with a Van.\n";
+
         $createRoute->execute([
             'courier_id' => $testCourierId,
             'vehicle_id' => $testVehicleId,
@@ -340,7 +433,13 @@ try {
         $service = new CourierProximityService(
             new CourierProximityRepository($pdo),
             $historyRepository,
-            new CourierVehicleService(new CourierVehicleRepository($pdo), new VehicleDocumentStorage())
+            new CourierVehicleService(
+                new CourierVehicleRepository($pdo),
+                new DrivingLicenceVehicleEligibilityService(
+                    new DrivingLicenceVehicleEligibilityRepository($pdo)
+                ),
+                new VehicleDocumentStorage()
+            )
         );
         $nearest = $service->findClosestCourier($orderId);
         $firstCourierLocation = null;

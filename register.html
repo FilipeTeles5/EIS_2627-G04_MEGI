@@ -64,6 +64,59 @@
           <div class="form-group col-md-6"><label for="registerNif">Tax ID (NIF)</label><input id="registerNif" required inputmode="numeric" pattern="[0-9]{9}" title="Enter a valid 9-digit Portuguese NIF." class="form-control p-4" name="nif"><div class="invalid-feedback">Enter a valid 9-digit Portuguese NIF.</div></div>
           <div class="form-group col-md-6"><label for="registerRole">Account role</label><select id="registerRole" required class="form-control" name="role"><option value="client">Client</option><option value="courier">Courier</option><option value="staff">Apply for Staff</option></select></div>
         </div>
+        <section id="drivingLicenceQuestion" class="d-none" aria-labelledby="drivingLicenceQuestionLabel">
+          <fieldset class="form-group">
+            <legend id="drivingLicenceQuestionLabel" class="h6">Do you have a driving licence?</legend>
+            <div class="custom-control custom-radio custom-control-inline">
+              <input id="hasDrivingLicenceYes" class="custom-control-input" type="radio" name="has_driving_licence" value="yes">
+              <label class="custom-control-label" for="hasDrivingLicenceYes">Yes</label>
+            </div>
+            <div class="custom-control custom-radio custom-control-inline">
+              <input id="hasDrivingLicenceNo" class="custom-control-input" type="radio" name="has_driving_licence" value="no">
+              <label class="custom-control-label" for="hasDrivingLicenceNo">No</label>
+            </div>
+            <div class="invalid-feedback d-none" id="drivingLicenceAnswerError">Please select Yes or No.</div>
+          </fieldset>
+          <div id="drivingLicenceDetails" class="d-none">
+            <div class="form-row">
+              <div class="form-group col-md-6">
+                <label for="drivingLicenceNumber">Driving licence number</label>
+                <input id="drivingLicenceNumber" class="form-control p-4" name="driving_licence_number" maxlength="100">
+                <div class="invalid-feedback">Enter your driving licence number.</div>
+              </div>
+              <div class="form-group col-md-6">
+                <label for="drivingLicenceExpiry">Expiry date</label>
+                <input id="drivingLicenceExpiry" class="form-control" type="date" name="driving_licence_expiry">
+                <div class="invalid-feedback">Enter a valid, non-expired date.</div>
+              </div>
+            </div>
+            <fieldset class="form-group">
+              <legend class="h6">Driving licence categories</legend>
+              <div class="form-row">
+                <div class="col-md-4 col-sm-6">
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="licenceCategoryAM" name="driving_licence_categories[]" value="AM"><label class="custom-control-label" for="licenceCategoryAM">AM</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="licenceCategoryA1" name="driving_licence_categories[]" value="A1"><label class="custom-control-label" for="licenceCategoryA1">A1</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="licenceCategoryA2" name="driving_licence_categories[]" value="A2"><label class="custom-control-label" for="licenceCategoryA2">A2</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="licenceCategoryA" name="driving_licence_categories[]" value="A"><label class="custom-control-label" for="licenceCategoryA">A</label></div>
+                </div>
+                <div class="col-md-4 col-sm-6">
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="licenceCategoryB1" name="driving_licence_categories[]" value="B1"><label class="custom-control-label" for="licenceCategoryB1">B1</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="licenceCategoryB" name="driving_licence_categories[]" value="B"><label class="custom-control-label" for="licenceCategoryB">B</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="licenceCategoryBE" name="driving_licence_categories[]" value="BE"><label class="custom-control-label" for="licenceCategoryBE">BE</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="licenceCategoryC1" name="driving_licence_categories[]" value="C1"><label class="custom-control-label" for="licenceCategoryC1">C1</label></div>
+                </div>
+                <div class="col-md-4 col-sm-6">
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="licenceCategoryC1E" name="driving_licence_categories[]" value="C1E"><label class="custom-control-label" for="licenceCategoryC1E">C1E</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="licenceCategoryC" name="driving_licence_categories[]" value="C"><label class="custom-control-label" for="licenceCategoryC">C</label></div>
+                  <div class="custom-control custom-checkbox"><input class="custom-control-input driving-licence-category" type="checkbox" id="licenceCategoryCE" name="driving_licence_categories[]" value="CE"><label class="custom-control-label" for="licenceCategoryCE">CE</label></div>
+                </div>
+              </div>
+              <div class="small text-muted">Select at least one category shown on your licence.</div>
+              <div class="invalid-feedback d-none" id="drivingLicenceCategoriesError">Select at least one valid category.</div>
+            </fieldset>
+          </div>
+          <p id="drivingLicenceBikeNotice" class="small text-info d-none" role="status">Without a valid driving licence, you will only be allowed to register and use bicycles.</p>
+        </section>
         <div class="form-group"><label for="registerPassword">Password</label><input id="registerPassword" required minlength="6" maxlength="72" autocomplete="new-password" type="password" class="form-control p-4" name="password"><div class="invalid-feedback">Use 6 to 72 characters.</div></div>
         <p id="registerRoleHint" class="small text-muted">Client accounts are approved immediately. Courier and Staff applications require approval before sign-in.</p>
         <button class="btn btn-primary btn-block py-3" type="submit">Create Account</button>

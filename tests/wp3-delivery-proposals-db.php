@@ -67,6 +67,16 @@ try {
                  DATE_ADD(CURRENT_DATE, INTERVAL 365 DAY),
                  :insurance_document, :inspection_document, \'approved\')'
         );
+        $insertDrivingLicence = $pdo->prepare(
+            'INSERT INTO driving_licences
+                (courier_id, licence_number, expiry_date, approval_status)
+             VALUES
+                (:courier_id, :licence_number, DATE_ADD(CURRENT_DATE, INTERVAL 365 DAY), \'approved\')'
+        );
+        $insertDrivingLicenceCategory = $pdo->prepare(
+            'INSERT INTO driving_licence_categories (licence_id, category)
+             VALUES (:licence_id, :category)'
+        );
         $insertRoute = $pdo->prepare(
             'INSERT INTO routes (courier_id, vehicle_id, status)
              VALUES (:courier_id, :vehicle_id, \'completed\')'
@@ -94,6 +104,17 @@ try {
             ]);
             $courierId = (int) $pdo->lastInsertId();
             $courierIds[] = $courierId;
+            $insertDrivingLicence->execute([
+                'courier_id' => $courierId,
+                'licence_number' => 'WP3-DEMO-' . strtoupper($suffix) . $index,
+            ]);
+            $licenceId = (int) $pdo->lastInsertId();
+            foreach (['A', 'B', 'C'] as $category) {
+                $insertDrivingLicenceCategory->execute([
+                    'licence_id' => $licenceId,
+                    'category' => $category,
+                ]);
+            }
             $insertVehicle->execute([
                 'courier_id' => $courierId,
                 'type_id' => (int) $vehicleType['type_id'],
@@ -259,6 +280,44 @@ try {
             throw new RuntimeException('Timeout changed the order or created a Route before acceptance.');
         }
         echo "PASS: Timeout persists Expired, blocks late acceptance and advances the proposal.\n";
+
+        $pdo->prepare(
+            'UPDATE driving_licences
+             SET approval_status = :approval_status
+             WHERE courier_id = :courier_id'
+        )->execute([
+            'approval_status' => 'pending',
+            'courier_id' => $courierIds[2],
+        ]);
+        $ineligibleAcceptanceRejected = false;
+        try {
+            $workflow->respondToProposal(
+                (int) $third['proposal_id'],
+                $courierIds[2],
+                'accepted'
+            );
+        } catch (DomainException) {
+            $ineligibleAcceptanceRejected = true;
+        }
+        $thirdProposalStatus = $pdo->prepare(
+            'SELECT status FROM delivery_proposals WHERE proposal_id = :proposal_id'
+        );
+        $thirdProposalStatus->execute(['proposal_id' => (int) $third['proposal_id']]);
+        if (
+            !$ineligibleAcceptanceRejected ||
+            $thirdProposalStatus->fetchColumn() !== 'pending'
+        ) {
+            throw new RuntimeException('Proposal acceptance did not revalidate the changed licence approval.');
+        }
+        $pdo->prepare(
+            'UPDATE driving_licences
+             SET approval_status = :approval_status
+             WHERE courier_id = :courier_id'
+        )->execute([
+            'approval_status' => 'approved',
+            'courier_id' => $courierIds[2],
+        ]);
+        echo "PASS: Acceptance revalidates the Courier's current licence approval.\n";
 
         $acceptance = $workflow->respondToProposal(
             (int) $third['proposal_id'],

@@ -5,16 +5,20 @@ require_once dirname(__DIR__) . '/bootstrap.php';
 
 use Movio\BLL\CourierVehicleService;
 use Movio\BLL\CourierOrderHistoryService;
+use Movio\BLL\DrivingLicenceVehicleEligibilityService;
 use Movio\BLL\RoutePoolService;
 use Movio\DAL\CourierOrderHistoryRepository;
 use Movio\DAL\CourierVehicleRepository;
+use Movio\DAL\DrivingLicenceVehicleEligibilityRepository;
 use Movio\DAL\RoutePoolRepository;
 use Movio\Services\VehicleDocumentStorage;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierOrderHistoryRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierOrderHistoryService.php';
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierVehicleRepository.php';
+require_once dirname(__DIR__, 2) . '/src/DAL/DrivingLicenceVehicleEligibilityRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierVehicleService.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/DrivingLicenceVehicleEligibilityService.php';
 require_once dirname(__DIR__, 2) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
@@ -30,11 +34,16 @@ $courierId = movioRequireRole('courier');
 function movioCourierVehicle(
     PDO $pdo,
     int $courierId,
+    DrivingLicenceVehicleEligibilityService $licenceEligibility,
     VehicleDocumentStorage $documentStorage,
     ?int $vehicleId = null
 ): array|false
 {
-    $service = new CourierVehicleService(new CourierVehicleRepository($pdo), $documentStorage);
+    $service = new CourierVehicleService(
+        new CourierVehicleRepository($pdo),
+        $licenceEligibility,
+        $documentStorage
+    );
     if ($vehicleId !== null) {
         return $service->getApprovedVehicle($courierId, $vehicleId);
     }
@@ -43,6 +52,9 @@ function movioCourierVehicle(
 
 try {
     $pdo = movioDatabase();
+    $licenceEligibility = new DrivingLicenceVehicleEligibilityService(
+        new DrivingLicenceVehicleEligibilityRepository($pdo)
+    );
 
     if ($method === 'GET') {
         // Build the Courier dashboard with paid available orders and completed history.
@@ -92,13 +104,31 @@ try {
         $documentStorage = new VehicleDocumentStorage();
         $vehicleService = new CourierVehicleService(
             new CourierVehicleRepository($pdo),
+            $licenceEligibility,
             $documentStorage
         );
         $approvedVehicles = $vehicleService->getApprovedVehicles($courierId);
         $approvedVehicleCount = count($approvedVehicles);
-        $vehicle = $currentRoute !== null
-            ? movioCourierVehicle($pdo, $courierId, $documentStorage, (int) $currentRoute['vehicle_id'])
-            : ($approvedVehicles[0] ?? false);
+        if ($currentRoute === null) {
+            $vehicle = $approvedVehicles[0] ?? false;
+        } elseif ($currentRoute['status'] === 'active') {
+            $routeVehicles = $vehicleService->getVehicleData($courierId)['vehicles'];
+            $vehicle = false;
+            foreach ($routeVehicles as $routeVehicle) {
+                if ((int) $routeVehicle['vehicle_id'] === (int) $currentRoute['vehicle_id']) {
+                    $vehicle = $routeVehicle;
+                    break;
+                }
+            }
+        } else {
+            $vehicle = movioCourierVehicle(
+                $pdo,
+                $courierId,
+                $licenceEligibility,
+                $documentStorage,
+                (int) $currentRoute['vehicle_id']
+            );
+        }
         $orders = [];
 
         $routeDetails = null;
@@ -173,7 +203,7 @@ try {
                     : ((int) $startEligibility['ineligible_order_count'] > 0
                         ? 'All route orders must be initiated, paid and free of pending payments.'
                         : ($vehicle === false
-                            ? 'An approved route vehicle is required.'
+                            ? 'The route vehicle must be approved, document-eligible and compatible with your driving licence.'
                             : (count($activeRoutes) > 0
                                 ? 'Finish the active route before starting this route.'
                                 : 'The route exceeds vehicle capacity.')));
@@ -247,6 +277,7 @@ try {
         $pdo->beginTransaction();
         $poolService = new RoutePoolService(
             new RoutePoolRepository($pdo),
+            $licenceEligibility,
             new VehicleDocumentStorage()
         );
         try {
@@ -275,9 +306,10 @@ try {
 
         $vehicleService = new CourierVehicleService(
             new CourierVehicleRepository($pdo),
+            $licenceEligibility,
             new VehicleDocumentStorage()
         );
-        $vehicle = $vehicleService->getApprovedVehicle($courierId, (int) $vehicleId);
+        $vehicle = $vehicleService->getApprovedVehicle($courierId, (int) $vehicleId, true);
         if ($vehicle === false) {
             $pdo->rollBack();
             movioRespond(409, ['error' => 'Select an approved vehicle belonging to this Courier.']);
@@ -337,6 +369,7 @@ try {
         $pdo->beginTransaction();
         $poolService = new RoutePoolService(
             new RoutePoolRepository($pdo),
+            $licenceEligibility,
             new VehicleDocumentStorage()
         );
         $poolService->removeOrder((int) $routeId, (int) $orderId, $courierId);

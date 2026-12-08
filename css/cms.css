@@ -517,6 +517,128 @@ body { background: #fff; }
     color: var(--cms-dark);
     font-weight: 600;
 }
+.cms-profile-layout { align-items: flex-start; }
+.cms-profile-driving-licence-column > .cms-panel { height: 100%; }
+.cms-driving-licence-facts {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem .85rem;
+}
+.cms-driving-licence-fact { min-width: 0; }
+.cms-driving-licence-fact-wide { grid-column: 1 / -1; }
+.cms-driving-licence-label {
+    display: block;
+    margin-bottom: .35rem;
+    color: #777983;
+    font-size: .72rem;
+    font-weight: 700;
+    letter-spacing: .045em;
+    text-transform: uppercase;
+}
+.cms-driving-licence-value {
+    display: block;
+    overflow-wrap: anywhere;
+    color: var(--cms-dark);
+    font-size: .96rem;
+}
+.cms-driving-licence-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .4rem;
+}
+.cms-driving-licence-chip {
+    display: inline-flex;
+    align-items: center;
+    min-height: 1.8rem;
+    padding: .28rem .62rem;
+    border: 1px solid #dfe3e8;
+    border-radius: 999px;
+    background: #f5f6f8;
+    color: var(--cms-dark);
+    font-size: .78rem;
+    font-weight: 700;
+    line-height: 1.1;
+}
+.cms-driving-licence-vehicles {
+    margin-top: 1.25rem;
+    padding: .9rem 1rem;
+    border-left: 4px solid var(--cms-accent);
+    background: #fff5f0;
+}
+.cms-driving-licence-vehicles-heading {
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+    margin-bottom: .65rem;
+    color: var(--cms-dark);
+    font-weight: 700;
+}
+.cms-driving-licence-vehicles-heading i { color: var(--cms-accent-dark); }
+.cms-driving-licence-vehicle-list .cms-driving-licence-chip {
+    border-color: #f2c4b1;
+    background: #fff;
+    color: #852900;
+}
+.cms-driving-licence-empty {
+    padding: .9rem 1rem;
+    border-left: 4px solid var(--cms-info);
+    background: #eefafd;
+    color: var(--cms-dark);
+    font-weight: 600;
+}
+.cms-driving-licence-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .75rem;
+    margin-top: 1.25rem;
+}
+.cms-driving-licence-edit-btn {
+    min-height: 2.8rem;
+    padding: .65rem 1rem;
+    border-color: var(--cms-accent-dark);
+    background: var(--cms-accent-dark);
+    color: #fff;
+    box-shadow: 0 3px 9px rgba(184, 52, 0, .2);
+}
+.cms-driving-licence-edit-btn:hover,
+.cms-driving-licence-edit-btn:focus {
+    border-color: var(--cms-dark);
+    background: var(--cms-dark);
+    color: #fff;
+}
+.cms-driving-licence-edit-btn:focus {
+    box-shadow: 0 0 0 .2rem rgba(255, 72, 0, .28);
+}
+.cms-driving-licence-edit-btn:disabled {
+    border-color: #858991;
+    background: #858991;
+    color: #fff;
+    box-shadow: none;
+    cursor: not-allowed;
+}
+.cms-driving-licence-route-lock {
+    flex: 1 1 100%;
+    margin: 0;
+    padding: .7rem .85rem;
+}
+@media (min-width: 992px) {
+    .cms-profile-layout--courier > .cms-profile-personal-column,
+    .cms-profile-layout--courier > .cms-profile-driving-licence-column {
+        flex: 0 0 50%;
+        max-width: 50%;
+    }
+}
+@media (min-width: 1200px) {
+    .cms-profile-layout--courier > .cms-profile-personal-column {
+        flex-basis: 58.333333%;
+        max-width: 58.333333%;
+    }
+    .cms-profile-layout--courier > .cms-profile-driving-licence-column {
+        flex-basis: 41.666667%;
+        max-width: 41.666667%;
+    }
+}
 /* Public tracking search and shipment summary header. */
 .cms-tracking-search {
     max-width: 650px;
@@ -595,6 +717,8 @@ body { background: #fff; }
 /* Narrow-screen adjustments for metadata, panels, navigation, and hero. */
 @media (max-width: 767.98px) {
     .cms-meta-grid { grid-template-columns: 1fr; }
+    .cms-driving-licence-facts { grid-template-columns: 1fr; }
+    .cms-driving-licence-fact-wide { grid-column: auto; }
     .cms-panel-title { flex-direction: column; }
     .cms-role-nav .container { padding-left: 1rem; padding-right: 1rem; }
     .cms-page-hero { padding: 2.7rem 0; }

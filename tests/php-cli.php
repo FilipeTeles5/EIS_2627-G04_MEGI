@@ -4,7 +4,14 @@ declare(strict_types=1);
 require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__) . '/src/DAL/AuthRepository.php';
+require_once dirname(__DIR__) . '/src/BLL/DrivingLicenceDataValidator.php';
 require_once dirname(__DIR__) . '/src/BLL/AuthService.php';
+require_once dirname(__DIR__) . '/src/DAL/DrivingLicenceVehicleEligibilityRepository.php';
+require_once dirname(__DIR__) . '/src/BLL/DrivingLicenceVehicleEligibilityService.php';
+require_once dirname(__DIR__) . '/src/DAL/CourierDrivingLicenceRepository.php';
+require_once dirname(__DIR__) . '/src/BLL/CourierDrivingLicenceService.php';
+require_once dirname(__DIR__) . '/src/DAL/StaffDrivingLicenceReviewRepository.php';
+require_once dirname(__DIR__) . '/src/BLL/StaffDrivingLicenceReviewService.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierOrderHistoryRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/CourierOrderHistoryService.php';
 require_once dirname(__DIR__) . '/src/Services/EpodStorageException.php';
@@ -50,6 +57,7 @@ class MovioTestAuthRepository extends \Movio\DAL\AuthRepository
 {
     public array|false $account = false;
     public string $savedPasswordHash = '';
+    public ?array $savedDrivingLicence = null;
 
     public function __construct()
     {
@@ -69,9 +77,14 @@ class MovioTestAuthRepository extends \Movio\DAL\AuthRepository
         return $this->account;
     }
 
-    public function createAccount(array $account, string $passwordHash): int
+    public function createAccount(
+        array $account,
+        string $passwordHash,
+        ?array $drivingLicence = null
+    ): int
     {
         $this->savedPasswordHash = $passwordHash;
+        $this->savedDrivingLicence = $drivingLicence;
         $this->account = $account + [
             'user_id' => 42,
             'password_hash' => $passwordHash,
@@ -159,7 +172,7 @@ $test('registration approval is selected by account role', static function () us
             'role' => $role,
             'approved_status' => 'rejected',
             'review_comment' => 'Untrusted status supplied by the caller.',
-        ], 'TestPassword123');
+        ], 'TestPassword123', $role === 'courier' ? 'no' : null);
         if (
             $authRepository->account['approved_status'] !== $expectedStatus ||
             $authRepository->account['review_comment'] !== $expectedComment
@@ -179,6 +192,767 @@ $assertThrows = static function (string $expectedClass, callable $operation): vo
     }
     throw new RuntimeException('Expected ' . $expectedClass . ' to be thrown.');
 };
+$courierRegistration = [
+    'username' => 'courier-test',
+    'email' => 'courier-test@example.test',
+    'name' => 'Courier Test',
+    'phone' => '123456789',
+    'nif' => '245118321',
+    'role' => 'courier',
+];
+$test('Courier can register without a driving licence', static function () use (
+    $authRepository,
+    $authService,
+    $courierRegistration
+): void {
+    $authService->register($courierRegistration, 'TestPassword123', 'no');
+    if (
+        $authRepository->account['approved_status'] !== 'pending' ||
+        $authRepository->savedDrivingLicence !== null
+    ) {
+        throw new RuntimeException('A Courier without a licence was rejected or had a licence persisted.');
+    }
+});
+$test('Courier registration requires an explicit licence answer', static function () use (
+    $assertThrows,
+    $authService,
+    $courierRegistration
+): void {
+    $assertThrows(InvalidArgumentException::class, static function () use ($authService, $courierRegistration): void {
+        $authService->register($courierRegistration, 'TestPassword123');
+    });
+});
+$validLicence = [
+    'number' => 'TEST-LICENCE-NUMBER',
+    'expiry_date' => (new DateTimeImmutable('today'))->modify('+90 days')->format('Y-m-d'),
+    'categories' => ['AM', 'B'],
+];
+$test('driving licence rejects a category outside the allowed set', static function () use (
+    $assertThrows,
+    $authService,
+    $courierRegistration,
+    $validLicence
+): void {
+    $licence = $validLicence;
+    $licence['categories'] = ['INVALID'];
+    $assertThrows(InvalidArgumentException::class, static function () use ($authService, $courierRegistration, $licence): void {
+        $authService->register($courierRegistration, 'TestPassword123', 'yes', $licence);
+    });
+});
+$test('driving licence rejects duplicate categories', static function () use (
+    $assertThrows,
+    $authService,
+    $courierRegistration,
+    $validLicence
+): void {
+    $licence = $validLicence;
+    $licence['categories'] = ['B', 'B'];
+    $assertThrows(InvalidArgumentException::class, static function () use ($authService, $courierRegistration, $licence): void {
+        $authService->register($courierRegistration, 'TestPassword123', 'yes', $licence);
+    });
+});
+$test('driving licence rejects an expired date', static function () use (
+    $assertThrows,
+    $authService,
+    $courierRegistration,
+    $validLicence
+): void {
+    $licence = $validLicence;
+    $licence['expiry_date'] = (new DateTimeImmutable('yesterday'))->format('Y-m-d');
+    $assertThrows(InvalidArgumentException::class, static function () use ($authService, $courierRegistration, $licence): void {
+        $authService->register($courierRegistration, 'TestPassword123', 'yes', $licence);
+    });
+});
+$test('driving licence rejects an invalid calendar date', static function () use (
+    $assertThrows,
+    $authService,
+    $courierRegistration,
+    $validLicence
+): void {
+    $licence = $validLicence;
+    $licence['expiry_date'] = '2027-02-31';
+    $assertThrows(InvalidArgumentException::class, static function () use ($authService, $courierRegistration, $licence): void {
+        $authService->register($courierRegistration, 'TestPassword123', 'yes', $licence);
+    });
+});
+$test('driving licence requires at least one category', static function () use (
+    $assertThrows,
+    $authService,
+    $courierRegistration,
+    $validLicence
+): void {
+    $licence = $validLicence;
+    $licence['categories'] = [];
+    $assertThrows(InvalidArgumentException::class, static function () use ($authService, $courierRegistration, $licence): void {
+        $authService->register($courierRegistration, 'TestPassword123', 'yes', $licence);
+    });
+});
+$test('driving licence requires a number', static function () use (
+    $assertThrows,
+    $authService,
+    $courierRegistration,
+    $validLicence
+): void {
+    $licence = $validLicence;
+    $licence['number'] = ' ';
+    $assertThrows(InvalidArgumentException::class, static function () use ($authService, $courierRegistration, $licence): void {
+        $authService->register($courierRegistration, 'TestPassword123', 'yes', $licence);
+    });
+});
+$test('non-Courier registration cannot persist driving licence data', static function () use (
+    $assertThrows,
+    $authService
+): void {
+    $client = [
+        'username' => 'client-test',
+        'email' => 'client-test@example.test',
+        'name' => 'Client Test',
+        'phone' => '123456789',
+        'nif' => '245118321',
+        'role' => 'client',
+    ];
+    $assertThrows(InvalidArgumentException::class, static function () use ($authService, $client): void {
+        $authService->register($client, 'TestPassword123', 'yes');
+    });
+});
+if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
+    $eligibilityPdo = new PDO('sqlite::memory:', '', '', [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+    $eligibilityPdo->exec(
+        'CREATE TABLE driving_licences (
+            licence_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            courier_id INTEGER NOT NULL UNIQUE,
+            expiry_date TEXT NOT NULL,
+            approval_status TEXT NOT NULL
+        )'
+    );
+    $eligibilityPdo->exec(
+        'CREATE TABLE driving_licence_categories (
+            licence_id INTEGER NOT NULL,
+            category TEXT NOT NULL,
+            PRIMARY KEY (licence_id, category)
+        )'
+    );
+    $insertEligibilityLicence = static function (
+        int $courierId,
+        string $status,
+        string $expiryDate,
+        array $categories
+    ) use ($eligibilityPdo): void {
+        $statement = $eligibilityPdo->prepare(
+            'INSERT INTO driving_licences (courier_id, expiry_date, approval_status)
+             VALUES (:courier_id, :expiry_date, :approval_status)'
+        );
+        $statement->execute([
+            'courier_id' => $courierId,
+            'expiry_date' => $expiryDate,
+            'approval_status' => $status,
+        ]);
+        $licenceId = (int) $eligibilityPdo->lastInsertId();
+        $categoryStatement = $eligibilityPdo->prepare(
+            'INSERT INTO driving_licence_categories (licence_id, category)
+             VALUES (:licence_id, :category)'
+        );
+        foreach ($categories as $category) {
+            $categoryStatement->execute([
+                'licence_id' => $licenceId,
+                'category' => $category,
+            ]);
+        }
+    };
+    $futureExpiry = (new DateTimeImmutable('+1 year'))->format('Y-m-d');
+    $insertEligibilityLicence(2, 'approved', $futureExpiry, ['A']);
+    $insertEligibilityLicence(3, 'approved', $futureExpiry, ['B']);
+    $insertEligibilityLicence(4, 'approved', $futureExpiry, ['C']);
+    $insertEligibilityLicence(5, 'approved', $futureExpiry, ['A', 'B']);
+    $insertEligibilityLicence(6, 'pending', $futureExpiry, ['A']);
+    $insertEligibilityLicence(7, 'rejected', $futureExpiry, ['B']);
+    $insertEligibilityLicence(
+        8,
+        'approved',
+        (new DateTimeImmutable('yesterday'))->format('Y-m-d'),
+        ['C']
+    );
+    $eligibilityService = new \Movio\BLL\DrivingLicenceVehicleEligibilityService(
+        new \Movio\DAL\DrivingLicenceVehicleEligibilityRepository($eligibilityPdo)
+    );
+    $test('driving licence categories govern the compatible vehicle types', static function () use (
+        $eligibilityService
+    ): void {
+        $withoutLicence = $eligibilityService->getCourierEligibility(1);
+        $categoryA = $eligibilityService->getCourierEligibility(2);
+        $categoryB = $eligibilityService->getCourierEligibility(3);
+        $categoryC = $eligibilityService->getCourierEligibility(4);
+        $multipleCategories = $eligibilityService->getCourierEligibility(5);
+        if (
+            !$withoutLicence['vehicle_types']['Bike']['eligible'] ||
+            $withoutLicence['vehicle_types']['Moto']['eligible'] ||
+            !$categoryA['vehicle_types']['Moto']['eligible'] ||
+            $categoryA['vehicle_types']['Van']['eligible'] ||
+            !$categoryB['vehicle_types']['Van']['eligible'] ||
+            !$categoryC['vehicle_types']['Truck']['eligible'] ||
+            !$multipleCategories['vehicle_types']['Moto']['eligible'] ||
+            !$multipleCategories['vehicle_types']['Van']['eligible'] ||
+            $multipleCategories['vehicle_types']['Truck']['eligible']
+        ) {
+            throw new RuntimeException('Licence categories did not produce the configured vehicle eligibility.');
+        }
+    });
+    $test('pending, rejected and expired driving licences block motorized vehicles', static function () use (
+        $assertThrows,
+        $eligibilityService
+    ): void {
+        foreach ([6 => 'Moto', 7 => 'Van', 8 => 'Truck', 1 => 'Moto'] as $courierId => $typeName) {
+            $assertThrows(DomainException::class, static function () use (
+                $eligibilityService,
+                $courierId,
+                $typeName
+            ): void {
+                $eligibilityService->requireEligibleType($courierId, $typeName);
+            });
+        }
+        $eligibilityService->requireEligibleType(1, 'Bike');
+    });
+    $test('an approved licence that has expired no longer permits its category', static function () use (
+        $eligibilityService
+    ): void {
+        $expired = $eligibilityService->getCourierEligibility(8);
+        if (
+            !$expired['licence']['expired'] ||
+            $expired['licence']['approval_status'] !== 'approved' ||
+            $expired['vehicle_types']['Truck']['eligible']
+        ) {
+            throw new RuntimeException('An expired previously-approved licence remained eligible.');
+        }
+    });
+
+    $registrationPdo = new PDO('sqlite::memory:', '', '', [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+    $registrationPdo->exec(
+        'CREATE TABLE users (
+            user_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            email TEXT NOT NULL,
+            name TEXT NOT NULL,
+            phone TEXT,
+            nif TEXT,
+            role TEXT NOT NULL,
+            approved_status TEXT NOT NULL,
+            review_comment TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )'
+    );
+    $registrationPdo->exec(
+        'CREATE TABLE driving_licences (
+            licence_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            courier_id INTEGER NOT NULL UNIQUE,
+            licence_number TEXT NOT NULL,
+            expiry_date TEXT NOT NULL,
+            approval_status TEXT NOT NULL DEFAULT "pending",
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (courier_id) REFERENCES users (user_id)
+        )'
+    );
+    $registrationPdo->exec(
+        "CREATE TABLE driving_licence_categories (
+            licence_id INTEGER NOT NULL,
+            category TEXT NOT NULL CHECK (
+                category IN ('AM', 'A1', 'A2', 'A', 'B1', 'B', 'BE', 'C1', 'C1E', 'C', 'CE')
+            ),
+            PRIMARY KEY (licence_id, category),
+            FOREIGN KEY (licence_id) REFERENCES driving_licences (licence_id)
+        )"
+    );
+    $registrationPdo->exec(
+        'CREATE TABLE routes (
+            route_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            courier_id INTEGER NOT NULL,
+            status TEXT NOT NULL
+        )'
+    );
+    $registrationRepository = new \Movio\DAL\AuthRepository($registrationPdo);
+    $test('database registration persists a Courier licence and multiple categories', static function () use (
+        $registrationPdo,
+        $registrationRepository,
+        $courierRegistration,
+        $validLicence
+    ): void {
+        $account = $courierRegistration + [
+            'approved_status' => 'pending',
+            'review_comment' => 'Application awaiting Staff approval.',
+        ];
+        $licence = $validLicence;
+        $userId = $registrationRepository->createAccount($account, password_hash('TestPassword123', PASSWORD_DEFAULT), $licence);
+        $savedLicence = $registrationPdo->query(
+            'SELECT approval_status, licence_number FROM driving_licences WHERE courier_id = ' . $userId
+        )->fetch();
+        $savedCategories = $registrationPdo->query(
+            'SELECT category FROM driving_licence_categories
+             WHERE licence_id = (SELECT licence_id FROM driving_licences WHERE courier_id = ' . $userId . ')
+             ORDER BY category'
+        )->fetchAll(PDO::FETCH_COLUMN);
+        if (
+            $savedLicence === false ||
+            $savedLicence['approval_status'] !== 'pending' ||
+            $savedLicence['licence_number'] !== $validLicence['number'] ||
+            $savedCategories !== ['AM', 'B']
+        ) {
+            throw new RuntimeException('Licence details or multiple categories were not stored correctly.');
+        }
+    });
+    $staffLicenceRepository = new \Movio\DAL\StaffDrivingLicenceReviewRepository($registrationPdo);
+    $staffLicenceService = new \Movio\BLL\StaffDrivingLicenceReviewService($staffLicenceRepository);
+    $insertTestCourier = static function (string $username, string $email, string $status) use ($registrationPdo): int {
+        $statement = $registrationPdo->prepare(
+            'INSERT INTO users (username, password_hash, email, name, role, approved_status)
+             VALUES (:username, :password_hash, :email, :name, :role, :approved_status)'
+        );
+        $statement->execute([
+            'username' => $username,
+            'password_hash' => 'test-hash',
+            'email' => $email,
+            'name' => $username,
+            'role' => 'courier',
+            'approved_status' => $status,
+        ]);
+        return (int) $registrationPdo->lastInsertId();
+    };
+    $insertLicence = static function (int $courierId, string $number, string $expiryDate) use ($registrationPdo): int {
+        $statement = $registrationPdo->prepare(
+            'INSERT INTO driving_licences (courier_id, licence_number, expiry_date)
+             VALUES (:courier_id, :licence_number, :expiry_date)'
+        );
+        $statement->execute([
+            'courier_id' => $courierId,
+            'licence_number' => $number,
+            'expiry_date' => $expiryDate,
+        ]);
+        return (int) $registrationPdo->lastInsertId();
+    };
+    $insertLicenceCategory = static function (int $licenceId, string $category) use ($registrationPdo): void {
+        $statement = $registrationPdo->prepare(
+            'INSERT INTO driving_licence_categories (licence_id, category) VALUES (:licence_id, :category)'
+        );
+        $statement->execute(['licence_id' => $licenceId, 'category' => $category]);
+    };
+    $courierDrivingLicenceService = new \Movio\BLL\CourierDrivingLicenceService(
+        $registrationPdo,
+        new \Movio\DAL\CourierDrivingLicenceRepository($registrationPdo),
+        new \Movio\BLL\DrivingLicenceVehicleEligibilityService(
+            new \Movio\DAL\DrivingLicenceVehicleEligibilityRepository($registrationPdo)
+        )
+    );
+    $test('Courier can add a licence and gets eligibility after Staff approval', static function () use (
+        $registrationPdo,
+        $courierDrivingLicenceService,
+        $staffLicenceService,
+        $insertTestCourier
+    ): void {
+        $courierId = $insertTestCourier('profile-licence-courier', 'profile-licence@example.test', 'approved');
+        $payload = [
+            'licence_number' => 'PROFILE-LICENCE-001',
+            'categories' => ['A'],
+            'expiry_date' => (new DateTimeImmutable('+1 year'))->format('Y-m-d'),
+        ];
+        $submitted = $courierDrivingLicenceService->saveOwnLicence($courierId, $payload);
+        if (
+            !$submitted['changed'] ||
+            $submitted['licence']['approval_status'] !== 'pending' ||
+            $submitted['allowed_vehicle_types'] !== ['Bike']
+        ) {
+            throw new RuntimeException('A new licence was not saved pending or did not restrict motorized vehicles.');
+        }
+        $accountStatus = $registrationPdo->prepare(
+            'SELECT approved_status FROM users WHERE user_id = :user_id'
+        );
+        $accountStatus->execute(['user_id' => $courierId]);
+        if ($accountStatus->fetchColumn() !== 'approved') {
+            throw new RuntimeException('Adding a licence changed the Courier account approval.');
+        }
+
+        $staffLicenceService->decide($courierId, 'approved');
+        $afterApproval = $courierDrivingLicenceService->getOwnLicence($courierId);
+        if (
+            $afterApproval['licence']['approval_status'] !== 'approved' ||
+            $afterApproval['allowed_vehicle_types'] !== ['Bike', 'Moto']
+        ) {
+            throw new RuntimeException('Staff approval did not refresh the Courier vehicle eligibility.');
+        }
+
+        $unchanged = $courierDrivingLicenceService->saveOwnLicence($courierId, $payload);
+        if (
+            $unchanged['changed'] ||
+            $unchanged['licence']['approval_status'] !== 'approved'
+        ) {
+            throw new RuntimeException('An unchanged licence did not preserve its approval status.');
+        }
+
+        $changed = $courierDrivingLicenceService->saveOwnLicence($courierId, [
+            'licence_number' => 'PROFILE-LICENCE-001-UPDATED',
+            'categories' => ['B'],
+            'expiry_date' => (new DateTimeImmutable('+2 years'))->format('Y-m-d'),
+        ]);
+        if (
+            !$changed['changed'] ||
+            $changed['licence']['approval_status'] !== 'pending' ||
+            $changed['allowed_vehicle_types'] !== ['Bike']
+        ) {
+            throw new RuntimeException('Changing an approved licence did not return it to pending.');
+        }
+        $staffLicenceService->decide($courierId, 'approved');
+        $afterUpdatedApproval = $courierDrivingLicenceService->getOwnLicence($courierId);
+        if ($afterUpdatedApproval['allowed_vehicle_types'] !== ['Bike', 'Van']) {
+            throw new RuntimeException('The changed approved categories did not restore Van eligibility.');
+        }
+    });
+    $test('Changed and rejected licence details return to Staff review', static function () use (
+        $registrationPdo,
+        $courierDrivingLicenceService,
+        $staffLicenceService,
+        $insertTestCourier,
+        $insertLicence,
+        $insertLicenceCategory
+    ): void {
+        $courierId = $insertTestCourier('profile-rejected-courier', 'profile-rejected@example.test', 'approved');
+        $licenceId = $insertLicence($courierId, 'PROFILE-LICENCE-002', '2099-12-31');
+        $insertLicenceCategory($licenceId, 'A');
+        $staffLicenceService->decide($courierId, 'rejected');
+
+        $updated = $courierDrivingLicenceService->saveOwnLicence($courierId, [
+            'licence_number' => 'PROFILE-LICENCE-002-CORRECTED',
+            'categories' => ['B', 'C'],
+            'expiry_date' => (new DateTimeImmutable('+2 years'))->format('Y-m-d'),
+        ]);
+        if (
+            !$updated['changed'] ||
+            $updated['licence']['approval_status'] !== 'pending' ||
+            $updated['licence']['categories'] !== ['B', 'C'] ||
+            $updated['allowed_vehicle_types'] !== ['Bike']
+        ) {
+            throw new RuntimeException('Corrected licence details did not return to pending Staff review.');
+        }
+
+        $review = null;
+        foreach ($staffLicenceService->getCourierReviews()['couriers'] as $courier) {
+            if ((int) $courier['user_id'] === $courierId) {
+                $review = $courier;
+                break;
+            }
+        }
+        if (
+            $review === null ||
+            $review['licence_approval_status'] !== 'pending' ||
+            $review['categories'] !== ['B', 'C']
+        ) {
+            throw new RuntimeException('Staff review did not expose the corrected pending licence.');
+        }
+        $staffLicenceService->decide($courierId, 'approved');
+        $afterApproval = $courierDrivingLicenceService->getOwnLicence($courierId);
+        if ($afterApproval['allowed_vehicle_types'] !== ['Bike', 'Van', 'Truck']) {
+            throw new RuntimeException('Approving updated categories did not restore compatible vehicle types.');
+        }
+    });
+    $test('Expired licence can be renewed and becomes pending', static function () use (
+        $assertThrows,
+        $courierDrivingLicenceService,
+        $insertTestCourier,
+        $insertLicence
+    ): void {
+        $courierId = $insertTestCourier('profile-expired-courier', 'profile-expired@example.test', 'approved');
+        $insertLicence($courierId, 'PROFILE-LICENCE-003', '2000-01-01');
+        $assertThrows(InvalidArgumentException::class, static function () use (
+            $courierDrivingLicenceService,
+            $courierId
+        ): void {
+            $courierDrivingLicenceService->saveOwnLicence($courierId, [
+                'licence_number' => 'PROFILE-LICENCE-003',
+                'categories' => ['C'],
+                'expiry_date' => '2000-01-01',
+            ]);
+        });
+        $renewed = $courierDrivingLicenceService->saveOwnLicence($courierId, [
+            'licence_number' => 'PROFILE-LICENCE-003',
+            'categories' => ['C'],
+            'expiry_date' => (new DateTimeImmutable('+1 year'))->format('Y-m-d'),
+        ]);
+        if (
+            !$renewed['changed'] ||
+            $renewed['licence']['approval_status'] !== 'pending' ||
+            $renewed['licence']['expired']
+        ) {
+            throw new RuntimeException('An expired licence was not renewed and submitted for review.');
+        }
+    });
+    $test('Active route blocks licence changes and untrusted fields are rejected', static function () use (
+        $assertThrows,
+        $registrationPdo,
+        $courierDrivingLicenceService,
+        $insertTestCourier,
+        $insertLicence,
+        $insertLicenceCategory
+    ): void {
+        $courierId = $insertTestCourier('profile-active-route-courier', 'profile-active-route@example.test', 'approved');
+        $licenceId = $insertLicence($courierId, 'PROFILE-LICENCE-004', '2099-12-31');
+        $insertLicenceCategory($licenceId, 'B');
+        $registrationPdo->prepare(
+            'INSERT INTO routes (courier_id, status) VALUES (:courier_id, :status)'
+        )->execute(['courier_id' => $courierId, 'status' => 'active']);
+        if (!$courierDrivingLicenceService->getOwnLicence($courierId)['route_active']) {
+            throw new RuntimeException('An active route was not reported to the Courier profile.');
+        }
+
+        $assertThrows(DomainException::class, static function () use (
+            $courierDrivingLicenceService,
+            $courierId
+        ): void {
+            $courierDrivingLicenceService->saveOwnLicence($courierId, [
+                'licence_number' => 'PROFILE-LICENCE-004-CHANGED',
+                'categories' => ['B'],
+                'expiry_date' => '2099-12-31',
+            ]);
+        });
+        $assertThrows(InvalidArgumentException::class, static function () use (
+            $courierDrivingLicenceService,
+            $courierId
+        ): void {
+            $courierDrivingLicenceService->saveOwnLicence($courierId, [
+                'licence_number' => 'PROFILE-LICENCE-004-CHANGED',
+                'categories' => ['B'],
+                'expiry_date' => '2099-12-31',
+                'approval_status' => 'approved',
+                'courier_id' => $courierId,
+            ]);
+        });
+        $licence = $courierDrivingLicenceService->getOwnLicence($courierId)['licence'];
+        if (
+            $licence['licence_number'] !== 'PROFILE-LICENCE-004' ||
+            $licence['approval_status'] !== 'pending'
+        ) {
+            throw new RuntimeException('A blocked or untrusted licence update changed stored data.');
+        }
+    });
+    $test('Licence and category updates roll back together on persistence failure', static function () use (
+        $assertThrows,
+        $registrationPdo,
+        $courierDrivingLicenceService,
+        $insertTestCourier,
+        $insertLicence,
+        $insertLicenceCategory
+    ): void {
+        $courierId = $insertTestCourier('profile-rollback-courier', 'profile-rollback@example.test', 'approved');
+        $licenceId = $insertLicence($courierId, 'PROFILE-LICENCE-005', '2099-12-31');
+        $insertLicenceCategory($licenceId, 'B');
+        $registrationPdo->exec(
+            "CREATE TRIGGER reject_test_category
+             BEFORE INSERT ON driving_licence_categories
+             WHEN NEW.category = 'CE'
+             BEGIN
+                 SELECT RAISE(ABORT, 'simulated category insert failure');
+             END"
+        );
+        try {
+            $assertThrows(PDOException::class, static function () use (
+                $courierDrivingLicenceService,
+                $courierId
+            ): void {
+                $courierDrivingLicenceService->saveOwnLicence($courierId, [
+                    'licence_number' => 'PROFILE-LICENCE-005-UPDATED',
+                    'categories' => ['CE'],
+                    'expiry_date' => '2099-12-31',
+                ]);
+            });
+        } finally {
+            $registrationPdo->exec('DROP TRIGGER reject_test_category');
+        }
+
+        $storedLicence = $registrationPdo->prepare(
+            'SELECT licence_number, approval_status FROM driving_licences WHERE courier_id = :courier_id'
+        );
+        $storedLicence->execute(['courier_id' => $courierId]);
+        $storedCategories = $registrationPdo->prepare(
+            'SELECT category FROM driving_licence_categories WHERE licence_id = :licence_id'
+        );
+        $storedCategories->execute(['licence_id' => $licenceId]);
+        if (
+            $storedLicence->fetch() !== [
+                'licence_number' => 'PROFILE-LICENCE-005',
+                'approval_status' => 'pending',
+            ] ||
+            $storedCategories->fetchAll(PDO::FETCH_COLUMN) !== ['B']
+        ) {
+            throw new RuntimeException('A failed update left partially updated licence data.');
+        }
+    });
+    $test('Staff licence list includes Couriers without a licence and declared categories', static function () use (
+        $registrationPdo,
+        $staffLicenceService,
+        $insertTestCourier
+    ): void {
+        $noLicenceId = $insertTestCourier(
+            'approved-no-licence-courier',
+            'approved-no-licence@example.test',
+            'approved'
+        );
+        $result = $staffLicenceService->getCourierReviews();
+        $noLicence = null;
+        $registeredLicence = null;
+        foreach ($result['couriers'] as $courier) {
+            if ((int) $courier['user_id'] === $noLicenceId) {
+                $noLicence = $courier;
+            }
+            if ($courier['email'] === 'courier-test@example.test') {
+                $registeredLicence = $courier;
+            }
+        }
+        if (
+            $noLicence === null ||
+            $noLicence['has_driving_licence'] !== false ||
+            $noLicence['account_approval_status'] !== 'approved' ||
+            $registeredLicence === null ||
+            $registeredLicence['categories'] !== ['AM', 'B'] ||
+            $registeredLicence['licence_approval_status'] !== 'pending'
+        ) {
+            throw new RuntimeException('Staff review did not expose a licence-less Courier and a pending licence.');
+        }
+    });
+    $test('Staff licence approval persists independently from Courier account approval', static function () use (
+        $registrationPdo,
+        $staffLicenceService
+    ): void {
+        $courierId = (int) $registrationPdo->query(
+            "SELECT user_id FROM users WHERE email = 'courier-test@example.test'"
+        )->fetchColumn();
+        $staffLicenceService->decide($courierId, 'approved');
+        $courier = $registrationPdo->query(
+            'SELECT users.approved_status AS account_status, driving_licences.approval_status AS licence_status
+             FROM users INNER JOIN driving_licences ON driving_licences.courier_id = users.user_id
+             WHERE users.user_id = ' . $courierId
+        )->fetch();
+        if (
+            $courier === false ||
+            $courier['account_status'] !== 'pending' ||
+            $courier['licence_status'] !== 'approved'
+        ) {
+            throw new RuntimeException('Approving a licence changed the account status or was not persisted.');
+        }
+        $refreshed = $staffLicenceService->getCourierReviews();
+        foreach ($refreshed['couriers'] as $review) {
+            if ((int) $review['user_id'] === $courierId && $review['licence_approval_status'] === 'approved') {
+                return;
+            }
+        }
+        throw new RuntimeException('The saved licence decision did not persist across a subsequent read.');
+    });
+    $test('Staff can reject a pending driving licence', static function () use (
+        $registrationPdo,
+        $staffLicenceService,
+        $insertTestCourier,
+        $insertLicence
+    ): void {
+        $courierId = $insertTestCourier('reject-licence-courier', 'reject-licence@example.test', 'approved');
+        $insertLicence($courierId, 'REJECT-LICENCE-123', '2099-12-31');
+        $staffLicenceService->decide($courierId, 'rejected');
+        $status = $registrationPdo->query(
+            'SELECT approval_status FROM driving_licences WHERE courier_id = ' . $courierId
+        )->fetchColumn();
+        if ($status !== 'rejected') {
+            throw new RuntimeException('The rejected licence status was not persisted.');
+        }
+    });
+    $test('Staff licence decisions are limited to registered Couriers and valid decisions', static function () use (
+        $assertThrows,
+        $registrationPdo,
+        $staffLicenceService
+    ): void {
+        $statement = $registrationPdo->prepare(
+            'INSERT INTO users (username, password_hash, email, name, role, approved_status)
+             VALUES (:username, :password_hash, :email, :name, :role, :approved_status)'
+        );
+        $statement->execute([
+            'username' => 'client-with-invalid-licence',
+            'password_hash' => 'test-hash',
+            'email' => 'client-with-invalid-licence@example.test',
+            'name' => 'Client With Invalid Licence',
+            'role' => 'client',
+            'approved_status' => 'approved',
+        ]);
+        $clientId = (int) $registrationPdo->lastInsertId();
+        $licenceId = $registrationPdo->prepare(
+            'INSERT INTO driving_licences (courier_id, licence_number, expiry_date)
+             VALUES (:courier_id, :licence_number, :expiry_date)'
+        );
+        $licenceId->execute([
+            'courier_id' => $clientId,
+            'licence_number' => 'CLIENT-INVALID-LICENCE',
+            'expiry_date' => '2099-12-31',
+        ]);
+        $assertThrows(OutOfBoundsException::class, static function () use ($staffLicenceService, $clientId): void {
+            $staffLicenceService->decide($clientId, 'approved');
+        });
+        $assertThrows(InvalidArgumentException::class, static function () use ($staffLicenceService, $clientId): void {
+            $staffLicenceService->decide($clientId, 'pending');
+        });
+        $status = $registrationPdo->query(
+            "SELECT approval_status FROM driving_licences WHERE licence_number = 'CLIENT-INVALID-LICENCE'"
+        )->fetchColumn();
+        if ($status !== 'pending') {
+            throw new RuntimeException('A non-Courier licence or invalid decision changed approval state.');
+        }
+    });
+    $test('Staff cannot approve an expired driving licence', static function () use (
+        $assertThrows,
+        $staffLicenceService,
+        $registrationPdo,
+        $insertTestCourier,
+        $insertLicence
+    ): void {
+        $courierId = $insertTestCourier('expired-licence-courier', 'expired-licence@example.test', 'approved');
+        $insertLicence($courierId, 'EXPIRED-LICENCE-123', '2000-01-01');
+        $assertThrows(DomainException::class, static function () use ($staffLicenceService, $courierId): void {
+            $staffLicenceService->decide($courierId, 'approved');
+        });
+        $status = $registrationPdo->query(
+            'SELECT approval_status FROM driving_licences WHERE courier_id = ' . $courierId
+        )->fetchColumn();
+        if ($status !== 'pending') {
+            throw new RuntimeException('An expired licence was changed despite a rejected approval attempt.');
+        }
+    });
+    $test('database registration rolls back the account and licence on category failure', static function () use (
+        $assertThrows,
+        $registrationPdo,
+        $registrationRepository,
+        $courierRegistration,
+        $validLicence
+    ): void {
+        $account = array_merge($courierRegistration, [
+            'username' => 'rollback-courier',
+            'email' => 'rollback-courier@example.test',
+            'approved_status' => 'pending',
+            'review_comment' => null,
+        ]);
+        $licence = $validLicence;
+        $licence['number'] = 'ROLLBACK-LICENCE-NUMBER';
+        $licence['categories'] = ['INVALID'];
+        $assertThrows(PDOException::class, static function () use ($registrationRepository, $account, $licence): void {
+            $registrationRepository->createAccount($account, password_hash('TestPassword123', PASSWORD_DEFAULT), $licence);
+        });
+        $remainingAccounts = (int) $registrationPdo->query(
+            "SELECT COUNT(*) FROM users WHERE username = 'rollback-courier'"
+        )->fetchColumn();
+        $remainingLicences = (int) $registrationPdo->query(
+            "SELECT COUNT(*) FROM driving_licences WHERE licence_number = 'ROLLBACK-LICENCE-NUMBER'"
+        )->fetchColumn();
+        if ($remainingAccounts !== 0 || $remainingLicences !== 0) {
+            throw new RuntimeException('A failed licence/category insert left partial registration data.');
+        }
+    });
+}
 
 class MovioTestCourierOrderHistoryStatement extends PDOStatement
 {
@@ -512,7 +1286,6 @@ $test('vehicle document references cannot escape private storage', static functi
         throw new RuntimeException('An unsafe vehicle document reference was accepted.');
     }
 });
-
 $test('product category validation accepts every database enum value', static function (): void {
     foreach (\Movio\Services\ProductCategory::VALUES as $category) {
         if (!\Movio\Services\ProductCategory::isValid($category)) {

@@ -44,6 +44,74 @@ ON DUPLICATE KEY UPDATE
     approved_status = VALUES(approved_status),
     review_comment = VALUES(review_comment);
 
+-- Additional licence-test Couriers use generated IDs to avoid colliding with other accounts.
+INSERT INTO users
+    (username, password_hash, email, name, role, approved_status)
+SELECT
+    demo.username,
+    demo.password_hash,
+    demo.email,
+    demo.name,
+    'courier',
+    'approved'
+FROM (
+    SELECT
+        'demo.licence.pending' AS username,
+        '$2y$12$hvezCrqydHV7hxhV29TxwOKDubni/1W4CLT/Pt32B7sd87L26Mybm' AS password_hash,
+        'demo.licence.pending@example.test' AS email,
+        'Demo Licence Pending' AS name
+    UNION ALL SELECT
+        'demo.licence.rejected',
+        '$2y$12$hvezCrqydHV7hxhV29TxwOKDubni/1W4CLT/Pt32B7sd87L26Mybm',
+        'demo.licence.rejected@example.test',
+        'Demo Licence Rejected'
+    UNION ALL SELECT
+        'demo.licence.expired',
+        '$2y$12$hvezCrqydHV7hxhV29TxwOKDubni/1W4CLT/Pt32B7sd87L26Mybm',
+        'demo.licence.expired@example.test',
+        'Demo Licence Expired'
+) AS demo
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM users AS existing
+    WHERE existing.username = demo.username OR existing.email = demo.email
+);
+
+-- Fictional licence scenarios; no document paths or uploads are used.
+INSERT INTO driving_licences (courier_id, licence_number, expiry_date, approval_status)
+SELECT courier.user_id, demo.licence_number, demo.expiry_date, demo.approval_status
+FROM (
+    SELECT 'tiago.costa' AS username, 'DEMO-LICENCE-0003' AS licence_number,
+           '2028-12-31' AS expiry_date, 'approved' AS approval_status
+    UNION ALL SELECT 'beatriz.santos', 'DEMO-LICENCE-0006', '2028-12-31', 'approved'
+    UNION ALL SELECT 'demo.licence.pending', 'DEMO-LICENCE-0013', '2028-12-31', 'pending'
+    UNION ALL SELECT 'demo.licence.rejected', 'DEMO-LICENCE-0014', '2028-12-31', 'rejected'
+    UNION ALL SELECT 'demo.licence.expired', 'DEMO-LICENCE-0015', '2024-12-31', 'pending'
+) AS demo
+INNER JOIN users AS courier
+    ON courier.username = demo.username AND courier.role = 'courier'
+ON DUPLICATE KEY UPDATE
+    licence_number = VALUES(licence_number),
+    expiry_date = VALUES(expiry_date),
+    approval_status = VALUES(approval_status);
+
+INSERT INTO driving_licence_categories (licence_id, category)
+SELECT licence.licence_id, demo_category.category
+FROM driving_licences AS licence
+INNER JOIN users AS courier
+    ON courier.user_id = licence.courier_id AND courier.role = 'courier'
+INNER JOIN (
+    SELECT 'tiago.costa' AS username, 'B' AS category
+    UNION ALL SELECT 'beatriz.santos', 'A1'
+    UNION ALL SELECT 'beatriz.santos', 'A'
+    UNION ALL SELECT 'demo.licence.pending', 'B'
+    UNION ALL SELECT 'demo.licence.rejected', 'B'
+    UNION ALL SELECT 'demo.licence.expired', 'B'
+) AS demo_category
+    ON demo_category.username = courier.username
+ON DUPLICATE KEY UPDATE
+    category = VALUES(category);
+
 -- Vehicle types, demo vehicles, and their review records.
 INSERT INTO vehicle_types
     (type_id, type_name, max_weight_kg, max_vol_m3)

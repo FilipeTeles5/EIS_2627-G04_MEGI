@@ -48,6 +48,9 @@ final class DeliveryProposalService
             if (!$this->repository->lockApprovedCourier($courierId)) {
                 throw new DomainException('An approved Courier account is required.');
             }
+            if ($this->vehicleService->getApprovedVehicles($courierId, true) === []) {
+                throw new DomainException('The Courier has no eligible approved vehicle for this delivery.');
+            }
 
             $this->repository->expireDueProposals($orderId);
             if ($this->repository->hasAcceptedProposalForOrderForUpdate($orderId)) {
@@ -209,7 +212,7 @@ final class DeliveryProposalService
 
     private function assignAcceptedProposal(int $orderId, int $courierId): array
     {
-        $vehicles = $this->vehicleService->getApprovedVehicles($courierId);
+        $vehicles = $this->vehicleService->getApprovedVehicles($courierId, true);
         if ($vehicles === []) {
             throw new DomainException('The Courier no longer has an eligible approved vehicle.');
         }

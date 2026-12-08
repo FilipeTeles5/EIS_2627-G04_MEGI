@@ -14,15 +14,18 @@ final class CourierRouteLifecycleService
 {
     private CourierRouteLifecycleRepository $repository;
     private EpodStorage $epodStorage;
+    private DrivingLicenceVehicleEligibilityService $drivingLicenceEligibility;
     private VehicleDocumentStorage $vehicleDocumentStorage;
 
     public function __construct(
         CourierRouteLifecycleRepository $repository,
         EpodStorage $epodStorage,
+        DrivingLicenceVehicleEligibilityService $drivingLicenceEligibility,
         ?VehicleDocumentStorage $vehicleDocumentStorage = null
     ) {
         $this->repository = $repository;
         $this->epodStorage = $epodStorage;
+        $this->drivingLicenceEligibility = $drivingLicenceEligibility;
         $this->vehicleDocumentStorage = $vehicleDocumentStorage ?? new VehicleDocumentStorage();
     }
 
@@ -132,6 +135,7 @@ final class CourierRouteLifecycleService
         if ($route['vehicle_approval_status'] !== 'approved') {
             throw new DomainException('The route vehicle must be approved.');
         }
+        $this->drivingLicenceEligibility->requireEligibleType($courierId, $route['type_name']);
         if (!$this->vehicleDocumentStorage->isDocumentEligible(
             is_string($route['insurance_expiry_date'] ?? null)
                 ? $route['insurance_expiry_date']

@@ -7,6 +7,7 @@ use Movio\BLL\AuthService;
 use Movio\DAL\AuthRepository;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/AuthRepository.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/DrivingLicenceDataValidator.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/AuthService.php';
 
 // Validate and create an immediately available Client account or a pending application.
@@ -57,6 +58,18 @@ if (!movioIsValidPortugueseNif($nif)) {
 if (!in_array($role, ['client', 'courier', 'staff'], true)) {
     movioRespond(422, ['error' => 'Choose a supported account type.']);
 }
+if (array_key_exists('approval_status', $request) || array_key_exists('licence_approval_status', $request)) {
+    movioRespond(422, ['error' => 'Driving licence approval status is assigned by Movio Staff.']);
+}
+if ($role !== 'courier' && (
+    array_key_exists('has_driving_licence', $request) ||
+    array_key_exists('driving_licence_number', $request) ||
+    array_key_exists('driving_licence_expiry', $request) ||
+    array_key_exists('driving_licence_categories', $request) ||
+    array_key_exists('driving_licence_categories[]', $request)
+)) {
+    movioRespond(422, ['error' => 'Driving licence details are only accepted for Courier accounts.']);
+}
 if (strlen($password) < 6 || strlen($password) > 72) {
     movioRespond(422, ['error' => 'Password must be between 6 and 72 characters.']);
 }
@@ -65,6 +78,32 @@ if (str_contains($password, "\0")) {
 }
 
 try {
+    $drivingLicenceAnswer = null;
+    $drivingLicence = null;
+    if ($role === 'courier') {
+        $answer = $request['has_driving_licence'] ?? null;
+        if (!is_string($answer)) {
+            movioRespond(422, ['error' => 'Select whether you have a driving licence.']);
+        }
+        $drivingLicenceAnswer = strtolower(trim($answer));
+        if ($drivingLicenceAnswer === 'yes') {
+            $licenceNumber = $request['driving_licence_number'] ?? null;
+            $licenceExpiry = $request['driving_licence_expiry'] ?? null;
+            $licenceCategories = $request['driving_licence_categories'] ??
+                $request['driving_licence_categories[]'] ?? null;
+            if (!is_string($licenceNumber) || !is_string($licenceExpiry) || !is_array($licenceCategories)) {
+                movioRespond(422, ['error' => 'Complete all required driving licence fields.']);
+            }
+            $drivingLicence = [
+                'number' => $licenceNumber,
+                'expiry_date' => $licenceExpiry,
+                'categories' => $licenceCategories,
+            ];
+        } elseif ($drivingLicenceAnswer !== 'no') {
+            movioRespond(422, ['error' => 'Select whether you have a driving licence.']);
+        }
+    }
+
     $pdo = movioDatabase();
     $user = (new AuthService(new AuthRepository($pdo)))->register([
         'username' => $username,
@@ -73,7 +112,7 @@ try {
         'phone' => $phone,
         'nif' => $nif,
         'role' => $role,
-    ], $password);
+    ], $password, $drivingLicenceAnswer, $drivingLicence);
 
     if ($role !== 'client') {
         $approver = $role === 'courier' ? 'Staff' : 'Admin';
