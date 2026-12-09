@@ -84,13 +84,22 @@ function cmsValidate(form) {
         ['input', 'change'].forEach(eventName => {
             form.addEventListener(eventName, event => {
                 const field = event.target;
-                if (!field.matches?.('input, select, textarea') || !field.willValidate) return;
+                if (!form.classList.contains('was-validated') ||
+                    !field.matches?.('input, select, textarea') ||
+                    !field.willValidate) return;
                 field.classList.toggle('is-invalid', !cmsIsControlValid(field));
             });
         });
         form.dataset.cmsValidationBound = 'true';
     }
     return form.checkValidity() && controls.every(cmsIsControlValid);
+}
+
+function cmsClearFormValidation(form) {
+    form.classList.remove('was-validated');
+    form.querySelectorAll('.is-invalid, .is-valid').forEach(field => {
+        field.classList.remove('is-invalid', 'is-valid');
+    });
 }
 
 // Match the backend's NIF format and checksum check; this does not verify official assignment.
@@ -2595,7 +2604,8 @@ function cmsRenderDatabaseCourierCompletedOrders(orders) {
             ['Route', 'Route #' + order.route.id + ' · ' + order.route.status +
                 ' · Started ' + cmsFormatCourierCompletionDateTime(order.route.created_at)],
             ['Vehicle', order.vehicle
-                ? order.vehicle.model + ' · ' + order.vehicle.license_plate +
+                ? order.vehicle.model +
+                    (order.vehicle.license_plate ? ' · ' + order.vehicle.license_plate : '') +
                     (order.vehicle.type_name ? ' · ' + order.vehicle.type_name : '')
                 : 'Not available'],
             ['Proof of delivery', order.proof_type
@@ -2709,7 +2719,7 @@ function cmsRenderDatabaseCourierRoute(result) {
     routeVehicle.replaceChildren(...(result.approved_vehicles || []).map(vehicle => {
         const option = document.createElement('option');
         option.value = String(vehicle.vehicle_id);
-        option.textContent = vehicle.license_plate + ' · ' + vehicle.model;
+        option.textContent = cmsVehicleDisplayLabel(vehicle);
         return option;
     }));
     const assignedVehicleId = route?.vehicle?.vehicle_id;
@@ -2922,7 +2932,7 @@ function cmsInitCourierDashboard() {
             });
             cmsSelectedDatabaseVehicleId = selectedVehicleId;
             await cmsRefreshCourierAvailableOrders();
-            cmsToast('Route vehicle updated to ' + vehicle.license_plate + '.');
+            cmsToast('Route vehicle updated to ' + cmsVehicleDisplayLabel(vehicle) + '.');
         } catch (error) {
             console.error('Could not update the route vehicle.', error);
             cmsToast(error.message || 'Could not update the route vehicle.');
@@ -2931,7 +2941,23 @@ function cmsInitCourierDashboard() {
     });
 }
 
-function cmsSetVehicleDocumentRequirements(form, typeName) {
+function cmsSetVehicleRequirements(form, typeName) {
+    const isBike = typeName === 'Bike';
+    const requiresVehicleDetails = typeName !== '' && !isBike;
+    const licensePlateField = form.querySelector('[data-vehicle-license-plate-field]');
+    const licensePlateInput = form.elements.license_plate;
+    if (licensePlateField) {
+        licensePlateField.hidden = !requiresVehicleDetails;
+        licensePlateField.classList.toggle('d-none', !requiresVehicleDetails);
+    }
+    if (licensePlateInput) {
+        licensePlateInput.required = requiresVehicleDetails;
+        if (!requiresVehicleDetails) {
+            licensePlateInput.value = '';
+            licensePlateInput.classList.remove('is-invalid', 'is-valid');
+        }
+    }
+
     const requiresDocuments = typeName !== '' && typeName !== 'Bike';
     form.querySelectorAll('[data-vehicle-document-field]').forEach(field => {
         field.hidden = !requiresDocuments;
@@ -2939,19 +2965,38 @@ function cmsSetVehicleDocumentRequirements(form, typeName) {
     });
     form.querySelectorAll('[data-required-for-motorized]').forEach(input => {
         input.required = requiresDocuments;
+        if (!requiresDocuments) {
+            input.value = '';
+            input.classList.remove('is-invalid', 'is-valid');
+        }
     });
+
+    if (!requiresDocuments) {
+        form.querySelectorAll('[data-vehicle-document-field] input[type="file"]').forEach(input => {
+            input.value = '';
+            input.classList.remove('is-invalid', 'is-valid');
+        });
+    }
 
     const note = form.querySelector('[data-vehicle-document-note]');
     if (note) {
         note.textContent = !typeName
             ? 'Select a vehicle type to see its document requirements.'
-            : requiresDocuments
-                ? 'Both documents are required. The vehicle remains unavailable until Staff reviews them.'
-                : 'Bikes do not require insurance or inspection documents.';
+            : isBike
+                ? 'Bikes do not require a license plate, insurance or inspection.'
+                : 'Motorized vehicles require a valid license plate and both insurance and inspection documents; Staff approval is required.';
         if (form.id === 'vehicleDocumentsForm') {
             note.textContent += ' Any changed field or document returns the vehicle to Staff review.';
         }
     }
+}
+
+function cmsVehicleDisplayLabel(vehicle) {
+    const identifier = vehicle.license_plate ||
+        (vehicle.type_name === 'Bike'
+            ? 'Bike #' + vehicle.vehicle_id
+            : 'Vehicle #' + vehicle.vehicle_id);
+    return identifier + ' · ' + (vehicle.model || 'Unknown model');
 }
 
 async function cmsLoadCourierVehiclesPage() {
@@ -3017,7 +3062,8 @@ async function cmsLoadCourierVehiclesPage() {
                     return cell;
                 };
                 [
-                    vehicle.license_plate,
+                    vehicle.license_plate ||
+                        (vehicle.type_name === 'Bike' ? 'Not required' : '—'),
                     vehicle.model,
                     vehicle.type_name,
                     Number(vehicle.max_weight_kg).toFixed(3) + ' kg',
@@ -3076,7 +3122,7 @@ async function cmsLoadCourierVehiclesPage() {
                 editButton.type = 'button';
                 editButton.className = 'btn btn-sm btn-outline-primary';
                 editButton.textContent = 'Edit';
-                editButton.setAttribute('aria-label', 'Edit vehicle ' + vehicle.license_plate);
+                editButton.setAttribute('aria-label', 'Edit vehicle ' + cmsVehicleDisplayLabel(vehicle));
                 editButton.addEventListener('click', () => {
                     if (!updateForm) return;
                     const select = updateForm.elements.vehicle_id;
@@ -3124,12 +3170,12 @@ async function cmsLoadCourierVehiclesPage() {
             const selected = typeSelect.options[typeSelect.selectedIndex];
             form.elements.max_weight_kg.value = selected?.dataset.maxWeight || '';
             form.elements.max_vol_m3.value = selected?.dataset.maxVolume || '';
-            cmsSetVehicleDocumentRequirements(
+            cmsSetVehicleRequirements(
                 form,
                 selected?.value ? selected.textContent.trim() : ''
             );
         };
-        cmsSetVehicleDocumentRequirements(form, '');
+        cmsSetVehicleRequirements(form, '');
 
         if (updateForm) {
             const vehicleSelect = updateForm.elements.vehicle_id;
@@ -3139,12 +3185,12 @@ async function cmsLoadCourierVehiclesPage() {
                 const selected = editTypeSelect.options[editTypeSelect.selectedIndex];
                 updateForm.elements.max_weight_kg.value = selected?.dataset.maxWeight || '';
                 updateForm.elements.max_vol_m3.value = selected?.dataset.maxVolume || '';
-                cmsSetVehicleDocumentRequirements(
+                cmsSetVehicleRequirements(
                     updateForm,
                     selected?.value ? selected.textContent.split(' (')[0].trim() : ''
                 );
             };
-            cmsSetVehicleDocumentRequirements(updateForm, '');
+            cmsSetVehicleRequirements(updateForm, '');
             vehicleSelect.replaceChildren();
             const updatePlaceholder = document.createElement('option');
             updatePlaceholder.value = '';
@@ -3153,7 +3199,7 @@ async function cmsLoadCourierVehiclesPage() {
             result.vehicles.forEach(vehicle => {
                 const option = document.createElement('option');
                 option.value = String(vehicle.vehicle_id);
-                option.textContent = vehicle.license_plate + ' - ' + vehicle.model;
+                option.textContent = cmsVehicleDisplayLabel(vehicle);
                 vehicleSelect.appendChild(option);
             });
             vehicleSelect.disabled = result.vehicles.length === 0;
@@ -3249,6 +3295,7 @@ async function cmsSubmitCourierVehicle(event) {
         const result = await cmsAuthRequest('api/courier/vehicles.php', 'POST', payload);
         cmsToast(result.message || 'Vehicle submitted for review.');
         form.reset();
+        cmsClearFormValidation(form);
         form.elements.max_weight_kg.value = '';
         form.elements.max_vol_m3.value = '';
         await cmsLoadCourierVehiclesPage();
@@ -3286,6 +3333,7 @@ async function cmsSubmitCourierVehicleDocuments(event) {
         const result = await cmsAuthRequest('api/courier/vehicles.php', 'POST', payload);
         cmsToast(result.message || 'Updated documents submitted for review.');
         form.reset();
+        cmsClearFormValidation(form);
         await cmsLoadCourierVehiclesPage();
     } catch (error) {
         console.error('Could not update vehicle documents.', error);
@@ -3406,7 +3454,10 @@ async function cmsRefreshCourierAvailableOrders() {
                 typeof order.route.created_at !== 'string' ||
                 (order.vehicle !== null &&
                     (!order.vehicle || typeof order.vehicle.model !== 'string' ||
-                        typeof order.vehicle.license_plate !== 'string'))
+                        (order.vehicle.license_plate !== null &&
+                            typeof order.vehicle.license_plate !== 'string') ||
+                        (order.vehicle.type_name !== null &&
+                            typeof order.vehicle.type_name !== 'string')))
             ) || typeof result.can_assign !== 'boolean' ||
             !dashboard || ![
                 dashboard.open_routes,
@@ -3846,11 +3897,12 @@ function cmsRenderCourierRoutePage(result, requestId) {
 
     const vehicle = route.vehicle;
     if (vehicle) {
+        const vehicleRegistration = vehicle.license_plate ||
+            (vehicle.type_name === 'Bike' ? 'Not required' : '—');
         document.getElementById('courierAssignedVehicleRegistration').textContent =
-            vehicle.license_plate || '—';
+            vehicleRegistration;
         document.getElementById('courierAssignedVehicle').textContent =
-            (vehicle.license_plate || '—') + ' · ' + (vehicle.model || 'Unknown model') +
-            (vehicle.type_name ? ' · ' + vehicle.type_name : '');
+            cmsVehicleDisplayLabel(vehicle);
         document.getElementById('courierVehicleMaxWeight').textContent =
             Number(vehicle.max_weight_kg || 0).toFixed(3);
         document.getElementById('courierVehicleMaxVolume').textContent =

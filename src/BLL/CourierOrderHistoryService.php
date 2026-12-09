@@ -44,7 +44,9 @@ final class CourierOrderHistoryService
                     'vehicle' => $row['vehicle_id'] === null ? null : [
                         'id' => (int) $row['vehicle_id'],
                         'model' => (string) $row['vehicle_model'],
-                        'license_plate' => (string) $row['license_plate'],
+                        'license_plate' => $row['license_plate'] === null
+                            ? null
+                            : (string) $row['license_plate'],
                         'type_name' => $row['vehicle_type'] === null
                             ? null
                             : (string) $row['vehicle_type'],

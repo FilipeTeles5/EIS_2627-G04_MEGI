@@ -9,7 +9,10 @@ require_once dirname(__DIR__) . '/src/DAL/RtoRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/PaymentRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/StaffCourierAccessRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/StaffVehicleReviewRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/CsvRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
+require_once dirname(__DIR__) . '/src/BLL/CsvService.php';
+require_once dirname(__DIR__) . '/src/Services/CsvFormat.php';
 require_once dirname(__DIR__) . '/src/BLL/RtoService.php';
 require_once dirname(__DIR__) . '/src/BLL/StaffCourierAccessService.php';
 require_once dirname(__DIR__) . '/src/BLL/StaffVehicleReviewService.php';
@@ -542,7 +545,7 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
             vehicle_id INTEGER PRIMARY KEY AUTOINCREMENT,
             courier_id INTEGER NOT NULL,
             type_id INTEGER NOT NULL,
-            license_plate TEXT NOT NULL,
+            license_plate TEXT NULL UNIQUE,
             model TEXT NOT NULL,
             max_weight_kg REAL NOT NULL,
             max_vol_m3 REAL NOT NULL,
@@ -552,6 +555,11 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
             inspection_expiry_doc TEXT NULL,
             approval_status TEXT NOT NULL,
             documents_updated_at TEXT NULL
+        );
+        CREATE TABLE routes (
+            route_id INTEGER PRIMARY KEY,
+            vehicle_id INTEGER NOT NULL,
+            status TEXT NOT NULL
         );
         INSERT INTO vehicle_types VALUES
             (1, "Bike", 25, 0.2),
@@ -567,28 +575,82 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
         $courierVehicleService,
         $eligibilityService,
         $vehiclePolicyPdo,
-        $vehiclePolicyStorage
+        $vehiclePolicyStorage,
+        $assertThrows
     ): void {
         $registered = $courierVehicleService->registerVehicle(
             1,
             [
-                'license_plate' => 'AA-00-AA',
+                'license_plate' => '',
                 'model' => 'City Bike',
                 'type_id' => '1',
             ],
             []
         );
-        if ($registered['insurance_expiry_date'] !== null ||
+        if ($registered['license_plate'] !== null ||
+            $registered['insurance_expiry_date'] !== null ||
             $registered['inspection_expiry_date'] !== null) {
-            throw new RuntimeException('Bike registration unexpectedly required or stored document dates.');
+            throw new RuntimeException('Bike registration unexpectedly stored a plate or document dates.');
         }
+        $secondBike = $courierVehicleService->registerVehicle(
+            1,
+            [
+                'license_plate' => '',
+                'model' => 'Second City Bike',
+                'type_id' => '1',
+            ],
+            []
+        );
+        if ($secondBike['license_plate'] !== null ||
+            (int) $vehiclePolicyPdo->query(
+                'SELECT COUNT(*) FROM vehicles WHERE type_id = 1 AND license_plate IS NULL'
+            )->fetchColumn() !== 2) {
+            throw new RuntimeException('Multiple Bikes could not be registered without unique plates.');
+        }
+
+        $updatedBike = $courierVehicleService->updateVehicle(1, [
+            'vehicle_id' => (string) $registered['vehicle_id'],
+            'license_plate' => '',
+            'model' => 'Updated City Bike',
+            'type_id' => '1',
+        ], []);
+        if (!$updatedBike['changed'] || $updatedBike['license_plate'] !== null) {
+            throw new RuntimeException('A Bike could not be edited without a plate.');
+        }
+
+        $assertThrows(InvalidArgumentException::class, static function () use (
+            $courierVehicleService
+        ): void {
+            $courierVehicleService->registerVehicle(1, [
+                'license_plate' => '',
+                'model' => 'City Moto',
+                'type_id' => '2',
+            ], []);
+        });
+        $assertThrows(InvalidArgumentException::class, static function () use (
+            $courierVehicleService
+        ): void {
+            $futureExpiry = (new DateTimeImmutable('+1 year'))->format('Y-m-d');
+            $courierVehicleService->registerVehicle(2, [
+                'license_plate' => '12-AB-34',
+                'model' => 'City Moto',
+                'type_id' => '2',
+                'insurance_expiry_date' => $futureExpiry,
+                'inspection_expiry_date' => $futureExpiry,
+            ], []);
+        });
 
         $vehiclePolicyPdo->exec(
             'UPDATE vehicles SET approval_status = "approved" WHERE vehicle_id = ' .
             (int) $registered['vehicle_id']
         );
-        $vehicleData = $courierVehicleService->getVehicleData(1)['vehicles'][0];
-        if ($vehicleData['insurance_document_status'] !== 'not_required' ||
+        $vehicleData = array_values(array_filter(
+            $courierVehicleService->getVehicleData(1)['vehicles'],
+            static fn(array $vehicle): bool =>
+                (int) $vehicle['vehicle_id'] === (int) $registered['vehicle_id']
+        ))[0] ?? null;
+        if ($vehicleData === null ||
+            $vehicleData['insurance_document_status'] !== 'not_required' ||
             $vehicleData['inspection_document_status'] !== 'not_required' ||
             !$vehicleData['documents_eligible']) {
             throw new RuntimeException('Bike document status was not reported as not required.');
@@ -617,6 +679,60 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
         ];
         if ($courierVehicleService->hasValidDocuments($motorizedVehicle)) {
             throw new RuntimeException('A motorized vehicle without documents was treated as eligible.');
+        }
+    });
+    $test('CSV vehicle import permits multiple Bikes without license plates', static function (): void {
+        $pdo = new PDO('sqlite::memory:', '', '', [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        ]);
+        $pdo->exec(
+            'CREATE TABLE users (user_id INTEGER PRIMARY KEY, email TEXT NOT NULL, role TEXT NOT NULL);
+             CREATE TABLE vehicle_types (
+                type_id INTEGER PRIMARY KEY,
+                type_name TEXT NOT NULL,
+                max_weight_kg REAL NOT NULL,
+                max_vol_m3 REAL NOT NULL
+             );
+             CREATE TABLE vehicles (
+                vehicle_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                courier_id INTEGER NOT NULL,
+                type_id INTEGER NOT NULL,
+                license_plate TEXT NULL UNIQUE,
+                model TEXT NOT NULL,
+                max_weight_kg REAL NOT NULL,
+                max_vol_m3 REAL NOT NULL,
+                insurance_expiry_date TEXT NULL,
+                inspection_expiry_date TEXT NULL,
+                approval_status TEXT NOT NULL
+             );
+             INSERT INTO users VALUES (1, "bike@example.test", "courier");
+             INSERT INTO vehicle_types VALUES (1, "Bike", 25, 0.2)'
+        );
+        $path = tempnam(sys_get_temp_dir(), 'movio-bike-csv-');
+        if ($path === false) {
+            throw new RuntimeException('Could not create the temporary Bike CSV test file.');
+        }
+        try {
+            if (file_put_contents(
+                $path,
+                "courier_email,type_name,license_plate,model,insurance_expiry_date,inspection_expiry_date\n" .
+                "bike@example.test,Bike,,City Bike,,\n" .
+                "bike@example.test,Bike,,Second City Bike,,\n"
+            ) === false) {
+                throw new RuntimeException('Could not write the temporary Bike CSV test file.');
+            }
+            $imported = (new \Movio\BLL\CsvService(
+                new \Movio\DAL\CsvRepository($pdo)
+            ))->import('vehicles', $path);
+            $nullPlateCount = (int) $pdo->query(
+                'SELECT COUNT(*) FROM vehicles WHERE license_plate IS NULL'
+            )->fetchColumn();
+            if ($imported !== 2 || $nullPlateCount !== 2) {
+                throw new RuntimeException('CSV import did not preserve multiple plate-less Bikes.');
+            }
+        } finally {
+            unlink($path);
         }
     });
     $routeStartPdo = new PDO('sqlite::memory:', '', '', [
@@ -1379,6 +1495,31 @@ $historyRows = [
         'weight_kg' => '0.600',
         'volume_m3' => '0.004',
     ],
+    [
+        'order_id' => 78,
+        'origin' => '41.300000, -8.800000',
+        'destination' => '41.400000, -8.900000',
+        'origin_lat' => '41.300000',
+        'origin_long' => '-8.800000',
+        'dest_lat' => '41.400000',
+        'dest_long' => '-8.900000',
+        'completed_at' => '2026-12-02 10:30:00',
+        'route_id' => 13,
+        'route_status' => 'completed',
+        'route_created_at' => '2026-12-02 09:00:00',
+        'vehicle_id' => 9,
+        'vehicle_model' => 'City Bike',
+        'license_plate' => null,
+        'vehicle_type' => 'Bike',
+        'proof_type' => null,
+        'proof_submitted_at' => null,
+        'proof_available' => 0,
+        'product_id' => null,
+        'description' => null,
+        'category' => null,
+        'weight_kg' => null,
+        'volume_m3' => null,
+    ],
 ];
 $historyPdo = new MovioTestCourierOrderHistoryPDO($historyRows);
 $historyService = new \Movio\BLL\CourierOrderHistoryService(
@@ -1390,8 +1531,9 @@ $test('completed Courier history includes order details and scopes by session Co
 ): void {
     $deliveries = $historyService->getCompletedDeliveries(3);
     $delivery = $deliveries[0] ?? null;
+    $bikeDelivery = $deliveries[1] ?? null;
     if (
-        count($deliveries) !== 1 ||
+        count($deliveries) !== 2 ||
         $delivery['origin'] !== '41.100000, -8.600000' ||
         $delivery['destination'] !== '41.200000, -8.700000' ||
         $delivery['completed_at'] !== '2026-12-01 10:30:00' ||
@@ -1400,6 +1542,8 @@ $test('completed Courier history includes order details and scopes by session Co
         abs($delivery['volume_m3'] - 0.034) > 0.0001 ||
         $delivery['route']['id'] !== 12 ||
         $delivery['vehicle']['license_plate'] !== 'AA-00-AA' ||
+        $bikeDelivery['vehicle']['license_plate'] !== null ||
+        $bikeDelivery['vehicle']['type_name'] !== 'Bike' ||
         $delivery['proof_type'] !== 'photo' ||
         $historyPdo->statement?->parameters !== [
             'courier_id' => 3,
@@ -1632,7 +1776,7 @@ $test('Staff exempts Bikes from document review while protecting motorized vehic
             vehicle_id INTEGER PRIMARY KEY,
             courier_id INTEGER NOT NULL,
             type_id INTEGER NOT NULL,
-            license_plate TEXT NOT NULL,
+            license_plate TEXT NULL,
             model TEXT NOT NULL,
             approval_status TEXT NOT NULL,
             insurance_expiry_date TEXT NULL,
@@ -1662,7 +1806,7 @@ $test('Staff exempts Bikes from document review while protecting motorized vehic
         INSERT INTO users VALUES (1, "Courier", "courier@example.test");
         INSERT INTO vehicle_types VALUES (1, "Bike"), (2, "Moto");
         INSERT INTO vehicles VALUES
-            (7, 1, 1, "AA-00-AA", "City Bike", "approved", NULL, NULL, NULL, NULL, NULL, "2026-01-01"),
+            (7, 1, 1, NULL, "City Bike", "approved", NULL, NULL, NULL, NULL, NULL, "2026-01-01"),
             (8, 1, 2, "BB-00-BB", "City Moto", "pending", NULL, NULL, NULL, NULL, NULL, "2026-01-02");
         INSERT INTO routes VALUES (11, 7, "active")'
     );

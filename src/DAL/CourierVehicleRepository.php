@@ -71,7 +71,7 @@ final class CourierVehicleRepository
     public function insertVehicle(
         int $courierId,
         int $typeId,
-        string $licensePlate,
+        ?string $licensePlate,
         string $model,
         float $maxWeightKg,
         float $maxVolumeM3,
@@ -108,14 +108,15 @@ final class CourierVehicleRepository
 
     public function getVehicleForCourierForUpdate(int $courierId, int $vehicleId): array|false
     {
-        $statement = $this->pdo->prepare(
-            'SELECT vehicle_id, license_plate, model, type_id, approval_status,
-                    insurance_expiry_date, inspection_expiry_date,
-                    insurance_expiry_doc, inspection_expiry_doc
-             FROM vehicles
-             WHERE vehicle_id = :vehicle_id AND courier_id = :courier_id
-             FOR UPDATE'
-        );
+        $sql = 'SELECT vehicle_id, license_plate, model, type_id, approval_status,
+                       insurance_expiry_date, inspection_expiry_date,
+                       insurance_expiry_doc, inspection_expiry_doc
+                FROM vehicles
+                WHERE vehicle_id = :vehicle_id AND courier_id = :courier_id';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
         $statement->execute([
             'vehicle_id' => $vehicleId,
             'courier_id' => $courierId,
@@ -125,13 +126,14 @@ final class CourierVehicleRepository
 
     public function hasActiveRoute(int $vehicleId): bool
     {
-        $statement = $this->pdo->prepare(
-            'SELECT route_id
-             FROM routes
-             WHERE vehicle_id = :vehicle_id AND status = :status
-             LIMIT 1
-             FOR UPDATE'
-        );
+        $sql = 'SELECT route_id
+                FROM routes
+                WHERE vehicle_id = :vehicle_id AND status = :status
+                LIMIT 1';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
         $statement->execute([
             'vehicle_id' => $vehicleId,
             'status' => 'active',
@@ -143,7 +145,7 @@ final class CourierVehicleRepository
         int $courierId,
         int $vehicleId,
         int $typeId,
-        string $licensePlate,
+        ?string $licensePlate,
         string $model,
         float $maxWeightKg,
         float $maxVolumeM3,

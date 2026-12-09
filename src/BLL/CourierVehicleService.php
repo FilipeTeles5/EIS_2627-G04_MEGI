@@ -77,16 +77,9 @@ final class CourierVehicleService
 
     public function registerVehicle(int $courierId, array $request, array $uploads): array
     {
-        $licensePlate = strtoupper(trim((string) ($request['license_plate'] ?? '')));
         $model = trim((string) ($request['model'] ?? ''));
         $typeId = filter_var($request['type_id'] ?? null, FILTER_VALIDATE_INT);
 
-        if (!preg_match('/^(?:[A-Z]{2}-[0-9]{2}-[A-Z]{2}|[0-9]{2}-[A-Z]{2}-[0-9]{2}|[0-9]{2}-[0-9]{2}-[A-Z]{2}|[A-Z]{2}-[0-9]{2}-[0-9]{2})$/D', $licensePlate)) {
-            throw new InvalidArgumentException('license_plate must use a valid Portuguese format.');
-        }
-        if ($model === '' || strlen($model) > 100) {
-            throw new InvalidArgumentException('model must contain between 1 and 100 characters.');
-        }
         if ($typeId === false || $typeId === null || $typeId < 1) {
             throw new InvalidArgumentException('type_id must be a positive integer.');
         }
@@ -95,9 +88,16 @@ final class CourierVehicleService
         if ($type === false) {
             throw new InvalidArgumentException('The selected vehicle type does not exist.');
         }
+        $licensePlate = $this->validateLicensePlate(
+            $request['license_plate'] ?? null,
+            $type['type_name']
+        );
+        if ($model === '' || strlen($model) > 100) {
+            throw new InvalidArgumentException('model must contain between 1 and 100 characters.');
+        }
         $requiresDocuments = VehicleDocumentPolicy::requiresDocuments($type['type_name']);
         $this->drivingLicenceEligibility->requireEligibleType($courierId, $type['type_name']);
-        if ($this->repository->licensePlateExists($licensePlate)) {
+        if ($licensePlate !== null && $this->repository->licensePlateExists($licensePlate)) {
             throw new InvalidArgumentException('A vehicle with this license plate already exists.');
         }
 
@@ -183,15 +183,6 @@ final class CourierVehicleService
             throw new \DomainException('Vehicle details cannot be updated while it is on an active route.');
         }
 
-        $licensePlateValue = $request['license_plate'] ?? $vehicle['license_plate'];
-        if (!is_string($licensePlateValue)) {
-            throw new InvalidArgumentException('license_plate must be text.');
-        }
-        $licensePlate = strtoupper(trim($licensePlateValue));
-        if (!preg_match('/^(?:[A-Z]{2}-[0-9]{2}-[A-Z]{2}|[0-9]{2}-[A-Z]{2}-[0-9]{2}|[0-9]{2}-[0-9]{2}-[A-Z]{2}|[A-Z]{2}-[0-9]{2}-[0-9]{2})$/D', $licensePlate)) {
-            throw new InvalidArgumentException('license_plate must use a valid Portuguese format.');
-        }
-
         $modelValue = $request['model'] ?? $vehicle['model'];
         if (!is_string($modelValue)) {
             throw new InvalidArgumentException('model must be text.');
@@ -209,11 +200,16 @@ final class CourierVehicleService
         if ($type === false) {
             throw new InvalidArgumentException('The selected vehicle type does not exist.');
         }
+        $licensePlateValue = array_key_exists('license_plate', $request)
+            ? $request['license_plate']
+            : $vehicle['license_plate'];
+        $licensePlate = $this->validateLicensePlate($licensePlateValue, $type['type_name']);
         $requiresDocuments = VehicleDocumentPolicy::requiresDocuments($type['type_name']);
         if ((int) $typeId !== (int) $vehicle['type_id']) {
             $this->drivingLicenceEligibility->requireEligibleType($courierId, $type['type_name']);
         }
-        if ($this->repository->licensePlateExists($licensePlate, (int) $vehicleId)) {
+        if ($licensePlate !== null &&
+            $this->repository->licensePlateExists($licensePlate, (int) $vehicleId)) {
             throw new InvalidArgumentException('A vehicle with this license plate already exists.');
         }
 
@@ -384,6 +380,22 @@ final class CourierVehicleService
             throw new InvalidArgumentException($fieldName . ' must be today or later.');
         }
         return $value;
+    }
+
+    private function validateLicensePlate(mixed $value, string $typeName): ?string
+    {
+        if ($value !== null && !is_string($value)) {
+            throw new InvalidArgumentException('license_plate must be text.');
+        }
+        if (!VehicleDocumentPolicy::requiresLicensePlate($typeName)) {
+            return null;
+        }
+
+        $licensePlate = strtoupper(trim($value ?? ''));
+        if (!preg_match('/^(?:[A-Z]{2}-[0-9]{2}-[A-Z]{2}|[0-9]{2}-[A-Z]{2}-[0-9]{2}|[0-9]{2}-[0-9]{2}-[A-Z]{2}|[A-Z]{2}-[0-9]{2}-[0-9]{2})$/D', $licensePlate)) {
+            throw new InvalidArgumentException('license_plate must use a valid Portuguese format.');
+        }
+        return $licensePlate;
     }
 
     private function cleanupDocuments(array $filenames): void

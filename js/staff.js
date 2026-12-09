@@ -485,7 +485,8 @@ function staffDocumentCell(vehicle, documentType) {
         link.href = 'api/staff/vehicle-document.php?vehicle_id=' +
             encodeURIComponent(vehicle.vehicle_id) + '&type=' + documentType;
         link.textContent = 'Download document';
-        link.setAttribute('aria-label', 'Download ' + documentType + ' document for ' + vehicle.license_plate);
+        link.setAttribute('aria-label', 'Download ' + documentType + ' document for ' +
+            staffVehicleDisplayLabel(vehicle));
         cell.appendChild(link);
     }
     return cell;
@@ -524,7 +525,7 @@ function staffRenderVehicleReviews() {
         const row = document.createElement('tr');
         row.dataset.vehicleId = String(vehicle.vehicle_id);
         row.appendChild(staffCell(vehicle.courier_name + ' (' + vehicle.courier_email + ')'));
-        row.appendChild(staffCell(vehicle.license_plate + ' - ' + vehicle.model));
+        row.appendChild(staffCell(staffVehicleDisplayLabel(vehicle)));
         row.appendChild(staffCell(vehicle.type_name));
         row.appendChild(staffDocumentCell(vehicle, 'insurance'));
         row.appendChild(staffDocumentCell(vehicle, 'inspection'));
@@ -599,7 +600,7 @@ function staffRenderDecisionHistory() {
     staffVehicleDecisionHistory.forEach(record => {
         const row = document.createElement('tr');
         row.appendChild(staffCell('#A-' + record.audit_id));
-        row.appendChild(staffCell(record.license_plate));
+        row.appendChild(staffCell(staffVehicleDisplayLabel(record)));
         row.appendChild(staffCell(record.reviewer_name));
         row.appendChild(staffCell(staffFormatDate(record.audit_date)));
         const decisionCell = document.createElement('td');
@@ -657,7 +658,7 @@ function staffDecideVehicle(vehicleId, action) {
         staffOpenRejectModal(
             'vehicle',
             vehicleId,
-            'Vehicle: ' + vehicle.license_plate + ' - ' + vehicle.model
+            'Vehicle: ' + staffVehicleDisplayLabel(vehicle)
         );
         return;
     }
@@ -666,6 +667,14 @@ function staffDecideVehicle(vehicleId, action) {
     } else if (action === 'review' && vehicle.approval_status === 'rejected') {
         void staffApplyVehicleDecision(vehicleId, 'pending', '');
     }
+}
+
+function staffVehicleDisplayLabel(vehicle) {
+    const identifier = vehicle.license_plate ||
+        (vehicle.type_name === 'Bike'
+            ? 'Bike #' + vehicle.vehicle_id
+            : 'Vehicle #' + vehicle.vehicle_id);
+    return identifier + ' - ' + (vehicle.model || 'Unknown model');
 }
 
 async function staffApplyVehicleDecision(vehicleId, decision, comment) {
@@ -778,7 +787,7 @@ function staffBuildNotifications() {
     const notifications = [];
 
     staffVehicles.filter(vehicle => vehicle.approval_status !== 'rejected').forEach(vehicle => {
-        const vehicleLabel = vehicle.license_plate + ' - ' + vehicle.model;
+        const vehicleLabel = staffVehicleDisplayLabel(vehicle);
         const documents = [
             {
                 key: 'insurance',

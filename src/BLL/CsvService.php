@@ -11,6 +11,7 @@ use Movio\Services\CsvFormat;
 use Movio\Services\ProductCategory;
 
 require_once dirname(__DIR__) . '/Services/ProductCategory.php';
+require_once dirname(__DIR__) . '/BLL/VehicleDocumentPolicy.php';
 
 // Business rules for CSV import/export (spec section 6): which columns each file has,
 // how every row is validated, and the rule "all rows are valid or nothing is imported".
@@ -200,12 +201,16 @@ final class CsvService
             $errors[] = 'type_name must be an existing vehicle type (Bike, Moto, Van or Truck).';
         }
         $plate = strtoupper($values['license_plate']);
-        if (!preg_match('/^[A-Z0-9-]{2,20}$/D', $plate)) {
-            $errors[] = 'license_plate must have 2 to 20 letters, numbers or dashes.';
-        } elseif (isset($seen['plate'][$plate]) || $this->repository->licensePlateExists($plate)) {
-            $errors[] = 'license_plate "' . $plate . '" is already registered.';
+        if ($type !== false && !VehicleDocumentPolicy::requiresLicensePlate($type['type_name'])) {
+            $plate = null;
+        } else {
+            if (!preg_match('/^[A-Z0-9-]{2,20}$/D', $plate)) {
+                $errors[] = 'license_plate must have 2 to 20 letters, numbers or dashes.';
+            } elseif (isset($seen['plate'][$plate]) || $this->repository->licensePlateExists($plate)) {
+                $errors[] = 'license_plate "' . $plate . '" is already registered.';
+            }
+            $seen['plate'][$plate] = true;
         }
-        $seen['plate'][$plate] = true;
         if ($values['model'] === '' || mb_strlen($values['model']) > 100) {
             $errors[] = 'model is required (up to 100 characters).';
         }

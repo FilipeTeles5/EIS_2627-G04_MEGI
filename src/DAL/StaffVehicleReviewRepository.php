@@ -42,10 +42,11 @@ final class StaffVehicleReviewRepository
     {
         $statement = $this->pdo->query(
             'SELECT audit.audit_id, audit.vehicle_id, vehicle.license_plate,
-                    vehicle.model, reviewer.name AS reviewer_name,
+                    vehicle.model, vehicle_type.type_name, reviewer.name AS reviewer_name,
                     audit.audit_date, audit.decision, audit.comments
              FROM vehicle_audit AS audit
              INNER JOIN vehicles AS vehicle ON vehicle.vehicle_id = audit.vehicle_id
+             INNER JOIN vehicle_types AS vehicle_type ON vehicle_type.type_id = vehicle.type_id
              INNER JOIN users AS reviewer ON reviewer.user_id = audit.staff_id
              ORDER BY audit.audit_date DESC, audit.audit_id DESC'
         );

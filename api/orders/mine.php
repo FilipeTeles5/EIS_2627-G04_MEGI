@@ -18,7 +18,10 @@ try {
                 CONCAT(o.origin_lat, \', \', o.origin_long) AS pickup,
                 CONCAT(o.dest_lat, \', \', o.dest_long) AS destination,
                 courier.name AS courier,
-                CONCAT(vehicle.model, \' (\', vehicle.license_plate, \')\') AS vehicle,
+                CASE WHEN vehicle.vehicle_id IS NULL THEN NULL
+                    WHEN vehicle.license_plate IS NULL THEN vehicle.model
+                    ELSE CONCAT(vehicle.model, \' (\', vehicle.license_plate, \')\')
+                END AS vehicle,
                 epod.file_path AS proof_file,
                 payment.payment_id, payment.amount AS payment_amount,
                 payment.currency AS payment_currency, payment.status AS payment_status

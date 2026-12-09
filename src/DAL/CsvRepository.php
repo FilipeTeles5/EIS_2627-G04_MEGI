@@ -105,7 +105,7 @@ final class CsvRepository
     public function findVehicleType(string $typeName): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT type_id, max_weight_kg, max_vol_m3 FROM vehicle_types WHERE type_name = :type_name'
+            'SELECT type_id, type_name, max_weight_kg, max_vol_m3 FROM vehicle_types WHERE type_name = :type_name'
         );
         $statement->execute(['type_name' => $typeName]);
         return $statement->fetch();

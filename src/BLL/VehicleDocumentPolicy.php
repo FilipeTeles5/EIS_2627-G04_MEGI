@@ -5,8 +5,13 @@ namespace Movio\BLL;
 
 final class VehicleDocumentPolicy
 {
-    public static function requiresDocuments(string $vehicleType): bool
+    public static function requiresLicensePlate(string $vehicleType): bool
     {
         return $vehicleType !== 'Bike';
+    }
+
+    public static function requiresDocuments(string $vehicleType): bool
+    {
+        return self::requiresLicensePlate($vehicleType);
     }
 }

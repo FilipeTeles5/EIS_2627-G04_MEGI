@@ -78,7 +78,7 @@ CREATE TABLE IF NOT EXISTS vehicles (
     vehicle_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
     courier_id INT UNSIGNED NOT NULL,
     type_id INT UNSIGNED NOT NULL,
-    license_plate VARCHAR(20) NOT NULL,
+    license_plate VARCHAR(20) NULL,
     model VARCHAR(100) NOT NULL,
     max_weight_kg DECIMAL(10, 3) NOT NULL,
     max_vol_m3 DECIMAL(10, 3) NOT NULL,
