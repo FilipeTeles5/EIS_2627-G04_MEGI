@@ -50,25 +50,25 @@
 <!-- Main tracking area containing lookup, status, route, and proof details. -->
 <main class="container-fluid py-5">
   <div class="container">
-    <div class="cms-alert cms-alert-info mb-4" role="note">
-      <strong>Preview information.</strong> These sample orders show how delivery tracking will look. They are not connected to live shipments.
-    </div>
-
-    <!-- Search form for looking up a delivery by order reference. -->
+    <!-- Search form for looking up a Client-owned delivery by order number. -->
     <form id="trackingSearchForm" action="tracking.html" method="get" class="cms-tracking-search mb-4" novalidate>
-      <label for="trackingSearch" class="mb-2">Track another order</label>
+      <label for="trackingSearch" class="mb-2">Track an order</label>
       <div class="input-group">
-        <input id="trackingSearch" name="order" type="text" class="form-control" placeholder="Order reference, e.g. 1042" aria-label="Order reference" aria-describedby="trackingSearchError" pattern="#?[0-9]+" required>
+        <input id="trackingSearch" name="order" type="text" class="form-control" placeholder="Enter an order number" aria-label="Order number" aria-describedby="trackingSearchError" pattern="#?[0-9]+" required>
         <div class="input-group-append"><button class="btn btn-primary px-4" type="submit">View order</button></div>
       </div>
       <div id="trackingSearchError" class="invalid-feedback" role="alert"></div>
     </form>
 
+    <section id="trackingLoading" class="cms-panel p-4 text-center d-none" role="status">
+      Loading tracking details...
+    </section>
+
     <!-- Feedback shown when the requested order cannot be found. -->
     <section id="trackingNotFound" class="cms-panel p-4 p-md-5 text-center d-none" aria-live="polite">
       <div class="cms-icon"><i class="fa fa-box-open"></i></div>
-      <h2 id="trackingMessageTitle" class="h3">Enter an order reference</h2>
-      <p id="trackingMessageBody" class="text-muted mb-4">Use the search above to view a sample delivery order. Try 1042, 1031 or 1028.</p>
+      <h2 id="trackingMessageTitle" class="h3">Enter an order number</h2>
+      <p id="trackingMessageBody" class="text-muted mb-4">Use the search above to view your order status and recorded delivery details.</p>
       <a class="btn btn-primary px-4" href="index.html">Back to Movio</a>
     </section>
 
@@ -182,6 +182,6 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js"></script>
+<script src="js/cms.js?live-tracking=20261209-v1"></script>
 </body>
 </html>

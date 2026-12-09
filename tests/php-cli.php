@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/OrderTrackingRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierProximityRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierVehicleRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierRouteLifecycleRepository.php';
@@ -11,6 +12,7 @@ require_once dirname(__DIR__) . '/src/DAL/StaffCourierAccessRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/StaffVehicleReviewRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CsvRepository.php';
 require_once dirname(__DIR__) . '/src/BLL/RoutePoolService.php';
+require_once dirname(__DIR__) . '/src/BLL/OrderTrackingService.php';
 require_once dirname(__DIR__) . '/src/BLL/CsvService.php';
 require_once dirname(__DIR__) . '/src/Services/CsvFormat.php';
 require_once dirname(__DIR__) . '/src/BLL/RtoService.php';
@@ -1552,6 +1554,99 @@ $test('completed Courier history includes order details and scopes by session Co
     ) {
         throw new RuntimeException('The completed-delivery history omitted required data or ignored Courier scope.');
     }
+});
+
+$test('Client tracking returns owned order data, logged statuses and proof without private paths', static function () use (
+    $assertThrows
+): void {
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec(
+        'CREATE TABLE orders (
+            order_id INTEGER PRIMARY KEY,
+            client_id INTEGER NOT NULL,
+            route_id INTEGER NULL,
+            origin_lat REAL NOT NULL,
+            origin_long REAL NOT NULL,
+            dest_lat REAL NOT NULL,
+            dest_long REAL NOT NULL,
+            status TEXT NOT NULL,
+            attempt INTEGER NOT NULL
+        );
+        CREATE TABLE products (
+            product_id INTEGER PRIMARY KEY,
+            order_id INTEGER NOT NULL,
+            description TEXT NOT NULL,
+            category TEXT NOT NULL,
+            weight_kg REAL NOT NULL,
+            volume_m3 REAL NOT NULL
+        );
+        CREATE TABLE order_status_log (
+            log_id INTEGER PRIMARY KEY,
+            order_id INTEGER NOT NULL,
+            status_name TEXT NOT NULL,
+            changed_at TEXT NOT NULL
+        );
+        CREATE TABLE epods (
+            epod_id INTEGER PRIMARY KEY,
+            order_id INTEGER NOT NULL,
+            proof_type TEXT NOT NULL,
+            file_path TEXT NOT NULL,
+            submitted_at TEXT NOT NULL
+        );
+        INSERT INTO orders VALUES
+            (41, 7, 12, 41.123456, -8.654321, 41.234567, -8.765432, "rto_hold", 2),
+            (42, 8, NULL, 41.1, -8.6, 41.2, -8.7, "pending", 0);
+        INSERT INTO products VALUES
+            (1, 41, "Parcel", "Other", 2.5, 0.02),
+            (2, 41, "Documents", "Documents", 0.1, 0.001);
+        INSERT INTO order_status_log VALUES
+            (1, 41, "pending", "2026-12-01 09:00:00"),
+            (2, 41, "initiated", "2026-12-01 09:10:00"),
+            (3, 41, "rto_hold", "2026-12-01 09:20:00");
+        INSERT INTO epods VALUES
+            (1, 41, "photo", "private/delivery-proof/secret-path.jpg", "2026-12-01 10:00:00")'
+    );
+    $service = new \Movio\BLL\OrderTrackingService(
+        new \Movio\DAL\OrderTrackingRepository($pdo)
+    );
+
+    $tracking = $service->getOrderForClient(7, 41);
+    if (
+        $tracking === false ||
+        $tracking['order']['status'] !== 'rto_hold' ||
+        $tracking['order']['route_id'] !== 12 ||
+        $tracking['order']['attempt'] !== 2 ||
+        $tracking['order']['pickup'] !== '41.123456, -8.654321' ||
+        $tracking['order']['destination'] !== '41.234567, -8.765432' ||
+        count($tracking['products']) !== 2 ||
+        array_column($tracking['status_history'], 'status') !== ['pending', 'initiated', 'rto_hold'] ||
+        !$tracking['proof']['available'] ||
+        $tracking['proof']['type'] !== 'photo' ||
+        array_key_exists('file_path', $tracking['proof']) ||
+        str_contains(json_encode($tracking, JSON_THROW_ON_ERROR), 'secret-path')
+    ) {
+        throw new RuntimeException('Tracking details omitted real data or exposed a private proof path.');
+    }
+
+    if ($service->getOrderForClient(8, 41) !== false) {
+        throw new RuntimeException('A Client could access another Client\'s order by number.');
+    }
+    foreach (
+        ['pending', 'initiated', 'in_progress', 'completed', 'cancelled', 'rto_hold', 'returned']
+        as $status
+    ) {
+        $update = $pdo->prepare('UPDATE orders SET status = :status WHERE order_id = :order_id');
+        $update->execute(['status' => $status, 'order_id' => 41]);
+        $result = $service->getOrderForClient(7, 41);
+        $expectedStatus = $status === 'in_progress' ? 'in-progress' : $status;
+        if ($result === false || $result['order']['status'] !== $expectedStatus) {
+            throw new RuntimeException('Tracking did not preserve current order status ' . $status . '.');
+        }
+    }
+    $assertThrows(InvalidArgumentException::class, static function () use ($service): void {
+        $service->getOrderForClient(0, 41);
+    });
 });
 
 $test('registration rejects unsupported self-registration roles', static function () use (

@@ -158,69 +158,10 @@ function cmsGetInvalidOrderFields(form) {
         .filter(field => !cmsValidateOrderField(field));
 }
 
-// Sample delivery records used to populate the tracking preview by reference.
-const cmsTrackingOrders = {
-    '1042': {
-        status: 'In progress',
-        statusClass: 'cms-badge-info',
-        route: '#R-88',
-        attempt: '1',
-        pickup: 'FEUP, Porto',
-        destination: 'Porto, Portugal',
-        lastUpdate: '03 Oct · 14:42',
-        itemCount: '2 items',
-        items: [
-            {name: 'Laptop', category: 'Electronics', weight: '2.40 kg', volume: '0.030 m³'},
-            {name: 'Documents', category: 'Documents', weight: '0.60 kg', volume: '0.004 m³'}
-        ],
-        timeline: [
-            {title: 'Order placed', detail: '03 Oct · 14:20 · Courier #14', state: 'done'},
-            {title: 'In progress', detail: '03 Oct · 14:42 · Courier #14', state: 'current'},
-            {title: 'Delivered', detail: 'Waiting for delivery confirmation', state: ''}
-        ],
-        activeStep: 1
-    },
-    '1031': {
-        status: 'Delivered',
-        statusClass: 'cms-badge-success',
-        route: '#R-81',
-        attempt: '1',
-        pickup: 'Not available in this preview',
-        destination: 'Not available in this preview',
-        lastUpdate: 'Delivery confirmed',
-        itemCount: '1 item',
-        items: [{name: 'Parcel', category: 'Other', weight: 'Not provided', volume: 'Not provided'}],
-        timeline: [
-            {title: 'Order placed', detail: 'Recorded', state: 'done'},
-            {title: 'In progress', detail: 'Delivery route #R-81', state: 'done'},
-            {title: 'Delivered', detail: 'Delivery photo recorded', state: 'current'}
-        ],
-        activeStep: 2,
-        proof: 'Photo'
-    },
-    '1028': {
-        status: 'Awaiting courier assignment',
-        statusClass: 'cms-badge-warning',
-        route: 'Not assigned',
-        attempt: '0',
-        pickup: 'Provided with the order',
-        destination: 'Provided with the order',
-        lastUpdate: 'Awaiting route assignment',
-        itemCount: '1 item',
-        items: [{name: 'Parcel', category: 'Other', weight: 'Not provided', volume: 'Not provided'}],
-        timeline: [
-            {title: 'Order placed', detail: 'Order received', state: 'current'},
-            {title: 'Courier assigned', detail: 'Waiting for assignment', state: ''},
-            {title: 'Delivered', detail: 'Not yet delivered', state: ''}
-        ],
-        activeStep: 0
-    }
-};
-
-// Shared browser-only order records keep client order, courier, and tracking previews consistent.
+// Shared browser-only order records keep Client and Courier previews consistent.
 const cmsDemoOrdersKey = 'movioDemoOrders';
 
-// Seed shared browser-only sample orders used by client, courier, and tracking pages.
+// Seed shared browser-only sample orders used by Client and Courier pages.
 function cmsDefaultDemoOrders() {
     return [
         {
@@ -1198,109 +1139,192 @@ function cmsInitClientDashboard() {
     window.addEventListener('focus', updateDashboard);
 }
 
-// Read the requested sample order and render its status, route details, and timeline.
-function cmsInitTrackingPage() {
+function cmsTrackingNormalizeStatus(status) {
+    return status === 'in_progress' ? 'in-progress' : status;
+}
+
+function cmsTrackingValidateResponse(result) {
+    const validStatuses = [
+        'pending', 'initiated', 'in-progress', 'completed',
+        'cancelled', 'rto_hold', 'returned'
+    ];
+    return result &&
+        result.order &&
+        Number.isSafeInteger(Number(result.order.id)) &&
+        validStatuses.includes(result.order.status) &&
+        (result.order.route_id === null ||
+            (Number.isSafeInteger(Number(result.order.route_id)) && Number(result.order.route_id) > 0)) &&
+        Number.isInteger(Number(result.order.attempt)) &&
+        Number(result.order.attempt) >= 0 &&
+        typeof result.order.pickup === 'string' &&
+        typeof result.order.destination === 'string' &&
+        Array.isArray(result.products) &&
+        result.products.every(product =>
+            product &&
+            typeof product.description === 'string' &&
+            typeof product.category === 'string' &&
+            Number.isFinite(Number(product.weight_kg)) &&
+            Number.isFinite(Number(product.volume_m3))
+        ) &&
+        Array.isArray(result.status_history) &&
+        result.status_history.every(event =>
+            event &&
+            typeof event.status === 'string' &&
+            typeof event.changed_at === 'string'
+        ) &&
+        result.proof &&
+        typeof result.proof.available === 'boolean' &&
+        (result.proof.available
+            ? typeof result.proof.type === 'string' && typeof result.proof.submitted_at === 'string'
+            : result.proof.type === null && result.proof.submitted_at === null);
+}
+
+function cmsRenderTrackingOrder(result) {
+    const order = result.order;
+    document.getElementById('trackingDetails').classList.remove('d-none');
+    document.getElementById('trackingNotFound').classList.add('d-none');
+    document.getElementById('trackingOrderNumber').textContent = '#' + order.id;
+
+    const status = cmsCourierOrderBadge(order.status);
+    const badge = document.getElementById('trackingStatus');
+    badge.textContent = status.textContent;
+    badge.className = status.className;
+
+    const latestEvent = result.status_history[result.status_history.length - 1];
+    document.getElementById('trackingLastUpdate').textContent = latestEvent
+        ? cmsFormatCourierCompletionDateTime(latestEvent.changed_at)
+        : 'No status changes recorded';
+    document.getElementById('trackingPickup').textContent = order.pickup;
+    document.getElementById('trackingDestination').textContent = order.destination;
+    document.getElementById('trackingRoute').textContent = order.route_id === null
+        ? 'Not assigned'
+        : '#' + order.route_id;
+    document.getElementById('trackingAttempt').textContent = String(order.attempt);
+    document.getElementById('trackingItemCount').textContent =
+        result.products.length + (result.products.length === 1 ? ' item' : ' items');
+
+    const timeline = document.getElementById('trackingTimeline');
+    timeline.replaceChildren();
+    if (result.status_history.length === 0) {
+        const empty = document.createElement('li');
+        empty.className = 'text-muted';
+        empty.textContent = 'No status history is recorded for this order.';
+        timeline.appendChild(empty);
+    } else {
+        result.status_history.forEach((event, index) => {
+            const item = document.createElement('li');
+            if (index === result.status_history.length - 1) {
+                item.className = 'current';
+            }
+            const title = document.createElement('strong');
+            const eventStatus = cmsCourierOrderBadge(cmsTrackingNormalizeStatus(event.status));
+            title.textContent = eventStatus.textContent;
+            const detail = document.createElement('small');
+            detail.textContent = cmsFormatCourierCompletionDateTime(event.changed_at);
+            item.append(title, detail);
+            timeline.appendChild(item);
+        });
+    }
+
+    const itemList = document.getElementById('trackingItems');
+    itemList.replaceChildren();
+    if (result.products.length === 0) {
+        const row = document.createElement('tr');
+        const cell = document.createElement('td');
+        cell.colSpan = 4;
+        cell.className = 'text-muted';
+        cell.textContent = 'No products recorded for this order.';
+        row.appendChild(cell);
+        itemList.appendChild(row);
+    } else {
+        result.products.forEach(product => {
+            const row = document.createElement('tr');
+            [
+                product.description,
+                product.category,
+                cmsFormatProductMeasurement(product.weight_kg, 'kg', 2),
+                cmsFormatProductMeasurement(product.volume_m3, 'm³', 3)
+            ].forEach(value => {
+                const cell = document.createElement('td');
+                cell.textContent = value;
+                row.appendChild(cell);
+            });
+            itemList.appendChild(row);
+        });
+    }
+
+    const proofPanel = document.getElementById('trackingProof');
+    proofPanel.classList.toggle('d-none', !result.proof.available);
+    if (result.proof.available) {
+        const proofType = result.proof.type === 'photo'
+            ? 'Photo'
+            : result.proof.type === 'signature'
+                ? 'Signature'
+                : 'Proof recorded';
+        const submittedAt = cmsFormatCourierCompletionDateTime(result.proof.submitted_at);
+        document.getElementById('trackingProofType').textContent =
+            proofType + ' · ' + submittedAt;
+    }
+}
+
+// Load the authenticated Client's real order data and render its recorded history.
+async function cmsInitTrackingPage() {
     const content = document.getElementById('trackingDetails');
     if (!content) return;
 
     const params = new URLSearchParams(window.location.search);
-    const rawReference = params.get('order') || '';
-    const reference = rawReference.trim().replace(/^#/, '');
+    const reference = cmsNormalizeClientOrderNumber(params.get('order') || '');
     const searchInput = document.getElementById('trackingSearch');
-    if (searchInput) searchInput.value = reference ? '#' + reference : '';
-    const sharedOrder = /^\d+$/.test(reference)
-        ? (cmsLoadDemoOrders() || []).find(item => item.id === reference)
-        : null;
-    let order = /^\d+$/.test(reference) ? cmsTrackingOrders[reference] : null;
-    if (sharedOrder) {
-        const statusDetails = {
-            pending: {label:'Awaiting courier assignment', badge:'cms-badge-warning', step:0},
-            initiated: {label:'Initiated', badge:'cms-badge-warning', step:0},
-            'in-progress': {label:'In progress', badge:'cms-badge-info', step:1},
-            completed: {label:'Delivered', badge:'cms-badge-success', step:2},
-            cancelled: {label:'Cancelled', badge:'cms-badge-danger', step:2}
-        }[sharedOrder.status] || {label:'Unknown', badge:'cms-badge-warning', step:0};
-        const statusDetail = statusDetails;
-        order = {
-            status:statusDetail.label,
-            statusClass:statusDetail.badge,
-            route:sharedOrder.routeId ? '#' + sharedOrder.routeId : 'Not assigned',
-            attempt:String(sharedOrder.attempt || 0),
-            pickup:sharedOrder.pickup || 'Not provided',
-            destination:sharedOrder.destination || 'Not provided',
-            lastUpdate:sharedOrder.completedOn ? 'Completed ' + sharedOrder.completedOn : 'Order status recorded',
-            itemCount:(sharedOrder.products || []).length + ((sharedOrder.products || []).length === 1 ? ' item' : ' items'),
-            items:(sharedOrder.products || []).map(product => ({
-                name:product.description,
-                category:product.category,
-                weight:cmsFormatProductMeasurement(product.weight_kg, 'kg', 2),
-                volume:cmsFormatProductMeasurement(product.volume_m3, 'm³', 3)
-            })),
-            timeline:[
-                {title:'Order placed', detail:'Order #' + sharedOrder.id, state:statusDetail.step > 0 ? 'done' : 'current'},
-                {title:'In progress', detail:statusDetail.step > 0 ? 'Courier is handling this order' : 'Waiting for courier', state:statusDetail.step === 1 ? 'current' : ''},
-                {title:sharedOrder.status === 'cancelled' ? 'Cancelled' : 'Delivered', detail:sharedOrder.proofFile || 'Final order status', state:statusDetail.step === 2 ? 'current' : ''}
-            ],
-            activeStep:statusDetail.step,
-            proof:sharedOrder.proofFile ? 'File' : undefined
-        };
-    }
     const notFound = document.getElementById('trackingNotFound');
-
-    if (!order) {
-        content.classList.add('d-none');
+    const loading = document.getElementById('trackingLoading');
+    const setMessage = (title, message) => {
+        document.getElementById('trackingMessageTitle').textContent = title;
+        document.getElementById('trackingMessageBody').textContent = message;
         notFound.classList.remove('d-none');
-        document.getElementById('trackingMessageTitle').textContent = reference
-            ? 'We couldn’t find that sample order'
-            : 'Enter an order reference';
-        document.getElementById('trackingMessageBody').textContent = reference
-            ? 'No preview order matches #' + reference + '. Try one of the example references: 1042, 1031 or 1028.'
-            : 'Use the search above to view a sample delivery order. Try 1042, 1031 or 1028.';
+    };
+
+    content.classList.add('d-none');
+    loading.classList.add('d-none');
+    if (searchInput) searchInput.value = reference ? '#' + reference : '';
+    if (!reference) {
+        setMessage('Enter an order number', 'Use the search above to view your order status and recorded delivery details.');
+        return;
+    }
+    if (!/^\d+$/.test(reference) || !Number.isSafeInteger(Number(reference)) || Number(reference) < 1) {
+        setMessage('Invalid order number', 'Enter a valid order number to view tracking details.');
         return;
     }
 
-    content.classList.remove('d-none');
     notFound.classList.add('d-none');
-    document.getElementById('trackingOrderNumber').textContent = '#' + reference;
-    const badge = document.getElementById('trackingStatus');
-    badge.textContent = order.status;
-    badge.className = 'cms-badge ' + order.statusClass;
-
-    document.getElementById('trackingLastUpdate').textContent = order.lastUpdate;
-    document.getElementById('trackingPickup').textContent = order.pickup;
-    document.getElementById('trackingDestination').textContent = order.destination;
-    document.getElementById('trackingRoute').textContent = order.route;
-    document.getElementById('trackingAttempt').textContent = order.attempt;
-    document.getElementById('trackingItemCount').textContent = order.itemCount;
-
-    const timeline = document.getElementById('trackingTimeline');
-    order.timeline.forEach((step, index) => {
-        const item = document.createElement('li');
-        item.className = step.state;
-        if (index > order.activeStep) item.classList.add('upcoming');
-        const title = document.createElement('strong');
-        title.textContent = step.title;
-        const detail = document.createElement('small');
-        detail.textContent = step.detail;
-        item.append(title, detail);
-        timeline.appendChild(item);
-    });
-
-    const itemList = document.getElementById('trackingItems');
-    order.items.forEach(parcel => {
-        const row = document.createElement('tr');
-        [parcel.name, parcel.category, parcel.weight, parcel.volume || 'Not provided'].forEach(value => {
-            const cell = document.createElement('td');
-            cell.textContent = value;
-            row.appendChild(cell);
-        });
-        itemList.appendChild(row);
-    });
-
-    const proof = document.getElementById('trackingProof');
-    if (order.proof) {
-        document.getElementById('trackingProofType').textContent = order.proof;
-        proof.classList.remove('d-none');
+    loading.classList.remove('d-none');
+    try {
+        const result = await cmsAuthRequest(
+            'api/orders/tracking.php?order=' + encodeURIComponent(reference),
+            'GET'
+        );
+        if (!cmsTrackingValidateResponse(result)) {
+            throw new Error('The server returned invalid tracking details.');
+        }
+        cmsRenderTrackingOrder(result);
+    } catch (error) {
+        if (error.status === 401) {
+            const loginParams = new URLSearchParams({
+                return_to: 'tracking',
+                order: reference
+            });
+            window.location.replace('login.html?' + loginParams.toString());
+            return;
+        }
+        if (error.status === 403) {
+            setMessage('Client sign-in required', 'Sign in with a Client account to view order tracking details.');
+        } else if (error.status === 404) {
+            setMessage('Order not found', 'No order matching that number is available to this Client account.');
+        } else {
+            console.error('Could not load tracking details.', error);
+            setMessage('Tracking unavailable', error.message || 'Could not load tracking details. Please try again.');
+        }
+    } finally {
+        loading.classList.add('d-none');
     }
 }
 
@@ -4382,7 +4406,16 @@ document.addEventListener('DOMContentLoaded', async () => {
                 const response = await cmsAuthRequest('api/auth/login.php', 'POST', {email, password});
                 const user = response.user;
                 if (!user || !cmsSetRole(user.role, user.email, user.name)) return;
-                window.location.assign(cmsRoleHome(user.role));
+                const loginParams = new URLSearchParams(window.location.search);
+                const trackingOrder = cmsNormalizeClientOrderNumber(loginParams.get('order'));
+                const returnToTracking = loginParams.get('return_to') === 'tracking' &&
+                    user.role === 'client' &&
+                    /^\d+$/.test(trackingOrder) &&
+                    Number.isSafeInteger(Number(trackingOrder)) &&
+                    Number(trackingOrder) > 0;
+                window.location.assign(returnToTracking
+                    ? 'tracking.html?order=' + encodeURIComponent(trackingOrder)
+                    : cmsRoleHome(user.role));
             } catch (error) {
                 console.error('Could not sign in.', error);
                 cmsToast(error.message || 'Could not sign in. Please try again.');

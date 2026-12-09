@@ -54,11 +54,10 @@
     <!-- Order reference search that opens the public tracking page. -->
     <form id="trackingForm" class="mx-auto" style="width:100%;max-width:620px;" action="tracking.html" method="get" novalidate>
       <div class="input-group">
-        <input id="trackingId" name="order" type="text" class="form-control border-light" style="padding:30px;" placeholder="Enter an order reference, e.g. 1042" aria-label="Order reference" aria-describedby="trackingIdError" pattern="#?[0-9]+" required>
+        <input id="trackingId" name="order" type="text" class="form-control border-light" style="padding:30px;" placeholder="Enter an order number" aria-label="Order number" aria-describedby="trackingIdError" pattern="#?[0-9]+" required>
         <div class="input-group-append"><button id="trackButton" class="btn btn-primary px-3" type="submit">Track an order</button></div>
       </div>
       <div id="trackingIdError" class="invalid-feedback" role="alert"></div>
-      <small class="d-block text-white-50 mt-2">Tracking details shown here are sample data.</small>
     </form>
   </div>
 </div>
@@ -154,7 +153,7 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js"></script>
+<script src="js/cms.js?live-tracking=20261209-v1"></script>
 <script src="js/public-kpis.js"></script>
 </body>
 </html>
