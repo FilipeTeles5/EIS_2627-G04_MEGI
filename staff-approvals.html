@@ -46,7 +46,7 @@
     <div class="cms-panel p-4 mb-4">
       <div class="cms-panel-title"><div><h4>Courier accounts and applications</h4><small>Review applications, suspend access, or return rejected accounts for review</small></div></div>
       <!-- Staff manages Courier account approval and suspension from this table. -->
-      <div class="table-responsive"><table class="table cms-table"><thead><tr><th>Name</th><th>Email</th><th>NIF</th><th>Created</th><th>Status</th><th>Decision</th></tr></thead><tbody id="courierApplicationsBody">
+      <div class="table-responsive"><table class="table cms-table"><thead><tr><th>Name</th><th>Email</th><th>NIF</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead><tbody id="courierApplicationsBody">
       </tbody></table></div>
     </div>
 
@@ -131,6 +131,30 @@
     </div>
   </div>
 </div>
+<div class="modal fade" id="staffCourierDetailsModal" tabindex="-1" role="dialog" aria-labelledby="staffCourierDetailsTitle" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg" role="document">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="staffCourierDetailsTitle">Courier details</h5>
+        <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+          <span aria-hidden="true">&times;</span>
+        </button>
+      </div>
+      <div class="modal-body">
+        <p id="staffCourierDetailsLoading" class="text-muted">Loading Courier details...</p>
+        <div id="staffCourierDetailsError" class="alert alert-danger d-none" role="alert"></div>
+        <div id="staffCourierDetailsContent" class="d-none">
+          <h6>Account</h6>
+          <dl id="staffCourierDetailsAccount" class="row"></dl>
+          <h6>Driving licence</h6>
+          <div id="staffCourierDetailsLicence" class="mb-3"></div>
+          <h6>Vehicles</h6>
+          <div id="staffCourierDetailsVehicles"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
 <!-- Live message area used for brief page notifications. -->
 <div id="cmsToast"></div>
 
@@ -142,6 +166,6 @@
 <script src="js/main.js"></script>
 <script src="js/cms.js?staff-live-reviews=1"></script>
 <script src="js/data.js"></script>
-<script src="js/staff.js?bike-labels=20261209-v1"></script>
+<script src="js/staff.js?courier-details=20261209-v1"></script>
 </body>
 </html>

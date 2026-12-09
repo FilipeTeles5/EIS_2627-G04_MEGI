@@ -28,6 +28,25 @@ final class StaffCourierAccessService
         return ['couriers' => $this->repository->listCourierAccounts()];
     }
 
+    public function getCourierDetails(int $userId): array
+    {
+        if ($userId < 1) {
+            throw new InvalidArgumentException('A valid Courier user ID is required.');
+        }
+
+        $courier = $this->repository->findCourierDetails($userId);
+        if ($courier === false) {
+            throw new OutOfBoundsException('Courier account was not found.');
+        }
+
+        $licence = $this->repository->findDrivingLicenceDetails($userId);
+        return [
+            'courier' => $courier,
+            'driving_licence' => $licence === false ? null : $licence,
+            'vehicles' => $this->repository->listCourierVehicles($userId),
+        ];
+    }
+
     public function changeAccess(int $userId, mixed $decision, mixed $comment): array
     {
         if ($userId < 1) {

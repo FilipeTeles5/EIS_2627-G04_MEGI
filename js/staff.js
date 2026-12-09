@@ -127,6 +127,12 @@ function staffAppendCourierAccessCells(row, courier) {
     row.appendChild(statusCell);
 
     const decisionCell = document.createElement('td');
+    decisionCell.appendChild(staffActionButton(
+        'details',
+        courier.user_id,
+        'View details',
+        'btn btn-sm btn-outline-primary mr-1 mb-1'
+    ));
     if (courier.approved_status === 'pending') {
         decisionCell.appendChild(staffDecisionButton('approve', courier.user_id));
         decisionCell.appendChild(staffDecisionButton('reject', courier.user_id));
@@ -157,6 +163,156 @@ function staffAppendCourierAccessCells(row, courier) {
         ));
     }
     row.appendChild(decisionCell);
+}
+
+function staffAppendCourierDetailField(list, label, value) {
+    const term = document.createElement('dt');
+    term.className = 'col-sm-4';
+    term.textContent = label;
+    const description = document.createElement('dd');
+    description.className = 'col-sm-8';
+    description.textContent = value || 'Not provided';
+    list.append(term, description);
+}
+
+function staffRenderCourierDetails(details) {
+    const account = document.getElementById('staffCourierDetailsAccount');
+    const licence = document.getElementById('staffCourierDetailsLicence');
+    const vehicles = document.getElementById('staffCourierDetailsVehicles');
+    account.replaceChildren();
+    staffAppendCourierDetailField(account, 'Full name', details.courier.name);
+    staffAppendCourierDetailField(account, 'Username', details.courier.username);
+    staffAppendCourierDetailField(account, 'Email', details.courier.email);
+    staffAppendCourierDetailField(account, 'Phone', details.courier.phone);
+    staffAppendCourierDetailField(account, 'NIF', details.courier.nif);
+    staffAppendCourierDetailField(
+        account,
+        'Registered',
+        staffFormatFullDate(details.courier.created_at)
+    );
+    staffAppendCourierDetailField(account, 'Account status', details.courier.approved_status);
+
+    licence.replaceChildren();
+    if (!details.driving_licence) {
+        licence.textContent = 'No driving licence registered.';
+    } else {
+        const licenceDetails = document.createElement('dl');
+        licenceDetails.className = 'row mb-0';
+        staffAppendCourierDetailField(
+            licenceDetails,
+            'Licence number',
+            details.driving_licence.licence_number
+        );
+        staffAppendCourierDetailField(
+            licenceDetails,
+            'Categories',
+            details.driving_licence.categories.length
+                ? details.driving_licence.categories.join(', ')
+                : 'None recorded'
+        );
+        staffAppendCourierDetailField(
+            licenceDetails,
+            'Expiry date',
+            staffFormatFullDate(details.driving_licence.expiry_date)
+        );
+        staffAppendCourierDetailField(
+            licenceDetails,
+            'Approval status',
+            details.driving_licence.approval_status
+        );
+        licence.appendChild(licenceDetails);
+    }
+
+    vehicles.replaceChildren();
+    if (details.vehicles.length === 0) {
+        vehicles.textContent = 'No vehicles registered.';
+    } else {
+        const list = document.createElement('ul');
+        list.className = 'list-group';
+        details.vehicles.forEach(vehicle => {
+            const item = document.createElement('li');
+            item.className = 'list-group-item';
+            const name = document.createElement('strong');
+            name.textContent = vehicle.model + ' · ' + vehicle.type_name;
+            const registration = document.createElement('span');
+            registration.className = 'd-block';
+            registration.textContent = 'Registration: ' + (
+                vehicle.license_plate ||
+                (vehicle.type_name === 'Bike' ? 'Not required' : 'Not provided')
+            );
+            const status = document.createElement('small');
+            status.className = 'text-muted';
+            status.textContent = 'Approval status: ' + vehicle.approval_status;
+            item.append(name, registration, status);
+            list.appendChild(item);
+        });
+        vehicles.appendChild(list);
+    }
+}
+
+async function staffShowCourierDetails(userId) {
+    const modal = document.getElementById('staffCourierDetailsModal');
+    const loading = document.getElementById('staffCourierDetailsLoading');
+    const content = document.getElementById('staffCourierDetailsContent');
+    const error = document.getElementById('staffCourierDetailsError');
+    if (!modal || !loading || !content || !error) {
+        return;
+    }
+
+    loading.classList.remove('d-none');
+    content.classList.add('d-none');
+    error.classList.add('d-none');
+    error.textContent = '';
+    window.jQuery(modal).modal('show');
+
+    try {
+        const result = await cmsAuthRequest(
+            'api/staff/courier-applications.php?user_id=' + encodeURIComponent(userId),
+            'GET'
+        );
+        const validStatuses = ['pending', 'approved', 'rejected'];
+        const courier = result.courier;
+        const licence = result.driving_licence;
+        if (
+            !courier ||
+            !Number.isSafeInteger(Number(courier.user_id)) ||
+            typeof courier.name !== 'string' ||
+            typeof courier.username !== 'string' ||
+            typeof courier.email !== 'string' ||
+            (courier.phone !== null && typeof courier.phone !== 'string') ||
+            (courier.nif !== null && typeof courier.nif !== 'string') ||
+            typeof courier.created_at !== 'string' ||
+            !validStatuses.includes(courier.approved_status) ||
+            (licence !== null && (
+                typeof licence.licence_number !== 'string' ||
+                !Array.isArray(licence.categories) ||
+                licence.categories.some(category => typeof category !== 'string') ||
+                typeof licence.expiry_date !== 'string' ||
+                !validStatuses.includes(licence.approval_status)
+            )) ||
+            !Array.isArray(result.vehicles) ||
+            result.vehicles.some(vehicle =>
+                !vehicle ||
+                typeof vehicle.model !== 'string' ||
+                typeof vehicle.type_name !== 'string' ||
+                (vehicle.license_plate !== null && typeof vehicle.license_plate !== 'string') ||
+                !validStatuses.includes(vehicle.approval_status)
+            )
+        ) {
+            throw new Error('The server returned invalid Courier details.');
+        }
+
+        staffRenderCourierDetails(result);
+        document.getElementById('staffCourierDetailsTitle').textContent =
+            'Courier details: ' + courier.name;
+        content.classList.remove('d-none');
+    } catch (requestError) {
+        console.error('Could not load Courier details.', requestError);
+        error.textContent = requestError.message || 'Could not load Courier details.';
+        error.classList.remove('d-none');
+    } finally {
+        loading.classList.add('d-none');
+    }
 }
 
 // Render Courier applications and decided Courier accounts returned by the Staff API.
@@ -228,6 +384,10 @@ async function staffRefreshCourierApplications() {
 function staffDecideCourier(userId, action) {
     const user = staffCourierApplications.find(item => item.user_id === userId);
     if (!user) {
+        return;
+    }
+    if (action === 'details') {
+        void staffShowCourierDetails(userId);
         return;
     }
     if (action === 'reject' &&

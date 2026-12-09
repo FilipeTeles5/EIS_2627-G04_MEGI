@@ -37,6 +37,60 @@ final class StaffCourierAccessRepository
         return $statement->fetchAll();
     }
 
+    public function findCourierDetails(int $userId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT user_id, name, username, email, phone, nif, approved_status, created_at
+             FROM users
+             WHERE user_id = :user_id AND role = :role'
+        );
+        $statement->execute([
+            'user_id' => $userId,
+            'role' => 'courier',
+        ]);
+        return $statement->fetch();
+    }
+
+    public function findDrivingLicenceDetails(int $courierId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT licence_id, licence_number, expiry_date, approval_status
+             FROM driving_licences
+             WHERE courier_id = :courier_id'
+        );
+        $statement->execute(['courier_id' => $courierId]);
+        $licence = $statement->fetch();
+        if ($licence === false) {
+            return false;
+        }
+
+        $categoryStatement = $this->pdo->prepare(
+            'SELECT category
+             FROM driving_licence_categories
+             WHERE licence_id = :licence_id
+             ORDER BY category'
+        );
+        $categoryStatement->execute(['licence_id' => $licence['licence_id']]);
+        $licence['categories'] = array_column($categoryStatement->fetchAll(), 'category');
+        unset($licence['licence_id']);
+
+        return $licence;
+    }
+
+    public function listCourierVehicles(int $courierId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT vehicle.model, vehicle_type.type_name, vehicle.license_plate,
+                    vehicle.approval_status
+             FROM vehicles AS vehicle
+             INNER JOIN vehicle_types AS vehicle_type ON vehicle_type.type_id = vehicle.type_id
+             WHERE vehicle.courier_id = :courier_id
+             ORDER BY vehicle.created_at, vehicle.vehicle_id'
+        );
+        $statement->execute(['courier_id' => $courierId]);
+        return $statement->fetchAll();
+    }
+
     public function lockCourier(int $userId): array|false
     {
         $sql = 'SELECT user_id, approved_status

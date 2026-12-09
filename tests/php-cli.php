@@ -1761,6 +1761,94 @@ $test('Staff Courier access transitions are controlled and active routes block s
         $service->changeAccess(3, 'approved', '');
     });
 });
+$test('Staff Courier details are complete, scoped to Couriers and exclude secrets', static function () use (
+    $assertThrows
+): void {
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec(
+        'CREATE TABLE users (
+            user_id INTEGER PRIMARY KEY,
+            role TEXT NOT NULL,
+            name TEXT NOT NULL,
+            username TEXT NOT NULL,
+            email TEXT NOT NULL,
+            phone TEXT NULL,
+            nif TEXT NULL,
+            approved_status TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            password_hash TEXT NOT NULL
+        );
+        CREATE TABLE driving_licences (
+            licence_id INTEGER PRIMARY KEY,
+            courier_id INTEGER NOT NULL,
+            licence_number TEXT NOT NULL,
+            expiry_date TEXT NOT NULL,
+            approval_status TEXT NOT NULL
+        );
+        CREATE TABLE driving_licence_categories (
+            licence_id INTEGER NOT NULL,
+            category TEXT NOT NULL
+        );
+        CREATE TABLE vehicle_types (
+            type_id INTEGER PRIMARY KEY,
+            type_name TEXT NOT NULL
+        );
+        CREATE TABLE vehicles (
+            vehicle_id INTEGER PRIMARY KEY,
+            courier_id INTEGER NOT NULL,
+            type_id INTEGER NOT NULL,
+            model TEXT NOT NULL,
+            license_plate TEXT NULL,
+            approval_status TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        INSERT INTO users VALUES
+            (1, "courier", "Alex Example", "alex", "alex@example.test", "+351900000000",
+             "123456789", "approved", "2025-04-04 10:00:00", "private-password-hash"),
+            (2, "courier", "No Vehicle", "no-vehicle", "none@example.test", NULL,
+             NULL, "pending", "2025-04-05 10:00:00", "another-private-hash"),
+            (3, "staff", "Staff User", "staff", "staff@example.test", NULL,
+             NULL, "approved", "2025-04-06 10:00:00", "staff-private-hash");
+        INSERT INTO driving_licences VALUES (10, 1, "LIC-100", "2030-05-01", "approved");
+        INSERT INTO driving_licence_categories VALUES (10, "A"), (10, "B");
+        INSERT INTO vehicle_types VALUES (1, "Bike"), (2, "Moto");
+        INSERT INTO vehicles VALUES
+            (20, 1, 1, "City Bike", NULL, "approved", "2025-04-07"),
+            (21, 1, 2, "City Moto", "AA-00-BB", "pending", "2025-04-08")'
+    );
+    $service = new \Movio\BLL\StaffCourierAccessService(
+        new \Movio\DAL\StaffCourierAccessRepository($pdo)
+    );
+
+    $details = $service->getCourierDetails(1);
+    if (
+        $details['courier']['username'] !== 'alex' ||
+        $details['courier']['phone'] !== '+351900000000' ||
+        $details['courier']['nif'] !== '123456789' ||
+        $details['courier']['approved_status'] !== 'approved' ||
+        array_key_exists('password_hash', $details['courier']) ||
+        array_key_exists('password', $details['courier']) ||
+        $details['driving_licence']['licence_number'] !== 'LIC-100' ||
+        $details['driving_licence']['categories'] !== ['A', 'B'] ||
+        $details['driving_licence']['expiry_date'] !== '2030-05-01' ||
+        $details['driving_licence']['approval_status'] !== 'approved' ||
+        count($details['vehicles']) !== 2 ||
+        $details['vehicles'][0]['license_plate'] !== null ||
+        $details['vehicles'][0]['type_name'] !== 'Bike' ||
+        $details['vehicles'][1]['license_plate'] !== 'AA-00-BB'
+    ) {
+        throw new RuntimeException('Staff Courier details omitted required fields or included unsafe data.');
+    }
+
+    $emptyDetails = $service->getCourierDetails(2);
+    if ($emptyDetails['driving_licence'] !== null || $emptyDetails['vehicles'] !== []) {
+        throw new RuntimeException('Missing licence or vehicles were not represented as empty.');
+    }
+    $assertThrows(OutOfBoundsException::class, static function () use ($service): void {
+        $service->getCourierDetails(3);
+    });
+});
 $test('Staff exempts Bikes from document review while protecting motorized vehicle approval and active routes', static function () use (
     $assertThrows
 ): void {

@@ -21,6 +21,13 @@ try {
     $service = new StaffCourierAccessService(new StaffCourierAccessRepository($pdo));
 
     if ($method === 'GET') {
+        if (array_key_exists('user_id', $_GET)) {
+            $userId = filter_var($_GET['user_id'], FILTER_VALIDATE_INT);
+            if ($userId === false || $userId === null || $userId < 1) {
+                movioRespond(422, ['error' => 'A valid Courier user ID is required.']);
+            }
+            movioRespond(200, $service->getCourierDetails((int) $userId));
+        }
         movioRespond(200, $service->getCourierAccounts());
     }
 
