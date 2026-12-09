@@ -18,6 +18,7 @@ require_once dirname(__DIR__) . '/DAL/CourierVehicleRepository.php';
 require_once dirname(__DIR__) . '/DAL/DeliveryProposalRepository.php';
 require_once dirname(__DIR__) . '/DAL/DrivingLicenceVehicleEligibilityRepository.php';
 require_once dirname(__DIR__) . '/DAL/RoutePoolRepository.php';
+require_once dirname(__DIR__) . '/BLL/VehicleDocumentPolicy.php';
 require_once dirname(__DIR__) . '/BLL/CourierOrderHistoryService.php';
 require_once dirname(__DIR__) . '/BLL/CourierRouteMapService.php';
 require_once dirname(__DIR__) . '/BLL/CourierVehicleService.php';
