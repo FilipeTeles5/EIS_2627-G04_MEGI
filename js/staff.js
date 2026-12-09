@@ -270,7 +270,6 @@ async function staffApplyCourierDecision(userId, status, comment) {
         return false;
     }
 
-    const user = staffCourierApplications.find(item => item.user_id === userId);
     staffRenderCourierApplications();
     const pendingCount = document.getElementById('kpiPendingCouriers');
     if (pendingCount) {
