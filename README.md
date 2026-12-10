@@ -27,9 +27,7 @@ The backend uses PHP with PDO and MySQL/MariaDB. Start Apache and MySQL in XAMPP
 
 These two files are the canonical clean-install SQL: the schema includes the payment checkout URL, vehicle-type capacities, delivery proposals, exclusive/general paid-order availability views, and WP4 RTO fields/tables; the seed includes demonstration records for every table. The standard vehicle-type capacities are Bike 45 kg/0.250 m³, Moto 30 kg/0.180 m³, Van 650 kg/3.300 m³ and Truck 3500 kg/20.000 m³ (the Truck value is provisional).
 
-For an existing database, `database/reassignment-migration.sql` adds the capacity-reassignment and proposal-generation fields. Back up the database first and run this one-time migration manually in phpMyAdmin; the application and tests do not execute it automatically.
 
-For Dynamic Dispatch cycles, apply `database/dynamic-dispatch-cycles-migration.sql` after the reassignment migration. It adds persistent cycle state and updates the exclusive/general availability views; existing unassigned paid orders default into the first proposal cycle.
 
 `CREATE TABLE IF NOT EXISTS` does not upgrade tables in an already-created database. For an existing database, first make a verified export/backup. To use the current demo setup, recreate only a disposable local `movio` database and then import the two canonical files. Do not drop a database containing data you need; upgrading a retained database requires a separate, reviewed migration procedure.
 
