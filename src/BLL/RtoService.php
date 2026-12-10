@@ -13,7 +13,6 @@ use OutOfBoundsException;
 final class RtoService
 {
     private const WEIGHABLE_STATUSES = ['initiated', 'in_progress'];
-    private const RESOLUTIONS = ['resume', 'return'];
     private const MAX_WEIGHT_KG = 5000.0;
     // Differences below 1 gram are treated as equal to avoid rounding false alarms.
     private const WEIGHT_TOLERANCE_KG = 0.001;
@@ -143,14 +142,10 @@ final class RtoService
         return ['holds' => $holds];
     }
 
-    // Step 1 of the extra payment (inside a transaction): validate, save the Client's choice and
-    // either reuse an open checkout or create a new pending payment row.
-    public function prepareExtraPayment(int $incidentId, int $clientId, string $resolution): array
+    // Step 1 of the extra payment (inside a transaction): validate the hold and either reuse an
+    // open checkout or create a new pending payment row.
+    public function prepareExtraPayment(int $incidentId, int $clientId): array
     {
-        if (!in_array($resolution, self::RESOLUTIONS, true)) {
-            throw new InvalidArgumentException('Choose resume (continue delivery) or return (return to sender).');
-        }
-
         $incident = $this->repository->lockClientIncident($incidentId, $clientId);
         if ($incident === false) {
             throw new OutOfBoundsException('Hold not found.');
@@ -162,7 +157,7 @@ final class RtoService
             throw new DomainException('The extra fee for this order has already been paid.');
         }
 
-        $this->repository->setIncidentResolution($incidentId, $resolution);
+        $this->repository->setIncidentResolution($incidentId, 'resume');
 
         $pending = $this->repository->getPendingIncidentPaymentForUpdate($incidentId);
         if ($pending !== false) {
@@ -202,24 +197,20 @@ final class RtoService
         $this->repository->failPayment($paymentId);
     }
 
-    // Called (inside a transaction) when MockGateway confirms an extra payment:
-    // resume -> the order goes back to its previous status; return -> the order becomes returned.
+    // Called (inside a transaction) when MockGateway confirms an extra payment.
     public function resolvePaidIncident(int $incidentId, int $userId): void
     {
         $incident = $this->repository->lockIncident($incidentId);
         if ($incident === false || $incident['status'] !== 'awaiting_payment') {
             return;
         }
-        $resolution = in_array($incident['resolution'], self::RESOLUTIONS, true)
-            ? $incident['resolution']
-            : 'resume';
-        $newStatus = $resolution === 'return' ? 'returned' : $incident['previous_order_status'];
+        $newStatus = $incident['previous_order_status'];
         $orderId = (int) $incident['order_id'];
 
         if (!$this->repository->setOrderStatus($orderId, 'rto_hold', $newStatus)) {
             throw new DomainException('The order is no longer on RTO hold.');
         }
-        $this->repository->markIncidentResolved($incidentId, $resolution);
+        $this->repository->markIncidentResolved($incidentId, 'resume');
         $this->repository->logStatus($orderId, $userId, $newStatus);
     }
 

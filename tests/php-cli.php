@@ -1446,6 +1446,87 @@ class MovioTestRtoPDO extends PDO
     }
 }
 
+class MovioTestRtoResolutionStatement extends PDOStatement
+{
+    private MovioTestRtoResolutionPDO $pdo;
+    private string $query;
+    private array|false $result = false;
+    private int $affectedRows = 0;
+
+    public function __construct(MovioTestRtoResolutionPDO $pdo, string $query)
+    {
+        $this->pdo = $pdo;
+        $this->query = $query;
+    }
+
+    public function execute(?array $params = null): bool
+    {
+        [$this->result, $this->affectedRows] = $this->pdo->executeStatement($this->query, $params ?? []);
+        return true;
+    }
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
+    {
+        return $this->result;
+    }
+
+    public function rowCount(): int
+    {
+        return $this->affectedRows;
+    }
+}
+
+class MovioTestRtoResolutionPDO extends PDO
+{
+    public array $incident;
+    public string $orderStatus = 'rto_hold';
+    public array $statusLog = [];
+
+    public function __construct(string $previousOrderStatus)
+    {
+        $this->incident = [
+            'incident_id' => 5,
+            'order_id' => 17,
+            'status' => 'awaiting_payment',
+            'resolution' => 'return',
+            'previous_order_status' => $previousOrderStatus,
+            'order_status' => 'rto_hold',
+        ];
+    }
+
+    public function prepare(string $query, array $options = []): PDOStatement|false
+    {
+        return new MovioTestRtoResolutionStatement($this, $query);
+    }
+
+    public function executeStatement(string $query, array $params): array
+    {
+        if (strpos($query, 'SELECT incident.incident_id, incident.order_id, incident.status') !== false) {
+            return [$this->incident, 0];
+        }
+        if (strpos($query, 'UPDATE orders') !== false) {
+            if ($this->orderStatus !== $params['old_status']) {
+                return [false, 0];
+            }
+            $this->orderStatus = $params['new_status'];
+            return [false, 1];
+        }
+        if (strpos($query, 'UPDATE rto_incidents') !== false) {
+            if ($this->incident['status'] !== $params['awaiting_status']) {
+                return [false, 0];
+            }
+            $this->incident['status'] = $params['resolved_status'];
+            $this->incident['resolution'] = $params['resolution'];
+            return [false, 1];
+        }
+        if (strpos($query, 'INSERT INTO order_status_log') !== false) {
+            $this->statusLog[] = $params['status_name'];
+            return [false, 1];
+        }
+        throw new RuntimeException('The RTO resolution made an unexpected repository query.');
+    }
+}
+
 $historyRows = [
     [
         'order_id' => 77,
@@ -1757,6 +1838,25 @@ $test('an order without a saved measurement can be weighed normally', static fun
 
     if ($result['rto'] !== false || $result['actual_weight_kg'] !== 9.0 || $pdo->weightUpdates !== 1) {
         throw new RuntimeException('The first weighing was not recorded as expected.');
+    }
+});
+$test('an RTO payment resumes an order even when its historical resolution was return', static function (): void {
+    foreach (['initiated', 'in_progress'] as $previousStatus) {
+        $pdo = new MovioTestRtoResolutionPDO($previousStatus);
+        $service = new \Movio\BLL\RtoService(
+            new \Movio\DAL\RtoRepository($pdo),
+            new \Movio\Services\PricingService(new PDO('sqlite::memory:'))
+        );
+        $service->resolvePaidIncident(5, 23);
+
+        if (
+            $pdo->orderStatus !== $previousStatus ||
+            $pdo->incident['status'] !== 'resolved' ||
+            $pdo->incident['resolution'] !== 'resume' ||
+            $pdo->statusLog !== [$previousStatus]
+        ) {
+            throw new RuntimeException('A paid RTO hold did not resume and log the order status correctly.');
+        }
     }
 });
 $test('payment return uses the persisted status and only the first confirmation transitions', static function (): void {

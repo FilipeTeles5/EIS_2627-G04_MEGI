@@ -15,8 +15,8 @@ use Movio\Services\MockGatewayClient;
 use Movio\Services\MockGatewayException;
 use Movio\Services\PricingService;
 
-// WP4: start the MockGateway checkout for the extra fee of an order on RTO hold.
-// Body: {"incident_id": 1, "resolution": "resume" | "return"}
+// Start the MockGateway checkout for the extra fee of an order on RTO hold.
+// A confirmed payment always resumes delivery; no return resolution is accepted.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     header('Allow: POST');
     movioRespond(405, ['error' => 'Method not allowed. Use POST.']);
@@ -24,19 +24,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 
 $clientId = movioRequireRole('client');
 $request = movioReadJsonRequest();
-$unexpectedFields = array_diff(array_keys($request), ['incident_id', 'resolution']);
+$unexpectedFields = array_diff(array_keys($request), ['incident_id']);
 if ($unexpectedFields !== []) {
-    movioRespond(422, ['error' => 'Only incident_id and resolution are accepted.']);
+    movioRespond(422, ['error' => 'Only incident_id is accepted.']);
 }
 $incidentId = filter_var($request['incident_id'] ?? null, FILTER_VALIDATE_INT);
 if ($incidentId === false || $incidentId === null || $incidentId < 1) {
     movioRespond(422, ['error' => 'incident_id must be a positive integer.']);
 }
-$resolution = $request['resolution'] ?? null;
-if (!is_string($resolution)) {
-    movioRespond(422, ['error' => 'resolution must be resume or return.']);
-}
-
 try {
     $appBaseUrl = getenv('APP_BASE_URL');
     if ($appBaseUrl === false || filter_var($appBaseUrl, FILTER_VALIDATE_URL) === false) {
@@ -49,7 +44,7 @@ try {
 
     // 1. Database step in a short transaction: validate the hold and record a pending payment.
     $pdo->beginTransaction();
-    $prepared = $service->prepareExtraPayment((int) $incidentId, $clientId, $resolution);
+    $prepared = $service->prepareExtraPayment((int) $incidentId, $clientId);
     $pdo->commit();
 
     if ($prepared['checkout_url'] !== null) {

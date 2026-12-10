@@ -63,18 +63,12 @@ function rtoHoldCard(hold) {
 
     const actions = document.createElement('div');
     const amountText = cmsFormatCurrency(hold.extra_amount, 'EUR');
-    [
-        { resolution: 'resume', label: 'Pay ' + amountText + ' and continue delivery', style: 'btn btn-primary mr-2 mb-2' },
-        { resolution: 'return', label: 'Pay ' + amountText + ' and return to sender', style: 'btn btn-outline-dark mb-2' }
-    ].forEach(option => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = option.style;
-        button.textContent = option.label;
-        button.dataset.rtoIncident = String(hold.incident_id);
-        button.dataset.rtoResolution = option.resolution;
-        actions.appendChild(button);
-    });
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-primary mb-2';
+    button.textContent = 'Pay ' + amountText + ' and continue delivery';
+    button.dataset.rtoIncident = String(hold.incident_id);
+    actions.appendChild(button);
     card.appendChild(actions);
     return card;
 }
@@ -112,8 +106,7 @@ async function rtoVerifyPendingPayments(holds) {
 
 async function rtoPay(button) {
     const incidentId = Number(button.dataset.rtoIncident);
-    const resolution = button.dataset.rtoResolution;
-    if (!Number.isInteger(incidentId) || incidentId < 1 || !['resume', 'return'].includes(resolution)) return;
+    if (!Number.isInteger(incidentId) || incidentId < 1) return;
 
     const checkoutTab = cmsOpenPaymentCheckoutTab();
     if (!checkoutTab) {
@@ -123,8 +116,7 @@ async function rtoPay(button) {
     document.querySelectorAll('[data-rto-incident]').forEach(item => { item.disabled = true; });
     try {
         const result = await cmsAuthRequest('api/payments/rto-start.php', 'POST', {
-            incident_id: incidentId,
-            resolution: resolution
+            incident_id: incidentId
         });
         const checkoutUrl = cmsMockGatewayCheckoutUrl(result.checkout_url);
         const paymentId = Number(result.payment_id);
@@ -134,8 +126,7 @@ async function rtoPay(button) {
         cmsNavigatePaymentCheckout(checkoutTab, checkoutUrl);
         const status = await cmsWaitForPaymentCheckout(checkoutTab, paymentId);
         cmsToast(status === 'confirmed'
-            ? (resolution === 'return' ? 'Payment confirmed. Your parcel will be returned to the sender.'
-                : 'Payment confirmed. The delivery will continue.')
+            ? 'Payment confirmed. The delivery will continue.'
             : cmsPaymentStatusMessage(status));
     } catch (error) {
         if (!checkoutTab.closed) checkoutTab.close();

@@ -566,12 +566,12 @@ Demo data: order 1042 (Client `mariana.silva@example.test`, Courier `tiago.costa
 3. If it is above, the price is recalculated with the existing `PricingService` (OSRM distance, real weight, declared volume, current Admin rates). The order moves to `rto_hold` and an `rto_incidents` row is created:
    `extra = max(0, recalculated price - price paid) + distance_km x Rate_km`
    While the order is on hold the route lifecycle refuses pickup, delivery and the next stop.
-4. In **My Orders** (`client-orders.html`) the Client sees the reason and the amounts (`GET api/orders/rto.php`) and chooses **Pay and continue delivery** or **Pay and return to sender** (`POST api/payments/rto-start.php`). The extra fee is paid through MockGateway; the payment row has `rto_incident_id` set.
-5. When `api/payments/return.php` confirms the payment, in the same transaction the incident is resolved and the order goes back to its previous state (`resume`) or becomes `returned` (`return`). A `returned` order does not block **Finish route** and needs no e-POD.
+4. In **My Orders** (`client-orders.html`) the Client sees the reason and amounts (`GET api/orders/rto.php`) and can pay the extra fee to continue delivery (`POST api/payments/rto-start.php`). The fee is paid through MockGateway; the payment row has `rto_incident_id` set. If the Client does not pay, the order stays on RTO hold with its assigned Courier, and pickup and delivery remain blocked.
+5. When `api/payments/return.php` confirms the payment, the incident is resolved and, in the same transaction, the order returns to its previous state (`initiated` or `in_progress`) so delivery can continue. This also applies to previously created RTO payments whose stored resolution was `return`; existing incident, payment and status-history records are retained.
 
 Each order can be weighed only once. The API rejects subsequent submissions, including after an RTO payment resumes the delivery, so the same weight difference cannot create another incident or extra charge. Only one open incident per order is allowed (`open_marker` with a unique index), and CHECK constraints reject incidents without excess weight or with a zero extra fee.
 
-Test: sign in as Courier `tiago.costa@example.test`, start a route with an `initiated`/`in_progress` order, submit a weight above the declared one, then sign in as the order's Client and pay one of the two options with the MockGateway **Success** outcome.
+Test: sign in as Courier `tiago.costa@example.test`, start a route with an `initiated`/`in_progress` order, submit a weight above the declared one, then sign in as the order's Client and pay the extra fee with the MockGateway **Success** outcome.
 
 ### Analytics and public KPIs
 
