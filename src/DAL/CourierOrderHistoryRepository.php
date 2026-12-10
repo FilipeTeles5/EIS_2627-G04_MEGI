@@ -73,6 +73,57 @@ final class CourierOrderHistoryRepository
         return $statement->fetch();
     }
 
+    public function getLastKnownLocationForCourier(int $courierId, int $excludeRouteId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT completed.order_id, completed.completed_at,
+                    completed.dest_lat AS latitude, completed.dest_long AS longitude,
+                    \'completed_delivery\' AS location_source
+             FROM orders AS completed
+             INNER JOIN routes AS assigned_route
+                 ON assigned_route.route_id = completed.route_id
+             WHERE assigned_route.courier_id = :courier_id
+               AND completed.route_id <> :exclude_route_id
+               AND completed.status = :status
+               AND completed.completed_at IS NOT NULL
+               AND completed.dest_lat BETWEEN -90 AND 90
+               AND completed.dest_long BETWEEN -180 AND 180
+             UNION ALL
+             SELECT NULL AS order_id, NULL AS completed_at,
+                    courier.initial_latitude AS latitude,
+                    courier.initial_longitude AS longitude,
+                    \'initial\' AS location_source
+             FROM users AS courier
+             WHERE courier.user_id = :initial_courier_id
+               AND courier.role = \'courier\'
+               AND courier.initial_latitude IS NOT NULL
+               AND courier.initial_longitude IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM orders AS completed
+                   INNER JOIN routes AS assigned_route
+                       ON assigned_route.route_id = completed.route_id
+                   WHERE assigned_route.courier_id = :history_courier_id
+                     AND completed.route_id <> :initial_exclude_route_id
+                     AND completed.status = \'completed\'
+                     AND completed.completed_at IS NOT NULL
+                     AND completed.dest_lat BETWEEN -90 AND 90
+                     AND completed.dest_long BETWEEN -180 AND 180
+               )
+             ORDER BY completed_at DESC, order_id DESC
+             LIMIT 1'
+        );
+        $statement->execute([
+            'courier_id' => $courierId,
+            'exclude_route_id' => $excludeRouteId,
+            'status' => 'completed',
+            'initial_courier_id' => $courierId,
+            'history_courier_id' => $courierId,
+            'initial_exclude_route_id' => $excludeRouteId,
+        ]);
+        return $statement->fetch();
+    }
+
     public function getLastCompletedDeliveriesForApprovedCouriers(): array
     {
         return array_values(array_filter(

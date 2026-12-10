@@ -3811,7 +3811,7 @@ async function cmsRefreshCourierProposals() {
                 button.type = 'button';
                 button.className = decision === 'accepted'
                     ? 'btn btn-primary mr-2'
-                    : 'btn btn-outline-secondary';
+                    : 'btn btn-outline-danger';
                 button.dataset.deliveryProposalDecision = decision;
                 button.dataset.proposalId = String(proposal.proposal_id);
                 button.textContent = decision === 'accepted' ? 'Accept' : 'Reject';
@@ -4269,6 +4269,12 @@ async function cmsLoadCourierRoutePage() {
     }
 }
 
+async function cmsRefreshCourierWeighList() {
+    if (typeof window.rtoLoadCourierWeighList === 'function') {
+        await window.rtoLoadCourierWeighList();
+    }
+}
+
 function cmsInitDatabaseCourierRoute() {
     const map = document.getElementById('courierRouteMap');
     if (!map) return;
@@ -4305,9 +4311,7 @@ function cmsInitDatabaseCourierRoute() {
             });
             cmsToast('Order #' + result.order_id + ' released for reassignment.');
             await cmsLoadCourierRoutePage();
-            if (typeof window.rtoLoadCourierWeighList === 'function') {
-                await window.rtoLoadCourierWeighList();
-            }
+            await cmsRefreshCourierWeighList();
         } catch (error) {
             console.error('Could not release the order for reassignment.', error);
             cmsToast(error.message || 'Could not release the order for reassignment.');
@@ -4389,6 +4393,7 @@ function cmsInitDatabaseCourierRoute() {
             });
             cmsToast('Pickup confirmed for order #' + result.order_id + '.');
             await cmsLoadCourierRoutePage();
+            await cmsRefreshCourierWeighList();
         } catch (error) {
             console.error('Could not confirm the pickup.', error);
             cmsToast(error.message || 'Could not confirm the pickup.');
@@ -4466,6 +4471,7 @@ function cmsInitDatabaseCourierRoute() {
             cmsToast('Delivery completed for order #' + result.order_id + '.');
             cmsClearDatabaseCourierProof();
             await cmsLoadCourierRoutePage();
+            await cmsRefreshCourierWeighList();
         } catch (error) {
             console.error('Could not submit the delivery proof.', error);
             cmsSetDatabaseEpodMessage(error.message || 'Could not complete the delivery.', true);
@@ -4496,6 +4502,7 @@ function cmsInitDatabaseCourierRoute() {
             });
             cmsToast('Route #' + result.route_id + ' completed.');
             await cmsLoadCourierRoutePage();
+            await cmsRefreshCourierWeighList();
         } catch (error) {
             console.error('Could not finish the route.', error);
             cmsToast(error.message || 'Could not finish the route.');
@@ -4718,7 +4725,15 @@ document.addEventListener('DOMContentLoaded', async () => {
                 isInvalid && licenceCategoriesAttempted
             );
         };
+        const validateLicenceNumber = () => {
+            const value = licenceNumberInput.value.trim();
+            const valid = /^[\p{L}\p{Nd}-]{4,20}$/u.test(value) && /\p{Nd}/u.test(value);
+            licenceNumberInput.setCustomValidity(valid
+                ? ''
+                : 'Use 4 to 20 letters, numbers or hyphens, including at least one number.');
+        };
         const updateLicenceFieldValidity = input => {
+            if (input === licenceNumberInput) validateLicenceNumber();
             input.classList.toggle('is-invalid', !cmsIsControlValid(input));
         };
         const updateRoleHint = () => {
@@ -4775,6 +4790,8 @@ document.addEventListener('DOMContentLoaded', async () => {
             licenceCategoriesAttempted = role === 'courier' &&
                 licenceAnswerInputs.some(input => input.checked && input.value === 'yes');
             updateLicenceCategoryValidity();
+            licenceNumberInput.value = licenceNumberInput.value.trim();
+            validateLicenceNumber();
             if (!cmsValidate(registerForm)) return;
             if (licenceCategoriesAttempted &&
                 !licenceCategoryInputs.some(input => input.checked)) {
@@ -4908,6 +4925,13 @@ document.addEventListener('DOMContentLoaded', async () => {
                 categoryError.classList.toggle('d-block', categoriesAttempted && !hasCategory);
                 return hasCategory;
             };
+            const validateLicenceNumber = () => {
+                const value = licenceNumber.value.trim();
+                const valid = /^[\p{L}\p{Nd}-]{4,20}$/u.test(value) && /\p{Nd}/u.test(value);
+                licenceNumber.setCustomValidity(valid
+                    ? ''
+                    : 'Use 4 to 20 letters, numbers or hyphens, including at least one number.');
+            };
             const formatLicenceDate = value => {
                 const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value));
                 return match ? `${match[3]}/${match[2]}/${match[1]}` : String(value);
@@ -4924,6 +4948,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             const resetLicenceValidation = () => {
                 categoriesAttempted = false;
                 drivingLicenceForm.classList.remove('was-validated');
+                licenceNumber.setCustomValidity('');
                 [licenceNumber, licenceExpiry, ...licenceCategories]
                     .forEach(input => input.classList.remove('is-invalid'));
                 categoryError.classList.add('d-none');
@@ -5011,6 +5036,7 @@ document.addEventListener('DOMContentLoaded', async () => {
             [licenceNumber, licenceExpiry].forEach(input => {
                 ['input', 'change'].forEach(eventName => {
                     input.addEventListener(eventName, () => {
+                        if (input === licenceNumber) validateLicenceNumber();
                         input.classList.toggle('is-invalid', !cmsIsControlValid(input));
                     });
                 });
@@ -5022,6 +5048,8 @@ document.addEventListener('DOMContentLoaded', async () => {
                 event.preventDefault();
                 categoriesAttempted = true;
                 const hasCategory = updateCategoriesValidity();
+                licenceNumber.value = licenceNumber.value.trim();
+                validateLicenceNumber();
                 const fieldsValid = cmsValidate(drivingLicenceForm);
                 if (!fieldsValid || !hasCategory) return;
 

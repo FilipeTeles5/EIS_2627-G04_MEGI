@@ -12,8 +12,14 @@ final class DrivingLicenceDataValidator
     public static function validate(array $licence): array
     {
         $number = $licence['number'] ?? null;
-        if (!is_string($number) || trim($number) === '' || strlen(trim($number)) > 100) {
-            throw new InvalidArgumentException('Enter a driving licence number within 100 characters.');
+        $number = is_string($number) ? trim($number) : '';
+        if (
+            preg_match('/\A[\p{L}\p{Nd}-]{4,20}\z/u', $number) !== 1 ||
+            preg_match('/\p{Nd}/u', $number) !== 1
+        ) {
+            throw new InvalidArgumentException(
+                'Use 4 to 20 letters, numbers or hyphens, including at least one number.'
+            );
         }
 
         $categories = $licence['categories'] ?? null;
@@ -56,7 +62,7 @@ final class DrivingLicenceDataValidator
         }
 
         return [
-            'number' => trim($number),
+            'number' => $number,
             'expiry_date' => $expiryDate,
             'categories' => $seenCategories,
         ];

@@ -110,6 +110,9 @@ async function rtoVerifyPendingPayments(holds) {
         if (typeof window.cmsLoadCourierRoutePage === 'function') {
             await window.cmsLoadCourierRoutePage();
         }
+        if (typeof window.rtoLoadCourierWeighList === 'function') {
+            await window.rtoLoadCourierWeighList();
+        }
     }
 }
 
@@ -148,6 +151,9 @@ async function rtoPay(button) {
         await cmsRefreshClientOrders();
         if (typeof window.cmsLoadCourierRoutePage === 'function') {
             await window.cmsLoadCourierRoutePage();
+        }
+        if (typeof window.rtoLoadCourierWeighList === 'function') {
+            await window.rtoLoadCourierWeighList();
         }
     } catch (error) {
         console.error('Could not refresh orders after an RTO payment.', error);
@@ -260,6 +266,7 @@ function rtoCourierOrderRow(order) {
 
 async function rtoLoadCourierWeighList() {
     const list = document.getElementById('courierWeighList');
+    if (!list) return;
     const result = await cmsAuthRequest('api/courier/reweigh.php', 'GET');
     if (!Array.isArray(result.orders)) {
         throw new Error('The server returned invalid orders.');
@@ -325,4 +332,12 @@ document.addEventListener('DOMContentLoaded', () => {
         console.error('Could not load the orders to weigh.', error);
         list.textContent = error.message || 'Could not load the orders to weigh.';
     });
+    const refreshVisibleWeighList = () => {
+        if (document.visibilityState !== 'visible') return;
+        rtoLoadCourierWeighList().catch(error => {
+            console.error('Could not refresh the orders to weigh.', error);
+        });
+    };
+    window.addEventListener('focus', refreshVisibleWeighList);
+    window.setInterval(refreshVisibleWeighList, 15000);
 });

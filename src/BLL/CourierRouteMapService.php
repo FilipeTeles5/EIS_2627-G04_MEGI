@@ -15,15 +15,18 @@ final class CourierRouteMapService
     private CourierRouteMapRepository $repository;
     private OsrmRouteDistance $osrm;
     private EpodStorage $epodStorage;
+    private ?CourierOrderHistoryService $orderHistory;
 
     public function __construct(
         CourierRouteMapRepository $repository,
         OsrmRouteDistance $osrm,
-        EpodStorage $epodStorage
+        EpodStorage $epodStorage,
+        ?CourierOrderHistoryService $orderHistory = null
     ) {
         $this->repository = $repository;
         $this->osrm = $osrm;
         $this->epodStorage = $epodStorage;
+        $this->orderHistory = $orderHistory;
     }
 
     public function getItinerary(int $routeId, int $courierId): array
@@ -71,7 +74,10 @@ final class CourierRouteMapService
         }
         unset($order);
 
-        $stops = self::buildStopSequence($route['orders']);
+        $startingLocation = $this->orderHistory === null
+            ? null
+            : $this->orderHistory->getLastKnownLocation($courierId, $routeId);
+        $stops = self::buildStopSequence($route['orders'], $startingLocation);
         $ordersById = [];
         foreach ($route['orders'] as $order) {
             $ordersById[(int) $order['order_id']] = $order;
@@ -167,7 +173,7 @@ final class CourierRouteMapService
         ];
     }
 
-    public static function buildStopSequence(array $orders): array
+    public static function buildStopSequence(array $orders, ?array $startingLocation = null): array
     {
         if ($orders === []) {
             return [];
@@ -200,6 +206,20 @@ final class CourierRouteMapService
         }
 
         $firstOrderId = (int) array_key_first($pending);
+        if ($startingLocation !== null) {
+            $start = [
+                self::readCoordinate($startingLocation['latitude'] ?? null, -90.0, 90.0, 'starting latitude'),
+                self::readCoordinate($startingLocation['longitude'] ?? null, -180.0, 180.0, 'starting longitude'),
+            ];
+            $closestDistance = INF;
+            foreach ($pending as $orderId => $order) {
+                $distance = self::greatCircleDistance($start, $order['pickup']);
+                if ($distance < $closestDistance) {
+                    $closestDistance = $distance;
+                    $firstOrderId = $orderId;
+                }
+            }
+        }
         $pending[$firstOrderId]['picked_up'] = true;
         $stops = [];
         $current = self::appendStop($stops, $pending[$firstOrderId], 'pickup');

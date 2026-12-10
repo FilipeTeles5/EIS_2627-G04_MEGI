@@ -5,7 +5,9 @@ require_once dirname(__DIR__) . '/bootstrap.php';
 
 use Movio\BLL\CourierRouteLifecycleService;
 use Movio\BLL\CourierRouteMapService;
+use Movio\BLL\CourierOrderHistoryService;
 use Movio\BLL\DrivingLicenceVehicleEligibilityService;
+use Movio\DAL\CourierOrderHistoryRepository;
 use Movio\DAL\CourierRouteLifecycleRepository;
 use Movio\DAL\CourierRouteMapRepository;
 use Movio\DAL\DrivingLicenceVehicleEligibilityRepository;
@@ -14,12 +16,15 @@ use Movio\Services\OsrmRouteDistance;
 
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierRouteLifecycleRepository.php';
 require_once dirname(__DIR__, 2) . '/src/DAL/CourierRouteMapRepository.php';
+require_once dirname(__DIR__, 2) . '/src/DAL/CourierOrderHistoryRepository.php';
 require_once dirname(__DIR__, 2) . '/src/DAL/DrivingLicenceVehicleEligibilityRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/RoutePoolService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteLifecycleService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/DrivingLicenceVehicleEligibilityService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/VehicleDocumentPolicy.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteMapService.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/CourierOrderHistoryService.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/CourierInitialLocation.php';
 require_once dirname(__DIR__, 2) . '/src/Services/OsrmRouteDistance.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorage.php';
@@ -42,7 +47,8 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') {
         $service = new CourierRouteMapService(
             new CourierRouteMapRepository($pdo),
             new OsrmRouteDistance(),
-            new EpodStorage()
+            new EpodStorage(),
+            new CourierOrderHistoryService(new CourierOrderHistoryRepository($pdo))
         );
         movioRespond(200, $service->getProgress((int) $routeId, $courierId));
     } catch (DomainException $exception) {
@@ -87,7 +93,9 @@ try {
         new EpodStorage(),
         new DrivingLicenceVehicleEligibilityService(
             new DrivingLicenceVehicleEligibilityRepository($pdo)
-        )
+        ),
+        null,
+        new CourierOrderHistoryService(new CourierOrderHistoryRepository($pdo))
     );
     $pdo->beginTransaction();
     $result = $service->transition(

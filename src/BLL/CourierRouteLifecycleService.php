@@ -16,17 +16,20 @@ final class CourierRouteLifecycleService
     private EpodStorage $epodStorage;
     private DrivingLicenceVehicleEligibilityService $drivingLicenceEligibility;
     private VehicleDocumentStorage $vehicleDocumentStorage;
+    private ?CourierOrderHistoryService $orderHistory;
 
     public function __construct(
         CourierRouteLifecycleRepository $repository,
         EpodStorage $epodStorage,
         DrivingLicenceVehicleEligibilityService $drivingLicenceEligibility,
-        ?VehicleDocumentStorage $vehicleDocumentStorage = null
+        ?VehicleDocumentStorage $vehicleDocumentStorage = null,
+        ?CourierOrderHistoryService $orderHistory = null
     ) {
         $this->repository = $repository;
         $this->epodStorage = $epodStorage;
         $this->drivingLicenceEligibility = $drivingLicenceEligibility;
         $this->vehicleDocumentStorage = $vehicleDocumentStorage ?? new VehicleDocumentStorage();
+        $this->orderHistory = $orderHistory;
     }
 
     public function completeDeliveryWithProof(
@@ -66,7 +69,7 @@ final class CourierRouteLifecycleService
         if ($order['status'] !== 'in_progress') {
             throw new DomainException('Only a previously picked-up order can be completed.');
         }
-        $this->assertNextStop($routeId, $orderId, 'delivery');
+        $this->assertNextStop($routeId, $orderId, 'delivery', $courierId);
 
         $payments = $this->repository->getPaymentStatesForUpdate([$orderId]);
         $payment = $payments[$orderId] ?? ['confirmed' => false, 'pending' => false];
@@ -245,7 +248,7 @@ final class CourierRouteLifecycleService
             if ($order['status'] !== 'initiated') {
                 throw new DomainException('Only an order awaiting pickup can be picked up.');
             }
-            $this->assertNextStop($routeId, $orderId, 'pickup');
+            $this->assertNextStop($routeId, $orderId, 'pickup', $courierId);
             $this->assertPaymentAndCapacity($routeId, $route, $orderId);
             $this->changeOrderStatus($orderId, 'initiated', 'in_progress', false, $courierId);
             return ['route_id' => $routeId, 'order_id' => $orderId, 'status' => 'in_progress'];
@@ -254,7 +257,7 @@ final class CourierRouteLifecycleService
         if ($order['status'] !== 'in_progress') {
             throw new DomainException('Only a previously picked-up order can be completed.');
         }
-        $this->assertNextStop($routeId, $orderId, 'delivery');
+        $this->assertNextStop($routeId, $orderId, 'delivery', $courierId);
 
         $validEpod = $this->hasValidEpodForUpdate($orderId);
         $payments = $this->repository->getPaymentStatesForUpdate([$orderId]);
@@ -391,10 +394,13 @@ final class CourierRouteLifecycleService
             );
     }
 
-    private function assertNextStop(int $routeId, int $orderId, string $type): void
+    private function assertNextStop(int $routeId, int $orderId, string $type, int $courierId): void
     {
         $orders = $this->repository->getRouteOrdersForUpdate($routeId);
-        $stops = CourierRouteMapService::buildStopSequence($orders);
+        $startingLocation = $this->orderHistory === null
+            ? null
+            : $this->orderHistory->getLastKnownLocation($courierId, $routeId);
+        $stops = CourierRouteMapService::buildStopSequence($orders, $startingLocation);
         foreach ($stops as $stop) {
             $order = null;
             foreach ($orders as $candidate) {

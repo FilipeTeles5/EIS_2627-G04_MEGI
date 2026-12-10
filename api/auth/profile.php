@@ -101,6 +101,35 @@ try {
             movioRespond(422, ['error' => $exception->getMessage()]);
         }
     }
+    if ($currentProfile['role'] === 'courier' && $hasInitialLatitude) {
+        $activeRouteStatement = $pdo->prepare(
+            'SELECT 1
+             FROM routes
+             WHERE courier_id = :courier_id
+               AND status = :status
+             LIMIT 1'
+        );
+        $activeRouteStatement->execute([
+            'courier_id' => $userId,
+            'status' => 'active',
+        ]);
+        if ($activeRouteStatement->fetchColumn() !== false) {
+            $currentLocation = [
+                'latitude' => $currentProfile['initial_latitude'] === null
+                    ? null
+                    : (float) $currentProfile['initial_latitude'],
+                'longitude' => $currentProfile['initial_longitude'] === null
+                    ? null
+                    : (float) $currentProfile['initial_longitude'],
+            ];
+            $requestedLocation = $initialLocation ?? ['latitude' => null, 'longitude' => null];
+            if ($currentLocation !== $requestedLocation) {
+                movioRespond(409, [
+                    'error' => 'Starting-location coordinates cannot be changed while a route is active.',
+                ]);
+            }
+        }
+    }
 
     $updateSql = 'UPDATE users
          SET username = :username, name = :name, phone = :phone, nif = :nif';

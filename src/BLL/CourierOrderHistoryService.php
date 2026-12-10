@@ -102,6 +102,29 @@ final class CourierOrderHistoryService
         ];
     }
 
+    public function getLastKnownLocation(int $courierId, int $excludeRouteId): ?array
+    {
+        if ($courierId < 1 || $excludeRouteId < 1) {
+            throw new InvalidArgumentException('Courier and route identifiers must be positive integers.');
+        }
+
+        $location = $this->repository->getLastKnownLocationForCourier($courierId, $excludeRouteId);
+        if ($location === false) {
+            return null;
+        }
+
+        try {
+            $coordinates = CourierInitialLocation::fromInput(
+                $location['latitude'],
+                $location['longitude']
+            );
+        } catch (InvalidArgumentException) {
+            return null;
+        }
+
+        return $coordinates;
+    }
+
     public function getCompletedProofFile(int $courierId, int $orderId): array|false
     {
         if ($courierId < 1 || $orderId < 1) {

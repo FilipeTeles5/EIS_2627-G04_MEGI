@@ -157,6 +157,26 @@ $test('Dispatch locations prefer completed deliveries and use initial coordinate
     if (count($historicalLocations) !== 1 || (int) $historicalLocations[0]['courier_id'] !== 2) {
         throw new RuntimeException('The completed-delivery lookup included non-historical locations.');
     }
+
+    $priorLocation = $repository->getLastKnownLocationForCourier(2, 999);
+    $initialLocation = $repository->getLastKnownLocationForCourier(2, 20);
+    if (
+        $priorLocation === false ||
+        $priorLocation['location_source'] !== 'completed_delivery' ||
+        (int) $priorLocation['order_id'] !== 201 ||
+        $initialLocation === false ||
+        $initialLocation['location_source'] !== 'initial' ||
+        abs((float) $initialLocation['latitude'] - 40.0) > 0.000001
+    ) {
+        throw new RuntimeException('Route start locations did not exclude the current route or fall back to profile coordinates.');
+    }
+    $pdo->exec(
+        'INSERT INTO orders VALUES (202, 20, \'completed\', \'2026-03-01 10:00:00\', 95, -8.7)'
+    );
+    $priorLocation = $repository->getLastKnownLocationForCourier(2, 999);
+    if ($priorLocation === false || (int) $priorLocation['order_id'] !== 201) {
+        throw new RuntimeException('An invalid completed-delivery coordinate replaced the last valid route location.');
+    }
 });
 
 class MovioTestAuthRepository extends \Movio\DAL\AuthRepository
@@ -329,10 +349,29 @@ $test('Courier registration requires an explicit licence answer', static functio
     });
 });
 $validLicence = [
-    'number' => 'TEST-LICENCE-NUMBER',
+    'number' => 'TEST-LIC-123',
     'expiry_date' => (new DateTimeImmutable('today'))->modify('+90 days')->format('Y-m-d'),
     'categories' => ['AM', 'B'],
 ];
+$test('driving licence numbers accept international formats and trim outer spaces', static function () use (
+    $assertThrows,
+    $validLicence
+): void {
+    $licence = $validLicence;
+    $licence['number'] = '  Ñ-AB123  ';
+    $validated = \Movio\BLL\DrivingLicenceDataValidator::validate($licence);
+    if ($validated['number'] !== 'Ñ-AB123') {
+        throw new RuntimeException('The driving licence number was not trimmed before saving.');
+    }
+
+    foreach (['ABCD', '123', 'AB C1', 'AB/123', 'ABCDEFGHIJKLMNOPQRSTU'] as $number) {
+        $licence['number'] = $number;
+        $assertThrows(
+            InvalidArgumentException::class,
+            static fn() => \Movio\BLL\DrivingLicenceDataValidator::validate($licence)
+        );
+    }
+});
 $test('driving licence rejects a category outside the allowed set', static function () use (
     $assertThrows,
     $authService,
@@ -991,7 +1030,7 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
         }
 
         $changed = $courierDrivingLicenceService->saveOwnLicence($courierId, [
-            'licence_number' => 'PROFILE-LICENCE-001-UPDATED',
+            'licence_number' => 'P-001-UPDATED',
             'categories' => ['B'],
             'expiry_date' => (new DateTimeImmutable('+2 years'))->format('Y-m-d'),
         ]);
@@ -1022,7 +1061,7 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
         $staffLicenceService->decide($courierId, 'rejected');
 
         $updated = $courierDrivingLicenceService->saveOwnLicence($courierId, [
-            'licence_number' => 'PROFILE-LICENCE-002-CORRECTED',
+            'licence_number' => 'P-002-CORRECTED',
             'categories' => ['B', 'C'],
             'expiry_date' => (new DateTimeImmutable('+2 years'))->format('Y-m-d'),
         ]);
@@ -1109,7 +1148,7 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
             $courierId
         ): void {
             $courierDrivingLicenceService->saveOwnLicence($courierId, [
-                'licence_number' => 'PROFILE-LICENCE-004-CHANGED',
+                'licence_number' => 'P-004-CHANGED',
                 'categories' => ['B'],
                 'expiry_date' => '2099-12-31',
             ]);
@@ -1119,7 +1158,7 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
             $courierId
         ): void {
             $courierDrivingLicenceService->saveOwnLicence($courierId, [
-                'licence_number' => 'PROFILE-LICENCE-004-CHANGED',
+                'licence_number' => 'P-004-CHANGED',
                 'categories' => ['B'],
                 'expiry_date' => '2099-12-31',
                 'approval_status' => 'approved',
@@ -1159,7 +1198,7 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
                 $courierId
             ): void {
                 $courierDrivingLicenceService->saveOwnLicence($courierId, [
-                    'licence_number' => 'PROFILE-LICENCE-005-UPDATED',
+                    'licence_number' => 'P-005-UPDATED',
                     'categories' => ['CE'],
                     'expiry_date' => '2099-12-31',
                 ]);
@@ -2523,6 +2562,39 @@ $test('every order pickup precedes its delivery', static function () use ($order
         }
         if ($pickup === null || $delivery === null || $pickup >= $delivery) {
             throw new RuntimeException('An order delivery was sequenced before its pickup.');
+        }
+    }
+});
+$test('first pickup uses the Courier start location and falls back without coordinates', static function (): void {
+    $orders = [
+        ['order_id' => 10, 'origin_lat' => 41.15, 'origin_long' => -8.61, 'dest_lat' => 41.16, 'dest_long' => -8.60],
+        ['order_id' => 12, 'origin_lat' => 40.42, 'origin_long' => -3.70, 'dest_lat' => 40.43, 'dest_long' => -3.69],
+    ];
+    $fromMadrid = \Movio\BLL\CourierRouteMapService::buildStopSequence(
+        $orders,
+        ['latitude' => 40.4168, 'longitude' => -3.7038]
+    );
+    $fallback = \Movio\BLL\CourierRouteMapService::buildStopSequence($orders);
+    if (
+        $fromMadrid[0]['order_id'] !== 12 ||
+        $fromMadrid[0]['type'] !== 'pickup' ||
+        $fallback[0]['order_id'] !== 10
+    ) {
+        throw new RuntimeException('The first pickup did not use courier proximity or preserve the fallback order.');
+    }
+    foreach ($orders as $order) {
+        $pickupIndex = null;
+        $deliveryIndex = null;
+        foreach ($fromMadrid as $index => $stop) {
+            if ($stop['order_id'] === $order['order_id'] && $stop['type'] === 'pickup') {
+                $pickupIndex = $index;
+            }
+            if ($stop['order_id'] === $order['order_id'] && $stop['type'] === 'delivery') {
+                $deliveryIndex = $index;
+            }
+        }
+        if ($pickupIndex === null || $deliveryIndex === null || $pickupIndex >= $deliveryIndex) {
+            throw new RuntimeException('The location-based sequence placed a delivery before its pickup.');
         }
     }
 });
