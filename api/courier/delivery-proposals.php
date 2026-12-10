@@ -19,10 +19,25 @@ try {
 
     if ($method === 'GET') {
         $proposals = $workflow->getPendingProposalsForCourier($courierId);
-        movioRespond(200, ['proposals' => $proposals]);
+        $availableOrders = $workflow->getGenerallyAvailableOrdersForCourier($courierId);
+        movioRespond(200, [
+            'proposals' => $proposals,
+            'available_orders' => $availableOrders,
+        ]);
     }
 
     $request = movioReadJsonRequest();
+    if (($request['action'] ?? null) === 'accept_available_order') {
+        $orderId = filter_var($request['order_id'] ?? null, FILTER_VALIDATE_INT);
+        if ($orderId === false || $orderId === null || $orderId < 1) {
+            movioRespond(422, ['error' => 'order_id must be a positive integer.']);
+        }
+        movioRespond(
+            200,
+            $workflow->acceptGenerallyAvailableOrder((int) $orderId, $courierId)
+        );
+    }
+
     $proposalId = filter_var($request['proposal_id'] ?? null, FILTER_VALIDATE_INT);
     $decision = $request['decision'] ?? null;
     if ($proposalId === false || $proposalId === null || $proposalId < 1) {

@@ -27,7 +27,12 @@ final class DeliveryProposalWorkflowService
         if ($orderId < 1) {
             throw new InvalidArgumentException('Order identifiers must be positive integers.');
         }
+        $state = $this->proposalService->getDispatchState($orderId);
         if (
+            $state === false ||
+            $state['status'] !== 'pending' ||
+            $state['route_id'] !== null ||
+            (int) $state['dispatch_available_to_all'] === 1 ||
             $this->proposalService->getPendingProposalForOrder($orderId) !== false ||
             $this->proposalService->hasAcceptedProposalForOrder($orderId)
         ) {
@@ -35,26 +40,51 @@ final class DeliveryProposalWorkflowService
         }
 
         $candidate = $this->proximityService->findClosestCourier($orderId);
-        if ($candidate === null) {
+        if ($candidate !== null) {
+            try {
+                $proposal = $this->proposalService->createProposal(
+                    $orderId,
+                    (int) $candidate['courier_id']
+                );
+            } catch (\DomainException $exception) {
+                $updatedState = $this->proposalService->getDispatchState($orderId);
+                if (
+                    $this->proposalService->getPendingProposalForOrder($orderId) !== false ||
+                    $this->proposalService->hasAcceptedProposalForOrder($orderId) ||
+                    $updatedState === false ||
+                    (int) $updatedState['assignment_generation'] !== (int) $state['assignment_generation'] ||
+                    (int) $updatedState['dispatch_cycle'] !== (int) $state['dispatch_cycle'] ||
+                    (int) $updatedState['dispatch_available_to_all'] === 1
+                ) {
+                    return null;
+                }
+                throw $exception;
+            }
+            $proposal['distance_km'] = $candidate['distance_km'];
+            return $proposal;
+        }
+
+        $eligibleCourier = $this->proximityService->findClosestCourier($orderId, true);
+        if ($eligibleCourier === null) {
             return null;
         }
 
-        try {
-            $proposal = $this->proposalService->createProposal(
-                $orderId,
-                (int) $candidate['courier_id']
-            );
-        } catch (\DomainException $exception) {
-            if (
-                $this->proposalService->getPendingProposalForOrder($orderId) !== false ||
-                $this->proposalService->hasAcceptedProposalForOrder($orderId)
-            ) {
+        $generation = (int) $state['assignment_generation'];
+        $cycle = (int) $state['dispatch_cycle'];
+        if ($cycle === 1) {
+            if ($state['dispatch_cycle_exhausted_at'] === null) {
+                $this->proposalService->markDispatchCycleExhausted($orderId, $generation, $cycle);
                 return null;
             }
-            throw $exception;
+            if (!$this->proposalService->startSecondDispatchCycle($orderId, $generation)) {
+                return null;
+            }
+            return $this->dispatchNextProposal($orderId);
         }
-        $proposal['distance_km'] = $candidate['distance_km'];
-        return $proposal;
+        if ($cycle === 2) {
+            $this->proposalService->markDispatchCycleExhausted($orderId, $generation, $cycle);
+        }
+        return null;
     }
 
     public function processAvailableOrders(): array
@@ -116,6 +146,36 @@ final class DeliveryProposalWorkflowService
         return $this->proposalService->getPendingProposalsForCourier($courierId);
     }
 
+    public function getGenerallyAvailableOrdersForCourier(int $courierId): array
+    {
+        if ($courierId < 1) {
+            throw new InvalidArgumentException('Courier identifiers must be positive integers.');
+        }
+        if (!$this->proposalService->isApprovedCourier($courierId)) {
+            return [];
+        }
+
+        $availableOrders = [];
+        foreach ($this->proposalService->getGenerallyAvailableOrders() as $order) {
+            if (
+                ($order['reassignment_excluded_courier_id'] ?? null) !== null &&
+                (int) $order['reassignment_excluded_courier_id'] === $courierId
+            ) {
+                continue;
+            }
+            if ($this->proximityService->canCourierAcceptOrder($courierId, $order)) {
+                unset($order['reassignment_excluded_courier_id'], $order['created_at']);
+                $availableOrders[] = $order;
+            }
+        }
+        return $availableOrders;
+    }
+
+    public function acceptGenerallyAvailableOrder(int $orderId, int $courierId): array
+    {
+        return $this->proposalService->acceptGenerallyAvailableOrder($orderId, $courierId);
+    }
+
     public function respondToProposal(int $proposalId, int $courierId, string $decision): array
     {
         $proposal = $this->proposalService->respondToProposal(
@@ -131,11 +191,14 @@ final class DeliveryProposalWorkflowService
         if ($proposal['status'] === 'rejected') {
             $nextProposal = $this->dispatchNextProposal((int) $proposal['order_id']);
         }
+        $dispatchState = $this->proposalService->getDispatchState((int) $proposal['order_id']);
 
         return [
             'proposal' => $proposal,
             'next_proposal' => $nextProposal,
             'unassigned' => $proposal['status'] === 'rejected' && $nextProposal === null,
+            'available_to_all' => $dispatchState !== false &&
+                (int) $dispatchState['dispatch_available_to_all'] === 1,
         ];
     }
 }

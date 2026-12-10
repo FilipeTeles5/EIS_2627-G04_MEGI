@@ -25,7 +25,7 @@ final class CourierProximityService
         $this->vehicleService = $vehicleService;
     }
 
-    public function findClosestCourier(int $orderId): ?array
+    public function findClosestCourier(int $orderId, bool $includeCurrentCycleHistory = false): ?array
     {
         if ($orderId < 1) {
             throw new InvalidArgumentException('Order identifiers must be positive integers.');
@@ -56,7 +56,7 @@ final class CourierProximityService
             $courierId = (int) $location['courier_id'];
             if (
                 $courierId === $excludedCourierId ||
-                self::hasProposalHistory($proposalStates, $courierId)
+                (!$includeCurrentCycleHistory && self::hasProposalHistory($proposalStates, $courierId))
             ) {
                 continue;
             }
@@ -114,6 +114,14 @@ final class CourierProximityService
             'vehicle_id' => $bestCandidate['vehicle_id'],
             'route_id' => $bestCandidate['route_id'],
         ];
+    }
+
+    public function canCourierAcceptOrder(int $courierId, array $orderLoad): bool
+    {
+        if ($courierId < 1) {
+            throw new InvalidArgumentException('Courier identifiers must be positive integers.');
+        }
+        return $this->getVehicleThatCanAcceptOrder($courierId, $orderLoad) !== null;
     }
 
     private function getVehicleThatCanAcceptOrder(int $courierId, array $orderLoad): ?array

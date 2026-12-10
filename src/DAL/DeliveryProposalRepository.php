@@ -18,10 +18,24 @@ final class DeliveryProposalRepository
     {
         $statement = $this->pdo->prepare(
             'SELECT order_id, status, route_id, assignment_generation,
-                    reassignment_excluded_courier_id
+                    reassignment_excluded_courier_id, dispatch_cycle,
+                    dispatch_cycle_exhausted_at, dispatch_available_to_all
              FROM orders
              WHERE order_id = :order_id
              FOR UPDATE'
+        );
+        $statement->execute(['order_id' => $orderId]);
+        return $statement->fetch();
+    }
+
+    public function getDispatchState(int $orderId): array|false
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT order_id, status, route_id, assignment_generation,
+                    reassignment_excluded_courier_id, dispatch_cycle,
+                    dispatch_cycle_exhausted_at, dispatch_available_to_all
+             FROM orders
+             WHERE order_id = :order_id'
         );
         $statement->execute(['order_id' => $orderId]);
         return $statement->fetch();
@@ -96,6 +110,23 @@ final class DeliveryProposalRepository
         return $statement->fetchColumn() !== false;
     }
 
+    public function isApprovedCourier(int $courierId): bool
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT user_id
+             FROM users
+             WHERE user_id = :courier_id
+               AND role = :role
+               AND approved_status = :approved_status'
+        );
+        $statement->execute([
+            'courier_id' => $courierId,
+            'role' => 'courier',
+            'approved_status' => 'approved',
+        ]);
+        return $statement->fetchColumn() !== false;
+    }
+
     public function expireDueProposals(?int $orderId = null): int
     {
         $sql = "UPDATE delivery_proposals
@@ -155,7 +186,8 @@ final class DeliveryProposalRepository
     public function findProposal(int $proposalId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT proposal_id, order_id, courier_id, assignment_generation, created_at, expires_at, status
+            'SELECT proposal_id, order_id, courier_id, assignment_generation,
+                    dispatch_cycle, created_at, expires_at, status
              FROM delivery_proposals
              WHERE proposal_id = :proposal_id'
         );
@@ -166,7 +198,8 @@ final class DeliveryProposalRepository
     public function getProposalForUpdate(int $proposalId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT proposal_id, order_id, courier_id, assignment_generation, created_at, expires_at, status
+            'SELECT proposal_id, order_id, courier_id, assignment_generation,
+                    dispatch_cycle, created_at, expires_at, status
              FROM delivery_proposals
              WHERE proposal_id = :proposal_id
              FOR UPDATE'
@@ -262,6 +295,7 @@ final class DeliveryProposalRepository
              INNER JOIN orders AS current_order ON current_order.order_id = proposal.order_id
              WHERE proposal.order_id = :order_id
                AND proposal.assignment_generation = current_order.assignment_generation
+               AND proposal.dispatch_cycle = current_order.dispatch_cycle
                AND proposal.courier_id = :courier_id
              LIMIT 1
              FOR UPDATE'
@@ -276,8 +310,10 @@ final class DeliveryProposalRepository
     public function createPendingProposal(int $orderId, int $courierId): int
     {
         $statement = $this->pdo->prepare(
-            'INSERT INTO delivery_proposals (order_id, courier_id, assignment_generation, status)
-             SELECT order_row.order_id, :courier_id, order_row.assignment_generation, :status
+            'INSERT INTO delivery_proposals
+                (order_id, courier_id, assignment_generation, dispatch_cycle, status)
+             SELECT order_row.order_id, :courier_id, order_row.assignment_generation,
+                    order_row.dispatch_cycle, :status
              FROM orders AS order_row
              WHERE order_row.order_id = :order_id'
         );
@@ -287,6 +323,87 @@ final class DeliveryProposalRepository
             'status' => 'pending',
         ]);
         return (int) $this->pdo->lastInsertId();
+    }
+
+    public function clearDispatchCycleCooldown(int $orderId, int $generation, int $cycle): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE orders
+             SET dispatch_cycle_exhausted_at = NULL
+             WHERE order_id = :order_id
+               AND assignment_generation = :generation
+               AND dispatch_cycle = :cycle'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'generation' => $generation,
+            'cycle' => $cycle,
+        ]);
+    }
+
+    public function markDispatchCycleExhausted(int $orderId, int $generation, int $cycle): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE orders
+             SET dispatch_cycle_exhausted_at = COALESCE(
+                 dispatch_cycle_exhausted_at,
+                 CURRENT_TIMESTAMP
+             )
+             WHERE order_id = :order_id
+               AND assignment_generation = :generation
+               AND dispatch_cycle = :cycle
+               AND dispatch_available_to_all = 0'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'generation' => $generation,
+            'cycle' => $cycle,
+        ]);
+    }
+
+    public function startSecondDispatchCycle(int $orderId, int $generation): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE orders
+             SET dispatch_cycle = 2,
+                 dispatch_cycle_exhausted_at = NULL
+             WHERE order_id = :order_id
+               AND assignment_generation = :generation
+               AND dispatch_cycle = 1
+               AND dispatch_available_to_all = 0
+               AND dispatch_cycle_exhausted_at <= DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 30 SECOND)'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'generation' => $generation,
+        ]);
+        return $statement->rowCount() === 1;
+    }
+
+    public function makeDispatchGenerallyAvailable(int $orderId, int $generation): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE orders
+             SET dispatch_available_to_all = 1,
+                 dispatch_cycle_exhausted_at = NULL
+             WHERE order_id = :order_id
+               AND assignment_generation = :generation
+               AND dispatch_cycle = 2
+               AND dispatch_available_to_all = 0
+               AND NOT EXISTS (
+                   SELECT 1
+                   FROM delivery_proposals AS proposal
+                   WHERE proposal.order_id = orders.order_id
+                     AND proposal.assignment_generation = orders.assignment_generation
+                     AND proposal.status = :pending_status
+               )'
+        );
+        $statement->execute([
+            'order_id' => $orderId,
+            'generation' => $generation,
+            'pending_status' => 'pending',
+        ]);
+        return $statement->rowCount() === 1;
     }
 
     public function updatePendingProposalStatus(int $proposalId, string $status): bool
@@ -310,7 +427,7 @@ final class DeliveryProposalRepository
     {
         $statement = $this->pdo->prepare(
             'SELECT proposal.proposal_id, proposal.order_id, proposal.courier_id,
-                    proposal.assignment_generation,
+                    proposal.assignment_generation, proposal.dispatch_cycle,
                     courier.name AS courier_name, proposal.created_at,
                     proposal.expires_at, proposal.status
              FROM delivery_proposals AS proposal
@@ -330,6 +447,7 @@ final class DeliveryProposalRepository
              INNER JOIN orders AS current_order ON current_order.order_id = proposal.order_id
              WHERE proposal.order_id = :order_id
                AND proposal.assignment_generation = current_order.assignment_generation
+               AND proposal.dispatch_cycle = current_order.dispatch_cycle
              ORDER BY proposal.courier_id'
         );
         $statement->execute(['order_id' => $orderId]);
@@ -352,6 +470,28 @@ final class DeliveryProposalRepository
         );
     }
 
+    public function getGenerallyAvailableOrders(): array
+    {
+        $statement = $this->pdo->query(
+            'SELECT order_row.order_id, order_row.reassignment_excluded_courier_id,
+                    order_row.origin_lat, order_row.origin_long,
+                    order_row.dest_lat, order_row.dest_long, order_row.total_price,
+                    order_row.created_at,
+                    COALESCE(order_row.actual_weight_kg, SUM(product.weight_kg), 0) AS weight_kg,
+                    COALESCE(SUM(product.volume_m3), 0) AS volume_m3,
+                    GROUP_CONCAT(NULLIF(product.description, \'\')
+                                 ORDER BY product.product_id SEPARATOR \', \') AS product_descriptions
+             FROM courier_general_available_orders AS order_row
+             LEFT JOIN products AS product ON product.order_id = order_row.order_id
+             GROUP BY order_row.order_id, order_row.reassignment_excluded_courier_id,
+                      order_row.origin_lat, order_row.origin_long, order_row.dest_lat,
+                      order_row.dest_long, order_row.total_price, order_row.created_at,
+                      order_row.actual_weight_kg
+             ORDER BY order_row.created_at, order_row.order_id'
+        );
+        return $statement->fetchAll();
+    }
+
     public function getPendingProposalsForCourier(int $courierId): array
     {
         $statement = $this->pdo->prepare(
@@ -372,6 +512,7 @@ final class DeliveryProposalRepository
                AND proposal.status = :status
                AND proposal.expires_at > CURRENT_TIMESTAMP
                AND proposal.assignment_generation = order_row.assignment_generation
+               AND proposal.dispatch_cycle = order_row.dispatch_cycle
              GROUP BY proposal.proposal_id, proposal.order_id, proposal.created_at,
                       proposal.expires_at, proposal.status, order_row.origin_lat,
                       order_row.origin_long, order_row.dest_lat, order_row.dest_long,

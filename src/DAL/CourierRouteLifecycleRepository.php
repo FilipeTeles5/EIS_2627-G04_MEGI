@@ -237,7 +237,10 @@ final class CourierRouteLifecycleRepository
              SET route_id = NULL,
                  status = :pending_status,
                  assignment_generation = assignment_generation + 1,
-                 reassignment_excluded_courier_id = :courier_id
+                 reassignment_excluded_courier_id = :courier_id,
+                 dispatch_cycle = 1,
+                 dispatch_cycle_exhausted_at = NULL,
+                 dispatch_available_to_all = 0
              WHERE order_id = :order_id
                AND route_id = :route_id
                AND reassignment_required = 1

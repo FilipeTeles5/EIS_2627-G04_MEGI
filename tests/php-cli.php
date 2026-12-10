@@ -2282,23 +2282,31 @@ $test('completed and returned orders are excluded from remaining vehicle load', 
     $routes = $proximityRepository->getOpenRoutes(42);
     $assertLoad($routes[0], 19.0, 0.4);
 });
-$test('proposal history from earlier assignment generations does not block redispatch', static function (): void {
+$test('proposal cycles remain independent from assignment generations', static function (): void {
     $pdo = new PDO('sqlite::memory:');
     $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $pdo->exec(
-        'CREATE TABLE orders (order_id INTEGER PRIMARY KEY, assignment_generation INTEGER NOT NULL);
+        'CREATE TABLE orders (
+             order_id INTEGER PRIMARY KEY,
+             assignment_generation INTEGER NOT NULL,
+             dispatch_cycle INTEGER NOT NULL,
+             dispatch_cycle_exhausted_at TEXT NULL,
+             dispatch_available_to_all INTEGER NOT NULL DEFAULT 0
+         );
          CREATE TABLE delivery_proposals (
              proposal_id INTEGER PRIMARY KEY AUTOINCREMENT,
              order_id INTEGER NOT NULL,
              courier_id INTEGER NOT NULL,
              assignment_generation INTEGER NOT NULL,
+             dispatch_cycle INTEGER NOT NULL,
              created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
              expires_at TEXT NOT NULL DEFAULT "2099-01-01 00:00:00",
              status TEXT NOT NULL
          );
-         INSERT INTO orders VALUES (12, 2);
-         INSERT INTO delivery_proposals (order_id, courier_id, assignment_generation, status)
-         VALUES (12, 7, 1, "accepted")'
+         INSERT INTO orders VALUES (12, 2, 2, NULL, 0);
+         INSERT INTO delivery_proposals
+             (order_id, courier_id, assignment_generation, dispatch_cycle, status)
+         VALUES (12, 7, 1, 1, "accepted"), (12, 8, 2, 1, "rejected")'
     );
     $repository = new \Movio\DAL\DeliveryProposalRepository($pdo);
     if (
@@ -2309,12 +2317,18 @@ $test('proposal history from earlier assignment generations does not block redis
     }
 
     $proposalId = $repository->createPendingProposal(12, 7);
-    $generation = $pdo->query(
-        'SELECT assignment_generation FROM delivery_proposals WHERE proposal_id = ' . $proposalId
-    )->fetchColumn();
+    $currentDispatch = $pdo->query(
+        'SELECT assignment_generation, dispatch_cycle
+         FROM delivery_proposals
+         WHERE proposal_id = ' . $proposalId
+    )->fetch();
     $states = $repository->getCourierIdsAlreadyProposed(12);
-    if ((int) $generation !== 2 || $states !== [7]) {
-        throw new RuntimeException('A Courier could not receive a new proposal in the current generation.');
+    if (
+        (int) $currentDispatch['assignment_generation'] !== 2 ||
+        (int) $currentDispatch['dispatch_cycle'] !== 2 ||
+        $states !== [7]
+    ) {
+        throw new RuntimeException('Proposal history was not scoped to the current assignment generation and cycle.');
     }
 });
 $test('reassignment release clears route ownership, preserves measurement and closes empty routes', static function (): void {
@@ -2329,6 +2343,9 @@ $test('reassignment release clears route ownership, preserves measurement and cl
              reassignment_required INTEGER NOT NULL,
              assignment_generation INTEGER NOT NULL,
              reassignment_excluded_courier_id INTEGER NULL,
+             dispatch_cycle INTEGER NOT NULL,
+             dispatch_cycle_exhausted_at TEXT NULL,
+             dispatch_available_to_all INTEGER NOT NULL,
              actual_weight_kg REAL NULL,
              weighed_at TEXT NULL
          );
@@ -2344,9 +2361,9 @@ $test('reassignment release clears route ownership, preserves measurement and cl
          );
          INSERT INTO routes VALUES (3, "active"), (4, "active");
          INSERT INTO orders VALUES
-             (20, 3, "rto_hold", 1, 1, NULL, 80.5, "2026-12-01 10:00:00"),
-             (21, 3, "in_progress", 0, 1, NULL, 5.0, "2026-12-01 10:05:00"),
-             (22, 4, "initiated", 1, 1, NULL, 55.0, "2026-12-01 10:10:00");
+             (20, 3, "rto_hold", 1, 1, NULL, 2, "2026-12-01 10:00:00", 1, 80.5, "2026-12-01 10:00:00"),
+             (21, 3, "in_progress", 0, 1, NULL, 1, NULL, 0, 5.0, "2026-12-01 10:05:00"),
+             (22, 4, "initiated", 1, 1, NULL, 1, NULL, 0, 55.0, "2026-12-01 10:10:00");
          INSERT INTO delivery_proposals (order_id, status) VALUES (20, "pending")'
     );
     $repository = new \Movio\DAL\CourierRouteLifecycleRepository($pdo);
@@ -2376,6 +2393,9 @@ $test('reassignment release clears route ownership, preserves measurement and cl
         (int) $released['assignment_generation'] !== 2 ||
         (int) $released['reassignment_required'] !== 1 ||
         (int) $released['reassignment_excluded_courier_id'] !== 9 ||
+        (int) $released['dispatch_cycle'] !== 1 ||
+        $released['dispatch_cycle_exhausted_at'] !== null ||
+        (int) $released['dispatch_available_to_all'] !== 0 ||
         (float) $released['actual_weight_kg'] !== 80.5 ||
         $released['weighed_at'] !== '2026-12-01 10:00:00' ||
         $proposalStatus !== 'expired' ||
@@ -2410,6 +2430,8 @@ $test('Courier release requires pickup confirmation and a settled extra payment'
              order_id INTEGER PRIMARY KEY, route_id INTEGER NULL, status TEXT, completed_at TEXT,
              reassignment_required INTEGER, assignment_generation INTEGER,
              reassignment_excluded_courier_id INTEGER NULL,
+             dispatch_cycle INTEGER, dispatch_cycle_exhausted_at TEXT NULL,
+             dispatch_available_to_all INTEGER,
              origin_lat REAL, origin_long REAL, dest_lat REAL, dest_long REAL,
              actual_weight_kg REAL, weighed_at TEXT
          );
@@ -2428,8 +2450,8 @@ $test('Courier release requires pickup confirmation and a settled extra payment'
          INSERT INTO vehicles VALUES (5, 1, "approved", NULL, NULL, NULL, NULL);
          INSERT INTO routes VALUES (3, 9, 5, "active"), (4, 9, 5, "active");
          INSERT INTO orders VALUES
-             (20, 3, "rto_hold", NULL, 1, 1, NULL, 41.1, -8.6, 41.2, -8.7, 80.5, "2026-12-01 10:00:00"),
-             (22, 4, "initiated", NULL, 1, 1, NULL, 41.1, -8.6, 41.2, -8.7, 55.0, "2026-12-01 10:10:00");
+             (20, 3, "rto_hold", NULL, 1, 1, NULL, 1, NULL, 0, 41.1, -8.6, 41.2, -8.7, 80.5, "2026-12-01 10:00:00"),
+             (22, 4, "initiated", NULL, 1, 1, NULL, 1, NULL, 0, 41.1, -8.6, 41.2, -8.7, 55.0, "2026-12-01 10:10:00");
          INSERT INTO rto_incidents VALUES (6, 20, "awaiting_payment");
          INSERT INTO payments VALUES
              (1, 20, NULL, "confirmed"),

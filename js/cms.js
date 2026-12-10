@@ -3679,6 +3679,48 @@ function cmsUpdateCourierProposalCountdowns() {
     }
 }
 
+function cmsRenderCourierGeneralAvailableOrders(orders) {
+    const list = document.getElementById('courierGeneralAvailableOrders');
+    const notice = document.getElementById('courierGeneralAvailableOrdersNotice');
+    if (!list || !notice) return;
+
+    list.replaceChildren();
+    if (orders.length === 0) {
+        notice.textContent = 'There are no generally available orders for your Courier account.';
+        return;
+    }
+
+    notice.textContent = 'These orders have no response timer. The first eligible Courier to accept is assigned.';
+    orders.forEach(order => {
+        const card = document.createElement('div');
+        card.className = 'cms-order-card mb-3';
+        const heading = document.createElement('strong');
+        heading.textContent = 'Order #' + Number(order.order_id);
+        const details = document.createElement('small');
+        details.className = 'd-block mt-2';
+        details.textContent = 'Pickup: ' + Number(order.origin_lat).toFixed(5) + ', ' +
+            Number(order.origin_long).toFixed(5) + ' · Delivery: ' +
+            Number(order.dest_lat).toFixed(5) + ', ' +
+            Number(order.dest_long).toFixed(5) + ' · ' +
+            Number(order.weight_kg).toFixed(3) + ' kg · ' +
+            Number(order.volume_m3).toFixed(3) + ' m³ · ' +
+            cmsFormatCurrency(order.total_price, 'EUR');
+        const products = document.createElement('small');
+        products.className = 'd-block';
+        products.textContent = 'Products: ' + (order.product_descriptions || 'Not provided');
+        const actions = document.createElement('div');
+        actions.className = 'd-flex mt-3';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn btn-primary';
+        button.dataset.acceptGeneralOrder = String(order.order_id);
+        button.textContent = 'Accept';
+        actions.appendChild(button);
+        card.append(heading, details, products, actions);
+        list.appendChild(card);
+    });
+}
+
 async function cmsRefreshCourierProposals() {
     const list = document.getElementById('courierDeliveryProposals');
     const notice = document.getElementById('courierDeliveryProposalsNotice');
@@ -3695,11 +3737,27 @@ async function cmsRefreshCourierProposals() {
             typeof proposal.expires_at !== 'string' ||
             !Number.isSafeInteger(Number(proposal.expires_at_epoch)) ||
             Number(proposal.expires_at_epoch) < 1
+        ) || !Array.isArray(result.available_orders) || result.available_orders.some(order =>
+            !order ||
+            !Number.isSafeInteger(Number(order.order_id)) ||
+            Number(order.order_id) < 1 ||
+            ![
+                order.origin_lat,
+                order.origin_long,
+                order.dest_lat,
+                order.dest_long,
+                order.weight_kg,
+                order.volume_m3,
+                order.total_price
+            ].every(value => Number.isFinite(Number(value))) ||
+            (order.product_descriptions !== null &&
+                typeof order.product_descriptions !== 'string')
         )) {
-            throw new Error('The server returned an invalid delivery-proposal list.');
+            throw new Error('The server returned invalid dispatch availability data.');
         }
         if (requestId !== cmsCourierProposalRequestId) return;
 
+        cmsRenderCourierGeneralAvailableOrders(result.available_orders);
         const currentProposalExpiries = Object.fromEntries(result.proposals.map(proposal => [
             String(proposal.proposal_id),
             Number(proposal.expires_at_epoch)
@@ -3768,6 +3826,10 @@ async function cmsRefreshCourierProposals() {
         console.error('Could not load delivery proposals.', error);
         notice.textContent = error.message || 'Could not load delivery proposals.';
         list.replaceChildren();
+        const availableNotice = document.getElementById('courierGeneralAvailableOrdersNotice');
+        const availableList = document.getElementById('courierGeneralAvailableOrders');
+        if (availableNotice) availableNotice.textContent = 'Could not load generally available orders.';
+        if (availableList) availableList.replaceChildren();
     }
 }
 
@@ -3817,7 +3879,9 @@ function cmsInitCourierAvailableOrders() {
             } else {
                 cmsToast(result.next_proposal
                     ? 'Proposal rejected. The next eligible Courier has been offered the order.'
-                    : 'Proposal rejected. The order remains available for another dispatch attempt.');
+                    : (result.available_to_all
+                        ? 'Proposal rejected. The order is now in Available orders for eligible Couriers.'
+                        : 'Proposal rejected. The order remains available for another dispatch attempt.'));
                 refreshProposals = true;
             }
         } catch (error) {
@@ -3833,6 +3897,38 @@ function cmsInitCourierAvailableOrders() {
             cmsCourierProposalActionPending = false;
         }
         if (refreshProposals) await cmsRefreshCourierProposals();
+    });
+    document.getElementById('courierGeneralAvailableOrders')?.addEventListener('click', async event => {
+        const button = event.target.closest('[data-accept-general-order]');
+        if (!button || cmsCourierProposalActionPending) return;
+        button.disabled = true;
+        cmsCourierProposalActionPending = true;
+        ++cmsCourierProposalRequestId;
+        let refreshOrders = false;
+        try {
+            const result = await cmsAuthRequest('api/courier/delivery-proposals.php', 'POST', {
+                action: 'accept_available_order',
+                order_id: Number(button.dataset.acceptGeneralOrder)
+            });
+            if (
+                Number(result.order_id) !== Number(button.dataset.acceptGeneralOrder) ||
+                !result.assignment ||
+                !Number.isSafeInteger(Number(result.assignment.route_id))
+            ) {
+                throw new Error('The server returned an invalid order assignment.');
+            }
+            cmsToast('Order accepted and assigned to route #' + result.assignment.route_id + '.');
+            await cmsRefreshCourierAvailableOrders();
+            refreshOrders = true;
+        } catch (error) {
+            console.error('Could not accept the generally available order.', error);
+            cmsToast(error.message || 'Could not accept the order.');
+            refreshOrders = error.status === 409 || error.status === 404;
+            if (!refreshOrders) button.disabled = false;
+        } finally {
+            cmsCourierProposalActionPending = false;
+        }
+        if (refreshOrders) await cmsRefreshCourierProposals();
     });
     list.addEventListener('change', event => {
         if (event.target.matches('[data-select-paid-courier-order]')) {

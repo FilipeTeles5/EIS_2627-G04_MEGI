@@ -152,12 +152,16 @@ CREATE TABLE IF NOT EXISTS orders (
     reassignment_required TINYINT(1) NOT NULL DEFAULT 0,
     assignment_generation INT UNSIGNED NOT NULL DEFAULT 1,
     reassignment_excluded_courier_id INT UNSIGNED NULL,
+    dispatch_cycle TINYINT UNSIGNED NOT NULL DEFAULT 1,
+    dispatch_cycle_exhausted_at DATETIME NULL,
+    dispatch_available_to_all TINYINT(1) NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at DATETIME NULL,
     PRIMARY KEY (order_id),
     KEY idx_orders_client_created (client_id, created_at),
     KEY idx_orders_route_status (route_id, status),
     KEY idx_orders_status_created (status, created_at),
+    KEY idx_orders_dispatch_state (dispatch_available_to_all, status, route_id, order_id),
     CONSTRAINT fk_orders_client
         FOREIGN KEY (client_id) REFERENCES users (user_id)
         ON UPDATE CASCADE ON DELETE RESTRICT,
@@ -327,6 +331,7 @@ CREATE TABLE IF NOT EXISTS delivery_proposals (
     order_id BIGINT UNSIGNED NOT NULL,
     courier_id INT UNSIGNED NOT NULL,
     assignment_generation INT UNSIGNED NOT NULL DEFAULT 1,
+    dispatch_cycle TINYINT UNSIGNED NOT NULL DEFAULT 1,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at DATETIME
         GENERATED ALWAYS AS (DATE_ADD(created_at, INTERVAL 60 SECOND)) STORED,
@@ -339,6 +344,7 @@ CREATE TABLE IF NOT EXISTS delivery_proposals (
     UNIQUE KEY uq_delivery_proposals_one_pending (order_id, pending_marker),
     KEY idx_delivery_proposals_order_courier_created (order_id, courier_id, created_at),
     KEY idx_delivery_proposals_generation_status (order_id, assignment_generation, status),
+    KEY idx_delivery_proposals_cycle_status (order_id, assignment_generation, dispatch_cycle, status),
     KEY idx_delivery_proposals_courier_status_expiry (courier_id, status, expires_at),
     CONSTRAINT fk_delivery_proposals_order
         FOREIGN KEY (order_id) REFERENCES orders (order_id)
@@ -355,6 +361,7 @@ SELECT o.*
 FROM orders AS o
 WHERE o.route_id IS NULL
   AND o.status = 'pending'
+  AND o.dispatch_available_to_all = 0
   AND EXISTS (
       SELECT 1
       FROM payments AS p
@@ -366,4 +373,37 @@ WHERE o.route_id IS NULL
       FROM payments AS pending_payment
       WHERE pending_payment.order_id = o.order_id
         AND pending_payment.status = 'pending'
+  )
+  AND NOT EXISTS (
+      SELECT 1
+      FROM delivery_proposals AS proposal
+      WHERE proposal.order_id = o.order_id
+        AND proposal.assignment_generation = o.assignment_generation
+        AND proposal.status = 'pending'
+  );
+
+CREATE OR REPLACE VIEW courier_general_available_orders AS
+SELECT o.*
+FROM orders AS o
+WHERE o.route_id IS NULL
+  AND o.status = 'pending'
+  AND o.dispatch_available_to_all = 1
+  AND EXISTS (
+      SELECT 1
+      FROM payments AS p
+      WHERE p.order_id = o.order_id
+        AND p.status = 'confirmed'
+  )
+  AND NOT EXISTS (
+      SELECT 1
+      FROM payments AS pending_payment
+      WHERE pending_payment.order_id = o.order_id
+        AND pending_payment.status = 'pending'
+  )
+  AND NOT EXISTS (
+      SELECT 1
+      FROM delivery_proposals AS proposal
+      WHERE proposal.order_id = o.order_id
+        AND proposal.assignment_generation = o.assignment_generation
+        AND proposal.status = 'pending'
   );

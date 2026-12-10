@@ -21,21 +21,12 @@ try {
 
     $workflow = DeliveryProposalWorkflowFactory::create($pdo);
     $runOnce = in_array('--once', $argv, true);
-    $lastRetryAt = 0;
 
     do {
         try {
-            $expired = $workflow->processExpiredProposals();
-            if ($expired['created_proposals'] !== [] || $expired['unassigned_order_ids'] !== []) {
-                fwrite(STDOUT, json_encode($expired, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . PHP_EOL);
-            }
-
-            if ($runOnce || time() - $lastRetryAt >= 30) {
-                $retry = $workflow->processAvailableOrders();
-                if ($retry['created_proposals'] !== [] || $retry['unassigned_order_ids'] !== []) {
-                    fwrite(STDOUT, json_encode($retry, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . PHP_EOL);
-                }
-                $lastRetryAt = time();
+            $result = $workflow->processAvailableOrders();
+            if ($result['created_proposals'] !== [] || $result['unassigned_order_ids'] !== []) {
+                fwrite(STDOUT, json_encode($result, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . PHP_EOL);
             }
         } catch (\Throwable $exception) {
             error_log('Delivery-proposal worker iteration failed: ' . $exception->getMessage());
@@ -45,7 +36,7 @@ try {
         }
 
         if (!$runOnce) {
-            sleep(1);
+            sleep(10);
         }
     } while (!$runOnce);
 

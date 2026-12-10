@@ -223,7 +223,10 @@ final class RoutePoolRepository
              SET route_id = :route_id,
                  status = :status,
                  reassignment_required = 0,
-                 reassignment_excluded_courier_id = NULL
+                 reassignment_excluded_courier_id = NULL,
+                 dispatch_cycle = 1,
+                 dispatch_cycle_exhausted_at = NULL,
+                 dispatch_available_to_all = 0
              WHERE order_id IN (' . implode(', ', $placeholders) . ')
                AND route_id IS NULL
                AND status = :pending_status'

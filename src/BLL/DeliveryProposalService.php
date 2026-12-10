@@ -42,6 +42,9 @@ final class DeliveryProposalService
             if ((int) ($order['reassignment_excluded_courier_id'] ?? 0) === $courierId) {
                 throw new DomainException('The Courier who released this order cannot receive its reassignment proposal.');
             }
+            if ((int) $order['dispatch_available_to_all'] === 1) {
+                throw new DomainException('This order is already available to all eligible Couriers.');
+            }
             if (!$this->repository->isOrderEligibleForProposal($orderId)) {
                 throw new DomainException('Only paid, pending and unassigned orders can receive a proposal.');
             }
@@ -68,6 +71,11 @@ final class DeliveryProposalService
             }
 
             $proposalId = $this->repository->createPendingProposal($orderId, $courierId);
+            $this->repository->clearDispatchCycleCooldown(
+                $orderId,
+                (int) $order['assignment_generation'],
+                (int) $order['dispatch_cycle']
+            );
             $proposal = $this->repository->findProposal($proposalId);
             if ($proposal === false) {
                 throw new DomainException('The delivery proposal could not be loaded after creation.');
@@ -101,15 +109,19 @@ final class DeliveryProposalService
             }
             if (
                 (int) $initialProposal['assignment_generation'] !==
-                    (int) $currentOrder['assignment_generation']
+                    (int) $currentOrder['assignment_generation'] ||
+                (int) $initialProposal['dispatch_cycle'] !== (int) $currentOrder['dispatch_cycle']
             ) {
-                throw new DomainException('This proposal belongs to an earlier order assignment.');
+                throw new DomainException('This proposal belongs to an earlier dispatch attempt.');
             }
             if ((int) ($currentOrder['reassignment_excluded_courier_id'] ?? 0) === $courierId) {
                 throw new DomainException('The Courier who released this order cannot accept its reassignment proposal.');
             }
             if (!$this->repository->lockApprovedCourier($courierId)) {
                 throw new DomainException('An approved Courier account is required to answer a proposal.');
+            }
+            if ((int) $currentOrder['dispatch_available_to_all'] === 1) {
+                throw new DomainException('This order is already available to all eligible Couriers.');
             }
 
             $proposal = $this->repository->getProposalForUpdate($proposalId);
@@ -212,6 +224,130 @@ final class DeliveryProposalService
     public function getAvailableOrderIds(): array
     {
         return $this->repository->getAvailableOrderIds();
+    }
+
+    public function getDispatchState(int $orderId): array|false
+    {
+        if ($orderId < 1) {
+            throw new InvalidArgumentException('Order identifiers must be positive integers.');
+        }
+        return $this->repository->getDispatchState($orderId);
+    }
+
+    public function markDispatchCycleExhausted(int $orderId, int $generation, int $cycle): bool
+    {
+        return $this->transactional(function () use ($orderId, $generation, $cycle): bool {
+            $order = $this->repository->getOrderForUpdate($orderId);
+            if (
+                $order === false ||
+                (int) $order['assignment_generation'] !== $generation ||
+                (int) $order['dispatch_cycle'] !== $cycle ||
+                (int) $order['dispatch_available_to_all'] === 1 ||
+                $order['status'] !== 'pending' ||
+                $order['route_id'] !== null
+            ) {
+                return false;
+            }
+
+            $this->repository->expireDueProposals($orderId);
+            if (
+                !$this->repository->isOrderEligibleForProposal($orderId) ||
+                $this->repository->getPendingProposalForOrderForUpdate($orderId) !== false ||
+                $this->repository->hasAcceptedProposalForOrderForUpdate($orderId)
+            ) {
+                return false;
+            }
+
+            if ($cycle === 1) {
+                $this->repository->markDispatchCycleExhausted($orderId, $generation, $cycle);
+                return true;
+            }
+            if ($cycle === 2) {
+                return $this->repository->makeDispatchGenerallyAvailable($orderId, $generation);
+            }
+            throw new DomainException('The dispatch cycle is invalid.');
+        });
+    }
+
+    public function startSecondDispatchCycle(int $orderId, int $generation): bool
+    {
+        return $this->transactional(function () use ($orderId, $generation): bool {
+            $order = $this->repository->getOrderForUpdate($orderId);
+            if (
+                $order === false ||
+                (int) $order['assignment_generation'] !== $generation ||
+                (int) $order['dispatch_cycle'] !== 1 ||
+                (int) $order['dispatch_available_to_all'] === 1 ||
+                $order['status'] !== 'pending' ||
+                $order['route_id'] !== null
+            ) {
+                return false;
+            }
+
+            $this->repository->expireDueProposals($orderId);
+            if (
+                !$this->repository->isOrderEligibleForProposal($orderId) ||
+                $this->repository->getPendingProposalForOrderForUpdate($orderId) !== false ||
+                $this->repository->hasAcceptedProposalForOrderForUpdate($orderId)
+            ) {
+                return false;
+            }
+
+            return $this->repository->startSecondDispatchCycle($orderId, $generation);
+        });
+    }
+
+    public function isApprovedCourier(int $courierId): bool
+    {
+        return $this->repository->isApprovedCourier($courierId);
+    }
+
+    public function getGenerallyAvailableOrders(): array
+    {
+        return $this->repository->getGenerallyAvailableOrders();
+    }
+
+    public function acceptGenerallyAvailableOrder(int $orderId, int $courierId): array
+    {
+        $this->validateIdentifiers($orderId, $courierId);
+
+        return $this->transactional(function () use ($orderId, $courierId): array {
+            $order = $this->repository->getOrderForUpdate($orderId);
+            if ($order === false) {
+                throw new OutOfBoundsException('The order does not exist.');
+            }
+            if (
+                (int) $order['dispatch_available_to_all'] !== 1 ||
+                $order['status'] !== 'pending' ||
+                $order['route_id'] !== null
+            ) {
+                throw new DomainException('This order is no longer generally available.');
+            }
+            if ((int) ($order['reassignment_excluded_courier_id'] ?? 0) === $courierId) {
+                throw new DomainException('The Courier who released this order cannot accept its reassignment.');
+            }
+
+            $this->repository->expireDueProposals($orderId);
+            if (
+                !$this->repository->isOrderEligibleForProposal($orderId) ||
+                $this->repository->getPendingProposalForOrderForUpdate($orderId) !== false ||
+                $this->repository->hasAcceptedProposalForOrderForUpdate($orderId)
+            ) {
+                throw new DomainException('This order is no longer eligible for general acceptance.');
+            }
+            $paymentStates = $this->repository->getPaymentStatesForUpdate($orderId);
+            if (!$paymentStates['confirmed'] || $paymentStates['pending']) {
+                throw new DomainException('The order must have a confirmed payment and no pending payment.');
+            }
+            if (!$this->repository->lockApprovedCourier($courierId)) {
+                throw new DomainException('An approved Courier account is required.');
+            }
+
+            return [
+                'order_id' => $orderId,
+                'assignment' => $this->assignAcceptedProposal($orderId, $courierId),
+            ];
+        });
     }
 
     public function getPendingProposalForOrder(int $orderId): array|false

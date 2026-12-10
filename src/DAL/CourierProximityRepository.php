@@ -17,7 +17,8 @@ final class CourierProximityRepository
     public function getAvailableOrder(int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT order_id, origin_lat, origin_long, reassignment_excluded_courier_id
+            'SELECT order_id, origin_lat, origin_long, reassignment_excluded_courier_id,
+                    dispatch_cycle
              FROM courier_available_orders
              WHERE order_id = :order_id'
         );
@@ -32,7 +33,8 @@ final class CourierProximityRepository
              FROM delivery_proposals AS proposal
              INNER JOIN orders AS current_order ON current_order.order_id = proposal.order_id
              WHERE proposal.order_id = :order_id
-               AND proposal.assignment_generation = current_order.assignment_generation'
+               AND proposal.assignment_generation = current_order.assignment_generation
+               AND proposal.dispatch_cycle = current_order.dispatch_cycle'
         );
         $statement->execute(['order_id' => $orderId]);
         return $statement->fetchAll();

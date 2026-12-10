@@ -377,6 +377,128 @@ try {
         echo "PASS: Accept assigns one Courier, updates the planning Route and prevents duplicate assignment.\n";
 
         $createOrder->execute(['client_id' => $clientId]);
+        $cycleOrderId = (int) $pdo->lastInsertId();
+        $insertPayment->execute(['order_id' => $cycleOrderId]);
+        $insertProduct->execute(['order_id' => $cycleOrderId, 'weight_kg' => 1.000]);
+        $cycleProposal = $workflow->dispatchNextProposal($cycleOrderId);
+        for ($cycleAttempt = 0; $cycleAttempt < count($courierIds); $cycleAttempt++) {
+            if ($cycleProposal === null) {
+                throw new RuntimeException('An eligible Courier was skipped during the first proposal cycle.');
+            }
+            $rejection = $workflow->respondToProposal(
+                (int) $cycleProposal['proposal_id'],
+                (int) $cycleProposal['courier_id'],
+                'rejected'
+            );
+            $cycleProposal = $rejection['next_proposal'];
+        }
+
+        $cycleState = $pdo->prepare(
+            'SELECT dispatch_cycle, dispatch_cycle_exhausted_at, dispatch_available_to_all
+             FROM orders WHERE order_id = :order_id'
+        );
+        $cycleState->execute(['order_id' => $cycleOrderId]);
+        $firstCycleState = $cycleState->fetch();
+        if (
+            (int) $firstCycleState['dispatch_cycle'] !== 1 ||
+            $firstCycleState['dispatch_cycle_exhausted_at'] === null ||
+            (int) $firstCycleState['dispatch_available_to_all'] !== 0
+        ) {
+            throw new RuntimeException('The first exhausted cycle did not persist its 30-second cooldown.');
+        }
+        $pdo->prepare(
+            'UPDATE orders
+             SET dispatch_cycle_exhausted_at = DATE_SUB(CURRENT_TIMESTAMP, INTERVAL 31 SECOND)
+             WHERE order_id = :order_id'
+        )->execute(['order_id' => $cycleOrderId]);
+
+        $cycleProposal = $workflow->dispatchNextProposal($cycleOrderId);
+        if (
+            $cycleProposal === null ||
+            (int) $cycleProposal['dispatch_cycle'] !== 2
+        ) {
+            throw new RuntimeException('The second dispatch cycle did not restart after its cooldown.');
+        }
+        for ($cycleAttempt = 0; $cycleAttempt < count($courierIds); $cycleAttempt++) {
+            if ($cycleProposal === null) {
+                throw new RuntimeException('A Courier already contacted in cycle one did not receive cycle two.');
+            }
+            $rejection = $workflow->respondToProposal(
+                (int) $cycleProposal['proposal_id'],
+                (int) $cycleProposal['courier_id'],
+                'rejected'
+            );
+            $cycleProposal = $rejection['next_proposal'];
+        }
+        $cycleState->execute(['order_id' => $cycleOrderId]);
+        $secondCycleState = $cycleState->fetch();
+        if (
+            (int) $secondCycleState['dispatch_cycle'] !== 2 ||
+            (int) $secondCycleState['dispatch_available_to_all'] !== 1
+        ) {
+            throw new RuntimeException('Two exhausted cycles did not open general availability.');
+        }
+        $exclusiveAvailability = $pdo->prepare(
+            'SELECT COUNT(*) FROM courier_available_orders WHERE order_id = :order_id'
+        );
+        $exclusiveAvailability->execute(['order_id' => $cycleOrderId]);
+        $generalAvailability = $pdo->prepare(
+            'SELECT COUNT(*) FROM courier_general_available_orders WHERE order_id = :order_id'
+        );
+        $generalAvailability->execute(['order_id' => $cycleOrderId]);
+        if (
+            (int) $exclusiveAvailability->fetchColumn() !== 0 ||
+            (int) $generalAvailability->fetchColumn() !== 1
+        ) {
+            throw new RuntimeException('Exclusive and general availability views overlap or omit the order.');
+        }
+        foreach ($courierIds as $eligibleCourierId) {
+            $visibleOrders = $workflow->getGenerallyAvailableOrdersForCourier($eligibleCourierId);
+            if (!in_array($cycleOrderId, array_map(
+                static fn(array $order): int => (int) $order['order_id'],
+                $visibleOrders
+            ), true)) {
+                throw new RuntimeException('A capacity-eligible Courier did not see the generally available order.');
+            }
+        }
+        $generalAcceptance = $workflow->acceptGenerallyAvailableOrder($cycleOrderId, $courierIds[0]);
+        if ((int) $generalAcceptance['assignment']['order_ids'][0] !== $cycleOrderId) {
+            throw new RuntimeException('General availability did not use Route Pool assignment.');
+        }
+        $generalAvailability->execute(['order_id' => $cycleOrderId]);
+        if ((int) $generalAvailability->fetchColumn() !== 0) {
+            throw new RuntimeException('An accepted order remained in the general availability view.');
+        }
+        $lateGeneralAcceptanceRejected = false;
+        try {
+            $workflow->acceptGenerallyAvailableOrder($cycleOrderId, $courierIds[1]);
+        } catch (DomainException) {
+            $lateGeneralAcceptanceRejected = true;
+        }
+        if (!$lateGeneralAcceptanceRejected) {
+            throw new RuntimeException('A second Courier accepted an order already assigned from general availability.');
+        }
+        $cycleHistory = $pdo->prepare(
+            'SELECT dispatch_cycle, status
+             FROM delivery_proposals
+             WHERE order_id = :order_id
+             ORDER BY proposal_id'
+        );
+        $cycleHistory->execute(['order_id' => $cycleOrderId]);
+        $cycleHistoryRows = $cycleHistory->fetchAll();
+        if (
+            array_map('intval', array_column($cycleHistoryRows, 'dispatch_cycle')) !==
+                [1, 1, 1, 2, 2, 2] ||
+            count(array_filter(
+                $cycleHistoryRows,
+                static fn(array $proposal): bool => $proposal['status'] === 'rejected'
+            )) !== 6
+        ) {
+            throw new RuntimeException('The proposal history did not preserve both completed cycles.');
+        }
+        echo "PASS: Two persistent cycles reopen proposals, then general acceptance is exclusive and uses Route Pool.\n";
+
+        $createOrder->execute(['client_id' => $clientId]);
         $unassignedOrderId = (int) $pdo->lastInsertId();
         $insertPayment->execute(['order_id' => $unassignedOrderId]);
         $insertProduct->execute([
@@ -387,14 +509,19 @@ try {
             throw new RuntimeException('An order exceeding every eligible vehicle capacity received a proposal.');
         }
         $unassigned = $pdo->prepare(
-            'SELECT status, route_id FROM orders WHERE order_id = :order_id'
+            'SELECT status, route_id, dispatch_cycle, dispatch_cycle_exhausted_at,
+                    dispatch_available_to_all
+             FROM orders WHERE order_id = :order_id'
         );
         $unassigned->execute(['order_id' => $unassignedOrderId]);
         $unassignedOrder = $unassigned->fetch();
         if (
             $unassignedOrder === false ||
             $unassignedOrder['status'] !== 'pending' ||
-            $unassignedOrder['route_id'] !== null
+            $unassignedOrder['route_id'] !== null ||
+            (int) $unassignedOrder['dispatch_cycle'] !== 1 ||
+            $unassignedOrder['dispatch_cycle_exhausted_at'] !== null ||
+            (int) $unassignedOrder['dispatch_available_to_all'] !== 0
         ) {
             throw new RuntimeException('An order without eligible Couriers was assigned instead of remaining available.');
         }
