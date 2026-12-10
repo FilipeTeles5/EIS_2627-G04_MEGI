@@ -271,10 +271,16 @@ final class RoutePoolRepository
     {
         $statement = $this->pdo->prepare(
             'UPDATE orders
-             SET route_id = NULL, status = :pending_status
-             WHERE order_id = :order_id
-               AND route_id = :route_id
-               AND status = :initiated_status'
+            SET route_id = NULL,
+                status = :pending_status,
+                assignment_generation = assignment_generation + 1,
+                dispatch_cycle = 1,
+                dispatch_cycle_exhausted_at = NULL,
+                dispatch_available_to_all = 0,
+                reassignment_excluded_courier_id = NULL
+            WHERE order_id = :order_id
+                AND route_id = :route_id
+                AND status = :initiated_status'
         );
         $statement->execute([
             'pending_status' => 'pending',
