@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/src/DAL/RoutePoolRepository.php';
+require_once dirname(__DIR__) . '/src/DAL/DeliveryProposalRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/OrderTrackingRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierProximityRepository.php';
 require_once dirname(__DIR__) . '/src/DAL/CourierVehicleRepository.php';
@@ -773,6 +774,9 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
             route_id INTEGER NOT NULL,
             status TEXT NOT NULL,
             completed_at TEXT NULL,
+            reassignment_required INTEGER NOT NULL DEFAULT 0,
+            assignment_generation INTEGER NOT NULL DEFAULT 1,
+            reassignment_excluded_courier_id INTEGER NULL,
             origin_lat REAL NULL,
             origin_long REAL NULL,
             dest_lat REAL NULL,
@@ -1394,10 +1398,14 @@ class MovioTestCourierOrderHistoryPDO extends PDO
 class MovioTestRtoStatement extends PDOStatement
 {
     private array|false $order;
+    private array $rows;
+    private int $affectedRows;
 
-    public function __construct(array|false $order)
+    public function __construct(array|false $order, array $rows = [], int $affectedRows = 0)
     {
         $this->order = $order;
+        $this->rows = $rows;
+        $this->affectedRows = $affectedRows;
     }
 
     public function execute(?array $params = null): bool
@@ -1409,25 +1417,46 @@ class MovioTestRtoStatement extends PDOStatement
     {
         return $this->order;
     }
+
+    public function fetchAll(int $mode = PDO::FETCH_DEFAULT, mixed ...$args): array
+    {
+        return $this->rows;
+    }
+
+    public function rowCount(): int
+    {
+        return $this->affectedRows;
+    }
 }
 
 class MovioTestRtoPDO extends PDO
 {
     private array|false $order;
     private array $declaredLoad;
+    private array $routeCapacityRows;
     public int $weightUpdates = 0;
+    public bool $reassignmentMarked = false;
 
     public function __construct(
         array|false $order,
-        array $declaredLoad = ['weight_kg' => 10.0, 'volume_m3' => 0.1]
+        array $declaredLoad = ['weight_kg' => 10.0, 'volume_m3' => 0.1],
+        array $routeCapacityRows = []
     )
     {
         $this->order = $order;
         $this->declaredLoad = $declaredLoad;
+        $this->routeCapacityRows = $routeCapacityRows;
     }
 
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
+        if (strpos($query, 'assigned.status NOT IN') !== false) {
+            return new MovioTestRtoStatement(false, $this->routeCapacityRows);
+        }
+        if (strpos($query, 'SET reassignment_required = 1') !== false) {
+            $this->reassignmentMarked = true;
+            return new MovioTestRtoStatement(false, [], 1);
+        }
         if (
             strpos($query, 'assigned.actual_weight_kg') === false ||
             strpos($query, 'assigned.weighed_at') === false
@@ -1435,7 +1464,7 @@ class MovioTestRtoPDO extends PDO
             if (strpos($query, 'COALESCE(SUM(weight_kg), 0)') !== false) {
                 return new MovioTestRtoStatement($this->declaredLoad);
             }
-            if (strpos($query, 'UPDATE orders') !== false) {
+            if (strpos($query, 'SET actual_weight_kg') !== false) {
                 $this->weightUpdates++;
                 return new MovioTestRtoStatement(false);
             }
@@ -1821,14 +1850,18 @@ $test('an order can only be weighed once, including after a saved measurement', 
 $test('an order without a saved measurement can be weighed normally', static function (): void {
     $pdo = new MovioTestRtoPDO([
         'route_status' => 'active',
+        'route_id' => 5,
         'status' => 'in_progress',
         'actual_weight_kg' => null,
         'weighed_at' => null,
+        'max_weight_kg' => 100.0,
         'total_price' => '10.00',
         'origin_lat' => '41.1',
         'origin_long' => '-8.6',
         'dest_lat' => '41.2',
         'dest_long' => '-8.7',
+    ], ['weight_kg' => 10.0, 'volume_m3' => 0.1], [
+        ['order_id' => 1, 'actual_weight_kg' => 9.0, 'weight_kg' => 10.0, 'volume_m3' => 0.1],
     ]);
     $service = new \Movio\BLL\RtoService(
         new \Movio\DAL\RtoRepository($pdo),
@@ -1836,8 +1869,44 @@ $test('an order without a saved measurement can be weighed normally', static fun
     );
     $result = $service->reweigh(1, 2, 9.0);
 
-    if ($result['rto'] !== false || $result['actual_weight_kg'] !== 9.0 || $pdo->weightUpdates !== 1) {
+    if (
+        $result['rto'] !== false ||
+        $result['reassignment_required'] !== false ||
+        $result['actual_weight_kg'] !== 9.0 ||
+        $pdo->weightUpdates !== 1
+    ) {
         throw new RuntimeException('The first weighing was not recorded as expected.');
+    }
+});
+$test('route capacity excess marks an order for reassignment without changing normal RTO pricing', static function (): void {
+    $pdo = new MovioTestRtoPDO([
+        'route_status' => 'active',
+        'route_id' => 5,
+        'status' => 'in_progress',
+        'actual_weight_kg' => null,
+        'weighed_at' => null,
+        'max_weight_kg' => 50.0,
+        'total_price' => '10.00',
+        'origin_lat' => '41.1',
+        'origin_long' => '-8.6',
+        'dest_lat' => '41.2',
+        'dest_long' => '-8.7',
+    ], ['weight_kg' => 10.0, 'volume_m3' => 0.1], [
+        ['order_id' => 1, 'actual_weight_kg' => 9.0, 'weight_kg' => 10.0, 'volume_m3' => 0.1],
+        ['order_id' => 2, 'actual_weight_kg' => 45.0, 'weight_kg' => 45.0, 'volume_m3' => 0.1],
+    ]);
+    $service = new \Movio\BLL\RtoService(
+        new \Movio\DAL\RtoRepository($pdo),
+        new \Movio\Services\PricingService(new PDO('sqlite::memory:'))
+    );
+    $result = $service->reweigh(1, 2, 9.0);
+    if (
+        !$result['reassignment_required'] ||
+        $result['rto'] ||
+        !$pdo->reassignmentMarked ||
+        $result['status'] !== 'in_progress'
+    ) {
+        throw new RuntimeException('A cumulative route-capacity excess was not isolated from RTO payment handling.');
     }
 });
 $test('an RTO payment resumes an order even when its historical resolution was return', static function (): void {
@@ -2147,7 +2216,8 @@ $loadPdo->exec(
      CREATE TABLE orders (
          order_id INTEGER PRIMARY KEY,
          route_id INTEGER NULL,
-         actual_weight_kg REAL NULL
+         actual_weight_kg REAL NULL,
+         status TEXT NOT NULL
      );
      CREATE TABLE products (
          product_id INTEGER PRIMARY KEY,
@@ -2157,14 +2227,21 @@ $loadPdo->exec(
      );
      INSERT INTO routes (route_id, courier_id, status)
      VALUES (7, 42, "planning"), (8, 42, "planning");
-     INSERT INTO orders (order_id, route_id, actual_weight_kg)
-     VALUES (1, 7, 12.0), (2, 7, NULL), (3, NULL, 9.0);
+     INSERT INTO orders (order_id, route_id, actual_weight_kg, status)
+     VALUES
+         (1, 7, 12.0, "initiated"),
+         (2, 7, NULL, "initiated"),
+         (3, NULL, 9.0, "pending"),
+         (4, 7, 50.0, "completed"),
+         (5, 7, 15.0, "returned");
      INSERT INTO products (product_id, order_id, weight_kg, volume_m3)
      VALUES
          (1, 1, 5.0, 0.1),
          (2, 1, 3.0, 0.2),
          (3, 2, 7.0, 0.1),
-         (4, 3, 4.0, 0.05)'
+         (4, 3, 4.0, 0.05),
+         (5, 4, 50.0, 0.2),
+         (6, 5, 15.0, 0.1)'
 );
 $routePoolRepository = new \Movio\DAL\RoutePoolRepository($loadPdo);
 $proximityRepository = new \Movio\DAL\CourierProximityRepository($loadPdo);
@@ -2195,6 +2272,207 @@ $test('unweighed and new orders fall back to declared weight without losing volu
     $routePoolRepository
 ): void {
     $assertLoad($routePoolRepository->sumOrderProducts([1, 2, 3]), 28.0, 0.45);
+});
+$test('completed and returned orders are excluded from remaining vehicle load', static function () use (
+    $assertLoad,
+    $routePoolRepository,
+    $proximityRepository
+): void {
+    $assertLoad($routePoolRepository->sumRouteProducts(7), 19.0, 0.4);
+    $routes = $proximityRepository->getOpenRoutes(42);
+    $assertLoad($routes[0], 19.0, 0.4);
+});
+$test('proposal history from earlier assignment generations does not block redispatch', static function (): void {
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec(
+        'CREATE TABLE orders (order_id INTEGER PRIMARY KEY, assignment_generation INTEGER NOT NULL);
+         CREATE TABLE delivery_proposals (
+             proposal_id INTEGER PRIMARY KEY AUTOINCREMENT,
+             order_id INTEGER NOT NULL,
+             courier_id INTEGER NOT NULL,
+             assignment_generation INTEGER NOT NULL,
+             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+             expires_at TEXT NOT NULL DEFAULT "2099-01-01 00:00:00",
+             status TEXT NOT NULL
+         );
+         INSERT INTO orders VALUES (12, 2);
+         INSERT INTO delivery_proposals (order_id, courier_id, assignment_generation, status)
+         VALUES (12, 7, 1, "accepted")'
+    );
+    $repository = new \Movio\DAL\DeliveryProposalRepository($pdo);
+    if (
+        $repository->hasAcceptedProposalForOrder(12) ||
+        $repository->getCourierIdsAlreadyProposed(12) !== []
+    ) {
+        throw new RuntimeException('An accepted proposal from the previous generation blocked redispatch.');
+    }
+
+    $proposalId = $repository->createPendingProposal(12, 7);
+    $generation = $pdo->query(
+        'SELECT assignment_generation FROM delivery_proposals WHERE proposal_id = ' . $proposalId
+    )->fetchColumn();
+    $states = $repository->getCourierIdsAlreadyProposed(12);
+    if ((int) $generation !== 2 || $states !== [7]) {
+        throw new RuntimeException('A Courier could not receive a new proposal in the current generation.');
+    }
+});
+$test('reassignment release clears route ownership, preserves measurement and closes empty routes', static function (): void {
+    $pdo = new PDO('sqlite::memory:');
+    $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+    $pdo->exec(
+        'CREATE TABLE routes (route_id INTEGER PRIMARY KEY, status TEXT NOT NULL);
+         CREATE TABLE orders (
+             order_id INTEGER PRIMARY KEY,
+             route_id INTEGER NULL,
+             status TEXT NOT NULL,
+             reassignment_required INTEGER NOT NULL,
+             assignment_generation INTEGER NOT NULL,
+             reassignment_excluded_courier_id INTEGER NULL,
+             actual_weight_kg REAL NULL,
+             weighed_at TEXT NULL
+         );
+         CREATE TABLE delivery_proposals (
+             proposal_id INTEGER PRIMARY KEY AUTOINCREMENT,
+             order_id INTEGER NOT NULL,
+             status TEXT NOT NULL
+         );
+         CREATE TABLE order_status_log (
+             order_id INTEGER NOT NULL,
+             changed_by_user_id INTEGER NOT NULL,
+             status_name TEXT NOT NULL
+         );
+         INSERT INTO routes VALUES (3, "active"), (4, "active");
+         INSERT INTO orders VALUES
+             (20, 3, "rto_hold", 1, 1, NULL, 80.5, "2026-12-01 10:00:00"),
+             (21, 3, "in_progress", 0, 1, NULL, 5.0, "2026-12-01 10:05:00"),
+             (22, 4, "initiated", 1, 1, NULL, 55.0, "2026-12-01 10:10:00");
+         INSERT INTO delivery_proposals (order_id, status) VALUES (20, "pending")'
+    );
+    $repository = new \Movio\DAL\CourierRouteLifecycleRepository($pdo);
+    $pdo->beginTransaction();
+    if (!$repository->releaseOrderForReassignment(3, 20, 9)) {
+        throw new RuntimeException('The flagged order could not be released.');
+    }
+    $repository->expirePendingProposalsForReassignment(20);
+    $repository->logOrderStatus(20, 9, 'pending');
+    if ($repository->closeRouteIfEmpty(3)) {
+        throw new RuntimeException('A route with another order was incorrectly closed.');
+    }
+    if (
+        !$repository->releaseOrderForReassignment(4, 22, 8) ||
+        !$repository->closeRouteIfEmpty(4)
+    ) {
+        throw new RuntimeException('An empty route was not closed after releasing its only order.');
+    }
+
+    $released = $pdo->query('SELECT * FROM orders WHERE order_id = 20')->fetch(PDO::FETCH_ASSOC);
+    $proposalStatus = $pdo->query('SELECT status FROM delivery_proposals WHERE order_id = 20')->fetchColumn();
+    $routeStatus = $pdo->query('SELECT status FROM routes WHERE route_id = 4')->fetchColumn();
+    $historyStatus = $pdo->query('SELECT status_name FROM order_status_log WHERE order_id = 20')->fetchColumn();
+    if (
+        $released['route_id'] !== null ||
+        $released['status'] !== 'pending' ||
+        (int) $released['assignment_generation'] !== 2 ||
+        (int) $released['reassignment_required'] !== 1 ||
+        (int) $released['reassignment_excluded_courier_id'] !== 9 ||
+        (float) $released['actual_weight_kg'] !== 80.5 ||
+        $released['weighed_at'] !== '2026-12-01 10:00:00' ||
+        $proposalStatus !== 'expired' ||
+        $routeStatus !== 'completed' ||
+        $historyStatus !== 'pending'
+    ) {
+        throw new RuntimeException('Releasing the order lost its measurement/history or failed to close the route.');
+    }
+    $pdo->rollBack();
+});
+$test('Courier release requires pickup confirmation and a settled extra payment', static function () use (
+    $assertThrows
+): void {
+    $pdo = new PDO('sqlite::memory:', '', '', [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+    ]);
+    $pdo->exec(
+        'CREATE TABLE users (user_id INTEGER PRIMARY KEY, role TEXT, approved_status TEXT);
+         CREATE TABLE vehicle_types (
+             type_id INTEGER PRIMARY KEY, type_name TEXT, max_weight_kg REAL, max_vol_m3 REAL
+         );
+         CREATE TABLE vehicles (
+             vehicle_id INTEGER PRIMARY KEY, type_id INTEGER, approval_status TEXT,
+             insurance_expiry_date TEXT, inspection_expiry_date TEXT,
+             insurance_expiry_doc TEXT, inspection_expiry_doc TEXT
+         );
+         CREATE TABLE routes (
+             route_id INTEGER PRIMARY KEY, courier_id INTEGER, vehicle_id INTEGER, status TEXT
+         );
+         CREATE TABLE orders (
+             order_id INTEGER PRIMARY KEY, route_id INTEGER NULL, status TEXT, completed_at TEXT,
+             reassignment_required INTEGER, assignment_generation INTEGER,
+             reassignment_excluded_courier_id INTEGER NULL,
+             origin_lat REAL, origin_long REAL, dest_lat REAL, dest_long REAL,
+             actual_weight_kg REAL, weighed_at TEXT
+         );
+         CREATE TABLE rto_incidents (incident_id INTEGER PRIMARY KEY, order_id INTEGER, status TEXT);
+         CREATE TABLE payments (
+             payment_id INTEGER PRIMARY KEY, order_id INTEGER, rto_incident_id INTEGER NULL, status TEXT
+         );
+         CREATE TABLE delivery_proposals (
+             proposal_id INTEGER PRIMARY KEY, order_id INTEGER, status TEXT
+         );
+         CREATE TABLE order_status_log (
+             order_id INTEGER, changed_by_user_id INTEGER, status_name TEXT
+         );
+         INSERT INTO users VALUES (9, "courier", "approved");
+         INSERT INTO vehicle_types VALUES (1, "Van", 650, 3.3);
+         INSERT INTO vehicles VALUES (5, 1, "approved", NULL, NULL, NULL, NULL);
+         INSERT INTO routes VALUES (3, 9, 5, "active"), (4, 9, 5, "active");
+         INSERT INTO orders VALUES
+             (20, 3, "rto_hold", NULL, 1, 1, NULL, 41.1, -8.6, 41.2, -8.7, 80.5, "2026-12-01 10:00:00"),
+             (22, 4, "initiated", NULL, 1, 1, NULL, 41.1, -8.6, 41.2, -8.7, 55.0, "2026-12-01 10:10:00");
+         INSERT INTO rto_incidents VALUES (6, 20, "awaiting_payment");
+         INSERT INTO payments VALUES
+             (1, 20, NULL, "confirmed"),
+             (2, 20, 6, "pending"),
+             (3, 22, NULL, "confirmed")'
+    );
+    $service = new \Movio\BLL\CourierRouteLifecycleService(
+        new \Movio\DAL\CourierRouteLifecycleRepository($pdo),
+        new \Movio\Services\EpodStorage(),
+        new \Movio\BLL\DrivingLicenceVehicleEligibilityService(
+            new \Movio\DAL\DrivingLicenceVehicleEligibilityRepository($pdo)
+        )
+    );
+
+    $pdo->beginTransaction();
+    $assertThrows(DomainException::class, static function () use ($service): void {
+        $service->transition('release_order_for_reassignment', 3, 20, 9, false);
+    });
+    $assertThrows(DomainException::class, static function () use ($service): void {
+        $service->transition('release_order_for_reassignment', 3, 20, 9, true);
+    });
+    $pdo->exec(
+        'UPDATE rto_incidents SET status = "resolved" WHERE incident_id = 6;
+         UPDATE payments SET status = "confirmed" WHERE payment_id = 2'
+    );
+    $released = $service->transition('release_order_for_reassignment', 3, 20, 9, true);
+    $noFeeReleased = $service->transition('release_order_for_reassignment', 4, 22, 9, true);
+    $pdo->commit();
+
+    $order = $pdo->query('SELECT * FROM orders WHERE order_id = 20')->fetch();
+    $route = $pdo->query('SELECT status FROM routes WHERE route_id = 3')->fetchColumn();
+    if (
+        $released['status'] !== 'pending' ||
+        $order['route_id'] !== null ||
+        $order['status'] !== 'pending' ||
+        (int) $order['assignment_generation'] !== 2 ||
+        (int) $order['reassignment_excluded_courier_id'] !== 9 ||
+        (float) $order['actual_weight_kg'] !== 80.5 ||
+        $route !== 'completed' ||
+        $noFeeReleased['status'] !== 'pending'
+    ) {
+        throw new RuntimeException('A paid or fee-free order did not satisfy the reassignment release rules.');
+    }
 });
 $orders = [
     ['order_id' => 12, 'origin_lat' => 41.01, 'origin_long' => -8.61, 'dest_lat' => 41.04, 'dest_long' => -8.60],

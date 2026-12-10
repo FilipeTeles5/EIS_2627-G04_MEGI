@@ -62,6 +62,7 @@ final class CourierRouteLifecycleService
             throw new \OutOfBoundsException('The order is not assigned to this Courier route.');
         }
         $this->assertNotOnRtoHold($order);
+        $this->assertNotMarkedForReassignment($order);
         if ($order['status'] !== 'in_progress') {
             throw new DomainException('Only a previously picked-up order can be completed.');
         }
@@ -97,7 +98,13 @@ final class CourierRouteLifecycleService
         ];
     }
 
-    public function transition(string $action, int $routeId, ?int $orderId, int $courierId): array
+    public function transition(
+        string $action,
+        int $routeId,
+        ?int $orderId,
+        int $courierId,
+        bool $atPickupLocation = false
+    ): array
     {
         if ($routeId < 1 || $courierId < 1 || ($orderId !== null && $orderId < 1)) {
             throw new InvalidArgumentException('Route and order identifiers must be positive integers.');
@@ -117,14 +124,26 @@ final class CourierRouteLifecycleService
         if ($action === 'finish_route') {
             return $this->finishRoute($route, $routeId);
         }
-        if (!in_array($action, ['confirm_pickup', 'prepare_delivery_completion', 'complete_delivery'], true)) {
+        if (!in_array($action, [
+            'confirm_pickup',
+            'prepare_delivery_completion',
+            'complete_delivery',
+            'release_order_for_reassignment',
+        ], true)) {
             throw new InvalidArgumentException('Unsupported route lifecycle action.');
         }
         if ($orderId === null) {
             throw new InvalidArgumentException('order_id is required for this action.');
         }
 
-        return $this->transitionOrder($action, $route, $routeId, $orderId, $courierId);
+        return $this->transitionOrder(
+            $action,
+            $route,
+            $routeId,
+            $orderId,
+            $courierId,
+            $atPickupLocation
+        );
     }
 
     private function startRoute(array $route, int $routeId, int $courierId): array
@@ -200,7 +219,8 @@ final class CourierRouteLifecycleService
         array $route,
         int $routeId,
         int $orderId,
-        int $courierId
+        int $courierId,
+        bool $atPickupLocation
     ): array {
         if ($route['status'] !== 'active') {
             throw new DomainException('Order progress can only be updated on an active route.');
@@ -209,7 +229,17 @@ final class CourierRouteLifecycleService
         if ($order === false) {
             throw new \OutOfBoundsException('The order is not assigned to this Courier route.');
         }
+        if ($action === 'release_order_for_reassignment') {
+            return $this->releaseOrderForReassignment(
+                $routeId,
+                $orderId,
+                $courierId,
+                $order,
+                $atPickupLocation
+            );
+        }
         $this->assertNotOnRtoHold($order);
+        $this->assertNotMarkedForReassignment($order);
 
         if ($action === 'confirm_pickup') {
             if ($order['status'] !== 'initiated') {
@@ -250,6 +280,45 @@ final class CourierRouteLifecycleService
         }
         $this->changeOrderStatus($orderId, 'in_progress', 'completed', true, $courierId);
         return ['route_id' => $routeId, 'order_id' => $orderId, 'status' => 'completed'];
+    }
+
+    private function releaseOrderForReassignment(
+        int $routeId,
+        int $orderId,
+        int $courierId,
+        array $order,
+        bool $atPickupLocation
+    ): array {
+        if ((int) $order['reassignment_required'] !== 1) {
+            throw new DomainException('This order has not been marked for reassignment.');
+        }
+        if (!$atPickupLocation) {
+            throw new DomainException('Confirm that the parcel is at its original pickup location.');
+        }
+        if (!in_array($order['status'], ['initiated', 'in_progress', 'rto_hold'], true)) {
+            throw new DomainException('This order cannot be released for reassignment in its current state.');
+        }
+        if ($this->repository->hasUnpaidReassignmentIncidentForUpdate($orderId)) {
+            throw new DomainException('The extra payment must be confirmed before releasing this order.');
+        }
+        $payments = $this->repository->getPaymentStatesForUpdate([$orderId]);
+        $payment = $payments[$orderId] ?? ['confirmed' => false, 'pending' => false];
+        if (!$payment['confirmed'] || $payment['pending']) {
+            throw new DomainException('The order must have a confirmed payment and no pending payment.');
+        }
+        if (!$this->repository->releaseOrderForReassignment($routeId, $orderId, $courierId)) {
+            throw new RuntimeException('The order changed while being released. Refresh and try again.');
+        }
+        $this->repository->expirePendingProposalsForReassignment($orderId);
+        $this->repository->logOrderStatus($orderId, $courierId, 'pending');
+        $routeClosed = $this->repository->closeRouteIfEmpty($routeId);
+        return [
+            'route_id' => $routeId,
+            'order_id' => $orderId,
+            'status' => 'pending',
+            'route_closed' => $routeClosed,
+            'assignment_generation' => (int) $order['assignment_generation'] + 1,
+        ];
     }
 
     private function finishRoute(array $route, int $routeId): array
@@ -362,6 +431,16 @@ final class CourierRouteLifecycleService
         if ($order['status'] === 'rto_hold') {
             throw new DomainException(
                 'Order #' . (int) $order['order_id'] . ' is on RTO hold until the client pays the extra weight fee. Stop the delivery.'
+            );
+        }
+    }
+
+    private function assertNotMarkedForReassignment(array $order): void
+    {
+        if ((int) $order['reassignment_required'] === 1) {
+            throw new DomainException(
+                'Order #' . (int) $order['order_id'] .
+                ' exceeds vehicle capacity and must be released for reassignment before collection or delivery.'
             );
         }
     }

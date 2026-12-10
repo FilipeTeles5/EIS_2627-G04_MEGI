@@ -16,7 +16,7 @@ use Movio\Services\MockGatewayException;
 use Movio\Services\PricingService;
 
 // Start the MockGateway checkout for the extra fee of an order on RTO hold.
-// A confirmed payment always resumes delivery; no return resolution is accepted.
+// A confirmed payment resumes normal delivery or clears the payment gate for reassignment.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     header('Allow: POST');
     movioRespond(405, ['error' => 'Method not allowed. Use POST.']);

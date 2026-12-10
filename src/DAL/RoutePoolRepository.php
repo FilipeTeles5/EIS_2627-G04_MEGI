@@ -162,10 +162,15 @@ final class RoutePoolRepository
                  FROM orders AS assigned
                  LEFT JOIN products AS product ON product.order_id = assigned.order_id
                  WHERE assigned.route_id = :route_id
+                   AND assigned.status NOT IN (:completed_status, :returned_status)
                  GROUP BY assigned.order_id, assigned.actual_weight_kg
              ) AS order_load'
         );
-        $statement->execute(['route_id' => $routeId]);
+        $statement->execute([
+            'route_id' => $routeId,
+            'completed_status' => 'completed',
+            'returned_status' => 'returned',
+        ]);
         return $statement->fetch();
     }
 
@@ -215,7 +220,10 @@ final class RoutePoolRepository
         }
         $statement = $this->pdo->prepare(
             'UPDATE orders
-             SET route_id = :route_id, status = :status
+             SET route_id = :route_id,
+                 status = :status,
+                 reassignment_required = 0,
+                 reassignment_excluded_courier_id = NULL
              WHERE order_id IN (' . implode(', ', $placeholders) . ')
                AND route_id IS NULL
                AND status = :pending_status'

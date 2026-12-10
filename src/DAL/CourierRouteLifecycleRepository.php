@@ -99,7 +99,8 @@ final class CourierRouteLifecycleRepository
 
     public function getRouteOrdersForUpdate(int $routeId): array
     {
-        $sql = 'SELECT order_id, route_id, status, completed_at,
+        $sql = 'SELECT order_id, route_id, status, completed_at, reassignment_required,
+                    assignment_generation,
                     origin_lat, origin_long, dest_lat, dest_long
              FROM orders
              WHERE route_id = :route_id
@@ -114,14 +115,16 @@ final class CourierRouteLifecycleRepository
 
     public function getRouteOrderForUpdate(int $routeId, int $orderId): array|false
     {
-        $statement = $this->pdo->prepare(
-            'SELECT order_id, route_id, status, completed_at,
+        $sql = 'SELECT order_id, route_id, status, completed_at, reassignment_required,
+                    assignment_generation,
                     origin_lat, origin_long, dest_lat, dest_long
              FROM orders
              WHERE route_id = :route_id
-               AND order_id = :order_id
-             FOR UPDATE'
-        );
+               AND order_id = :order_id';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
         $statement->execute([
             'route_id' => $routeId,
             'order_id' => $orderId,
@@ -137,10 +140,15 @@ final class CourierRouteLifecycleRepository
              FROM orders AS assigned
              INNER JOIN products AS product ON product.order_id = assigned.order_id
              WHERE assigned.route_id = :route_id
+               AND assigned.status NOT IN (:completed_status, :returned_status)
              ORDER BY assigned.order_id, product.product_id
              FOR UPDATE'
         );
-        $statement->execute(['route_id' => $routeId]);
+        $statement->execute([
+            'route_id' => $routeId,
+            'completed_status' => 'completed',
+            'returned_status' => 'returned',
+        ]);
         $orders = [];
         foreach ($statement->fetchAll() as $row) {
             $orderId = (int) $row['order_id'];
@@ -172,13 +180,14 @@ final class CourierRouteLifecycleRepository
             return [];
         }
         [$placeholders, $parameters] = $this->orderPlaceholders($orderIds);
-        $statement = $this->pdo->prepare(
-            'SELECT order_id, status
+        $sql = 'SELECT order_id, status
              FROM payments
              WHERE order_id IN (' . implode(', ', $placeholders) . ')
-             ORDER BY order_id, payment_id
-             FOR UPDATE'
-        );
+             ORDER BY order_id, payment_id';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
         $statement->execute($parameters);
         $states = [];
         foreach ($orderIds as $orderId) {
@@ -193,6 +202,92 @@ final class CourierRouteLifecycleRepository
             }
         }
         return $states;
+    }
+
+    public function hasUnpaidReassignmentIncidentForUpdate(int $orderId): bool
+    {
+        $sql = 'SELECT incident.status,
+                    EXISTS (
+                        SELECT 1
+                        FROM payments AS extra_payment
+                        WHERE extra_payment.rto_incident_id = incident.incident_id
+                          AND extra_payment.status = :confirmed_status
+                    ) AS payment_confirmed
+             FROM rto_incidents AS incident
+             WHERE incident.order_id = :order_id
+             ORDER BY incident.incident_id DESC
+             LIMIT 1';
+        if ($this->pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+            $sql .= ' FOR UPDATE';
+        }
+        $statement = $this->pdo->prepare($sql);
+        $statement->execute([
+            'order_id' => $orderId,
+            'confirmed_status' => 'confirmed',
+        ]);
+        $incident = $statement->fetch();
+        return $incident !== false &&
+            ($incident['status'] !== 'resolved' || (int) $incident['payment_confirmed'] !== 1);
+    }
+
+    public function releaseOrderForReassignment(int $routeId, int $orderId, int $courierId): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE orders
+             SET route_id = NULL,
+                 status = :pending_status,
+                 assignment_generation = assignment_generation + 1,
+                 reassignment_excluded_courier_id = :courier_id
+             WHERE order_id = :order_id
+               AND route_id = :route_id
+               AND reassignment_required = 1
+               AND status IN (:initiated_status, :in_progress_status, :hold_status)'
+        );
+        $statement->execute([
+            'pending_status' => 'pending',
+            'order_id' => $orderId,
+            'route_id' => $routeId,
+            'courier_id' => $courierId,
+            'initiated_status' => 'initiated',
+            'in_progress_status' => 'in_progress',
+            'hold_status' => 'rto_hold',
+        ]);
+        return $statement->rowCount() === 1;
+    }
+
+    public function expirePendingProposalsForReassignment(int $orderId): void
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE delivery_proposals
+             SET status = :expired_status
+             WHERE order_id = :order_id
+               AND status = :pending_status'
+        );
+        $statement->execute([
+            'expired_status' => 'expired',
+            'order_id' => $orderId,
+            'pending_status' => 'pending',
+        ]);
+    }
+
+    public function closeRouteIfEmpty(int $routeId): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE routes
+             SET status = :completed_status
+             WHERE route_id = :route_id
+               AND status = :active_status
+               AND NOT EXISTS (
+                   SELECT 1 FROM orders WHERE route_id = :route_id_check
+               )'
+        );
+        $statement->execute([
+            'completed_status' => 'completed',
+            'route_id' => $routeId,
+            'active_status' => 'active',
+            'route_id_check' => $routeId,
+        ]);
+        return $statement->rowCount() === 1;
     }
 
     public function getEpodForUpdate(int $orderId): array|false

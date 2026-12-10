@@ -149,6 +149,9 @@ CREATE TABLE IF NOT EXISTS orders (
     total_price DECIMAL(10, 2) NOT NULL,
     actual_weight_kg DECIMAL(10, 3) NULL,
     weighed_at DATETIME NULL,
+    reassignment_required TINYINT(1) NOT NULL DEFAULT 0,
+    assignment_generation INT UNSIGNED NOT NULL DEFAULT 1,
+    reassignment_excluded_courier_id INT UNSIGNED NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     completed_at DATETIME NULL,
     PRIMARY KEY (order_id),
@@ -158,6 +161,9 @@ CREATE TABLE IF NOT EXISTS orders (
     CONSTRAINT fk_orders_client
         FOREIGN KEY (client_id) REFERENCES users (user_id)
         ON UPDATE CASCADE ON DELETE RESTRICT,
+    CONSTRAINT fk_orders_reassignment_excluded_courier
+        FOREIGN KEY (reassignment_excluded_courier_id) REFERENCES users (user_id)
+        ON UPDATE CASCADE ON DELETE SET NULL,
     CONSTRAINT fk_orders_route
         FOREIGN KEY (route_id) REFERENCES routes (route_id)
         ON UPDATE CASCADE ON DELETE SET NULL
@@ -265,7 +271,7 @@ CREATE TABLE IF NOT EXISTS rto_incidents (
     extra_amount DECIMAL(10, 2) NOT NULL,
     previous_order_status ENUM('initiated', 'in_progress') NOT NULL,
     status ENUM('awaiting_payment', 'resolved') NOT NULL DEFAULT 'awaiting_payment',
-    resolution ENUM('resume', 'return') NULL,
+    resolution ENUM('resume', 'return', 'reassign') NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     resolved_at DATETIME NULL,
     -- Only one open incident per order: the marker is 1 while awaiting payment and NULL afterwards,
@@ -320,6 +326,7 @@ CREATE TABLE IF NOT EXISTS delivery_proposals (
     proposal_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     order_id BIGINT UNSIGNED NOT NULL,
     courier_id INT UNSIGNED NOT NULL,
+    assignment_generation INT UNSIGNED NOT NULL DEFAULT 1,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     expires_at DATETIME
         GENERATED ALWAYS AS (DATE_ADD(created_at, INTERVAL 60 SECOND)) STORED,
@@ -331,6 +338,7 @@ CREATE TABLE IF NOT EXISTS delivery_proposals (
     PRIMARY KEY (proposal_id),
     UNIQUE KEY uq_delivery_proposals_one_pending (order_id, pending_marker),
     KEY idx_delivery_proposals_order_courier_created (order_id, courier_id, created_at),
+    KEY idx_delivery_proposals_generation_status (order_id, assignment_generation, status),
     KEY idx_delivery_proposals_courier_status_expiry (courier_id, status, expires_at),
     CONSTRAINT fk_delivery_proposals_order
         FOREIGN KEY (order_id) REFERENCES orders (order_id)

@@ -48,10 +48,16 @@ final class CourierProximityService
         }
 
         $orderLoad = $this->repository->getOrderLoad($orderId);
+        $excludedCourierId = ($order['reassignment_excluded_courier_id'] ?? null) === null
+            ? null
+            : (int) $order['reassignment_excluded_courier_id'];
         $bestCandidate = null;
         foreach ($this->historyRepository->getLastKnownLocationsForApprovedCouriers() as $location) {
             $courierId = (int) $location['courier_id'];
-            if (self::hasProposalHistory($proposalStates, $courierId)) {
+            if (
+                $courierId === $excludedCourierId ||
+                self::hasProposalHistory($proposalStates, $courierId)
+            ) {
                 continue;
             }
 

@@ -12,7 +12,7 @@ use Movio\Services\PricingService;
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__, 2) . '/src/Services/MockGatewayClient.php';
 require_once dirname(__DIR__, 2) . '/src/DAL/PaymentRepository.php';
-// A confirmed RTO payment restores the order's status from before the hold.
+// A confirmed RTO payment resumes the order or preserves its hold for reassignment.
 require_once dirname(__DIR__, 2) . '/src/Services/OsrmRouteDistance.php';
 require_once dirname(__DIR__, 2) . '/src/Services/PriceCalculator.php';
 require_once dirname(__DIR__, 2) . '/src/Services/PricingService.php';

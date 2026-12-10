@@ -139,12 +139,29 @@ try {
         if ($currentRoute !== null) {
             $routeOrderStatement = $pdo->prepare(
                 'SELECT assigned.order_id, assigned.status, assigned.created_at,
+                        assigned.reassignment_required, assigned.origin_lat, assigned.origin_long,
+                        CASE WHEN assigned.reassignment_required = 1
+                                  AND NOT EXISTS (
+                                      SELECT 1
+                                      FROM rto_incidents AS incident
+                                      WHERE incident.order_id = assigned.order_id
+                                        AND (
+                                            incident.status <> \'resolved\'
+                                            OR NOT EXISTS (
+                                                SELECT 1 FROM payments AS extra_payment
+                                                WHERE extra_payment.rto_incident_id = incident.incident_id
+                                                  AND extra_payment.status = \'confirmed\'
+                                            )
+                                        )
+                                  )
+                             THEN 1 ELSE 0 END AS reassignment_ready,
                         COALESCE(assigned.actual_weight_kg, SUM(product.weight_kg), 0) AS order_weight_kg,
                         COALESCE(SUM(product.volume_m3), 0) AS order_volume_m3
                  FROM orders AS assigned
                  LEFT JOIN products AS product ON product.order_id = assigned.order_id
                  WHERE assigned.route_id = :route_id
                  GROUP BY assigned.order_id, assigned.status, assigned.created_at,
+                          assigned.reassignment_required, assigned.origin_lat, assigned.origin_long,
                           assigned.actual_weight_kg
                  ORDER BY assigned.order_id'
             );
@@ -153,6 +170,10 @@ try {
                 'order_id' => (int) $routeOrder['order_id'],
                 'status' => $routeOrder['status'],
                 'created_at' => $routeOrder['created_at'],
+                'reassignment_required' => (bool) $routeOrder['reassignment_required'],
+                'reassignment_ready' => (bool) $routeOrder['reassignment_ready'],
+                'origin_lat' => (float) $routeOrder['origin_lat'],
+                'origin_long' => (float) $routeOrder['origin_long'],
                 'weight_kg' => $routeOrder['order_weight_kg'],
                 'volume_m3' => $routeOrder['order_volume_m3'],
             ], $routeOrderStatement->fetchAll());

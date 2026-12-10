@@ -636,6 +636,15 @@ function cmsRenderClientOrderDetails(order, sortedOrders) {
     subtitle.textContent = 'Delivery details and tracking information';
     titleGroup.append(heading, subtitle);
     title.append(titleGroup, cmsCourierOrderBadge(order.status));
+    if (order.reassignmentRequired) {
+        const reassignmentNotice = document.createElement('p');
+        reassignmentNotice.className = 'cms-alert cms-alert-danger mt-3';
+        reassignmentNotice.textContent =
+            'The vehicle capacity was exceeded. After any extra payment is settled, another Courier will be assigned. Keep the parcel at its original pickup location.';
+        section.append(title, reassignmentNotice);
+    } else {
+        section.appendChild(title);
+    }
 
     const createdAt = order.created_at ? new Date(order.created_at) : null;
     const createdDate = createdAt && !Number.isNaN(createdAt.getTime())
@@ -990,6 +999,13 @@ function cmsBuildClientDashboardOrderCard(order, isRecent) {
     payment.className = 'd-block mb-1';
     payment.textContent = 'Payment: ' + cmsPaymentStatusDisplay(order.paymentStatus).label;
     card.appendChild(payment);
+    if (order.reassignmentRequired) {
+        const reassignmentNotice = document.createElement('p');
+        reassignmentNotice.className = 'cms-alert cms-alert-danger mt-2 mb-2';
+        reassignmentNotice.textContent =
+            'The vehicle capacity was exceeded. This parcel must stay at the original pickup location and will be assigned to another Courier.';
+        card.appendChild(reassignmentNotice);
+    }
     const total = document.createElement('small');
     total.className = 'd-block mb-2';
     total.textContent = 'Total: ' + cmsFormatCurrency(order.totalPrice, 'EUR');
@@ -3992,11 +4008,11 @@ function cmsRenderCourierRoutePage(result, requestId) {
                 ' — ' + cmsCourierStopStateLabel(stop)
             ).join(' → ')
             : 'No orders are associated with this route.';
-        cmsRenderCourierRouteProgress(route, payload);
+        cmsRenderCourierRouteProgress(route, payload, routeOrders);
     });
 }
 
-function cmsRenderCourierRouteProgress(route, payload) {
+function cmsRenderCourierRouteProgress(route, payload, routeOrders = []) {
     const unavailable = document.getElementById('courierRouteUnavailable');
     const panel = document.getElementById('courierRouteProgressPanel');
     const completed = document.getElementById('courierRouteCompletedStops');
@@ -4027,6 +4043,11 @@ function cmsRenderCourierRouteProgress(route, payload) {
         Number(order.order_id),
         order
     ]));
+    const routeOrdersById = new Map(routeOrders.map(order => [
+        Number(order.order_id),
+        order
+    ]));
+    const renderedReassignmentOrders = new Set();
     payload.stops.forEach(stop => {
         const item = document.createElement('div');
         item.className = 'cms-order-card mb-2';
@@ -4046,6 +4067,45 @@ function cmsRenderCourierRouteProgress(route, payload) {
             orderStatus.textContent = 'Order: ' + orderStatus.textContent;
             item.appendChild(orderStatus);
         }
+        const routeOrder = routeOrdersById.get(Number(stop.order_id));
+        if (
+            routeOrder &&
+            routeOrder.reassignment_required &&
+            !renderedReassignmentOrders.has(Number(stop.order_id))
+        ) {
+            renderedReassignmentOrders.add(Number(stop.order_id));
+            const warning = document.createElement('p');
+            warning.className = 'cms-alert cms-alert-danger mt-2 mb-2';
+            warning.textContent =
+                'Vehicle capacity exceeded. Do not collect or deliver this order; keep it at the original pickup location for reassignment.';
+            item.appendChild(warning);
+            if (routeOrder.reassignment_ready) {
+                const confirmationLabel = document.createElement('label');
+                confirmationLabel.className = 'd-block small mb-2';
+                const confirmation = document.createElement('input');
+                confirmation.type = 'checkbox';
+                confirmation.className = 'mr-2';
+                confirmation.dataset.reassignmentLocationConfirmation = String(stop.order_id);
+                confirmationLabel.append(
+                    confirmation,
+                    'I confirm the parcel is at its original pickup location (' +
+                        Number(routeOrder.origin_lat).toFixed(6) + ', ' +
+                        Number(routeOrder.origin_long).toFixed(6) + ').'
+                );
+                const release = document.createElement('button');
+                release.type = 'button';
+                release.className = 'btn btn-sm btn-warning';
+                release.dataset.releaseReassignment = String(stop.order_id);
+                release.dataset.routeId = String(route.route_id);
+                release.textContent = 'Release order for reassignment';
+                item.append(confirmationLabel, release);
+            } else {
+                const paymentNotice = document.createElement('p');
+                paymentNotice.className = 'text-muted small mb-0';
+                paymentNotice.textContent = 'Waiting for the additional payment to be confirmed.';
+                item.appendChild(paymentNotice);
+            }
+        }
         orderList.appendChild(item);
     });
 
@@ -4060,11 +4120,16 @@ function cmsRenderCourierRouteProgress(route, payload) {
         ? (next.type === 'pickup' ? 'Pickup' : 'Delivery') + ' order #' + next.order_id
         : (payload.progress.can_finish ? 'All stops are complete.' : 'No available next stop.');
 
-    confirmPickup.classList.toggle('d-none', !active || !next || next.type !== 'pickup');
+    const nextRouteOrder = next ? routeOrdersById.get(Number(next.order_id)) : null;
+    const nextNeedsReassignment = nextRouteOrder?.reassignment_required === true;
+    confirmPickup.classList.toggle(
+        'd-none',
+        !active || !next || next.type !== 'pickup' || nextNeedsReassignment
+    );
     if (confirmPickup.dataset.confirming !== 'true') confirmPickup.disabled = false;
     confirmPickup.dataset.routeId = String(route.route_id);
     confirmPickup.dataset.orderId = next && next.type === 'pickup' ? String(next.order_id) : '';
-    const proofOrderId = active && next && next.type === 'delivery'
+    const proofOrderId = active && next && next.type === 'delivery' && !nextNeedsReassignment
         ? String(next.order_id)
         : '';
     if (epodPanel.dataset.orderId && epodPanel.dataset.orderId !== proofOrderId) {
@@ -4122,6 +4187,37 @@ function cmsInitDatabaseCourierRoute() {
     const submitProofButton = document.getElementById('courierSubmitDeliveryProof');
     const photoPanel = document.getElementById('courierEpodPhotoPanel');
     const signaturePanel = document.getElementById('courierEpodSignaturePanel');
+    document.getElementById('courierRouteOrderList')?.addEventListener('click', async event => {
+        const button = event.target.closest('[data-release-reassignment]');
+        if (!button || button.disabled) return;
+        const orderId = Number(button.dataset.releaseReassignment);
+        const routeId = Number(button.dataset.routeId);
+        const confirmation = document.querySelector(
+            '[data-reassignment-location-confirmation="' + orderId + '"]'
+        );
+        if (!Number.isInteger(orderId) || !Number.isInteger(routeId) || !confirmation?.checked) {
+            cmsToast('Confirm that the parcel is at its original pickup location before releasing it.');
+            return;
+        }
+        button.disabled = true;
+        try {
+            const result = await cmsAuthRequest('api/courier/route-lifecycle.php', 'POST', {
+                action: 'release_order_for_reassignment',
+                route_id: routeId,
+                order_id: orderId,
+                at_pickup_location: true
+            });
+            cmsToast('Order #' + result.order_id + ' released for reassignment.');
+            await cmsLoadCourierRoutePage();
+            if (typeof window.rtoLoadCourierWeighList === 'function') {
+                await window.rtoLoadCourierWeighList();
+            }
+        } catch (error) {
+            console.error('Could not release the order for reassignment.', error);
+            cmsToast(error.message || 'Could not release the order for reassignment.');
+            button.disabled = false;
+        }
+    });
 
     const setProofMode = proofType => {
         epodPanel.dataset.proofType = proofType;

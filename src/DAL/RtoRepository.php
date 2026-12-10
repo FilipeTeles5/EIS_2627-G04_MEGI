@@ -20,13 +20,16 @@ final class RtoRepository
     public function lockCourierOrder(int $orderId, int $courierId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT assigned.order_id, assigned.status, assigned.total_price,
+            'SELECT assigned.order_id, assigned.route_id, assigned.status, assigned.total_price,
                     assigned.actual_weight_kg, assigned.weighed_at,
                     assigned.origin_lat, assigned.origin_long,
                     assigned.dest_lat, assigned.dest_long,
+                    vehicle_type.max_weight_kg,
                     route.status AS route_status
              FROM orders AS assigned
              INNER JOIN routes AS route ON route.route_id = assigned.route_id
+             INNER JOIN vehicles AS vehicle ON vehicle.vehicle_id = route.vehicle_id
+             INNER JOIN vehicle_types AS vehicle_type ON vehicle_type.type_id = vehicle.type_id
              INNER JOIN users AS courier ON courier.user_id = route.courier_id
              WHERE assigned.order_id = :order_id
                AND route.courier_id = :courier_id
@@ -69,6 +72,60 @@ final class RtoRepository
             'actual_weight_kg' => $actualWeightKg,
             'order_id' => $orderId,
         ]);
+    }
+
+    public function getRouteCapacityForUpdate(int $routeId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT assigned.order_id, assigned.actual_weight_kg,
+                    product.weight_kg, product.volume_m3
+             FROM orders AS assigned
+             INNER JOIN products AS product ON product.order_id = assigned.order_id
+             WHERE assigned.route_id = :route_id
+               AND assigned.status NOT IN (:completed_status, :returned_status)
+             ORDER BY assigned.order_id, product.product_id
+             FOR UPDATE'
+        );
+        $statement->execute([
+            'route_id' => $routeId,
+            'completed_status' => 'completed',
+            'returned_status' => 'returned',
+        ]);
+        $orders = [];
+        foreach ($statement->fetchAll() as $row) {
+            $orderId = (int) $row['order_id'];
+            if (!isset($orders[$orderId])) {
+                $orders[$orderId] = [
+                    'actual_weight_kg' => $row['actual_weight_kg'],
+                    'declared_weight_kg' => 0.0,
+                    'volume_m3' => 0.0,
+                ];
+            }
+            $orders[$orderId]['declared_weight_kg'] += (float) $row['weight_kg'];
+            $orders[$orderId]['volume_m3'] += (float) $row['volume_m3'];
+        }
+
+        $weight = 0.0;
+        $volume = 0.0;
+        foreach ($orders as $order) {
+            $weight += $order['actual_weight_kg'] === null
+                ? $order['declared_weight_kg']
+                : (float) $order['actual_weight_kg'];
+            $volume += $order['volume_m3'];
+        }
+        return ['weight_kg' => $weight, 'volume_m3' => $volume];
+    }
+
+    public function markReassignmentRequired(int $orderId): bool
+    {
+        $statement = $this->pdo->prepare(
+            'UPDATE orders
+             SET reassignment_required = 1
+             WHERE order_id = :order_id
+               AND reassignment_required = 0'
+        );
+        $statement->execute(['order_id' => $orderId]);
+        return $statement->rowCount() === 1;
     }
 
     public function createIncident(array $incident): int
@@ -135,6 +192,7 @@ final class RtoRepository
                     incident.actual_weight_kg, incident.paid_price, incident.recalculated_price,
                     incident.distance_km, incident.distance_fee, incident.extra_amount,
                     incident.resolution, incident.created_at,
+                    held.reassignment_required,
                     payment.payment_id, payment.status AS payment_status
              FROM rto_incidents AS incident
              INNER JOIN orders AS held ON held.order_id = incident.order_id
@@ -181,7 +239,8 @@ final class RtoRepository
         $statement = $this->pdo->prepare(
             'SELECT incident.incident_id, incident.order_id, incident.status,
                     incident.resolution, incident.previous_order_status,
-                    held.status AS order_status
+                    held.status AS order_status,
+                    held.reassignment_required
              FROM rto_incidents AS incident
              INNER JOIN orders AS held ON held.order_id = incident.order_id
              WHERE incident.incident_id = :incident_id
@@ -328,8 +387,26 @@ final class RtoRepository
     {
         $statement = $this->pdo->prepare(
             'SELECT assigned.order_id, assigned.status, assigned.actual_weight_kg, assigned.weighed_at,
+                    assigned.reassignment_required, assigned.origin_lat, assigned.origin_long,
                     COALESCE(SUM(product.weight_kg), 0) AS declared_weight_kg,
-                    incident.extra_amount
+                    incident.extra_amount,
+                    CASE WHEN assigned.reassignment_required = 1
+                              AND NOT EXISTS (
+                                  SELECT 1
+                                  FROM rto_incidents AS reassignment_incident
+                                  WHERE reassignment_incident.order_id = assigned.order_id
+                                    AND (
+                                        reassignment_incident.status <> :resolved_status
+                                        OR NOT EXISTS (
+                                            SELECT 1
+                                            FROM payments AS confirmed_extra_payment
+                                            WHERE confirmed_extra_payment.rto_incident_id =
+                                                  reassignment_incident.incident_id
+                                              AND confirmed_extra_payment.status = :confirmed_status
+                                        )
+                                    )
+                              )
+                         THEN 1 ELSE 0 END AS reassignment_ready
              FROM orders AS assigned
              INNER JOIN routes AS route ON route.route_id = assigned.route_id
              LEFT JOIN products AS product ON product.order_id = assigned.order_id
@@ -340,11 +417,14 @@ final class RtoRepository
                AND route.status = :route_status
                AND assigned.status IN (:status_initiated, :status_in_progress, :status_hold)
              GROUP BY assigned.order_id, assigned.status, assigned.actual_weight_kg,
-                      assigned.weighed_at, incident.extra_amount
+                      assigned.weighed_at, assigned.reassignment_required,
+                      assigned.origin_lat, assigned.origin_long, incident.extra_amount
              ORDER BY assigned.order_id'
         );
         $statement->execute([
             'awaiting_status' => 'awaiting_payment',
+            'resolved_status' => 'resolved',
+            'confirmed_status' => 'confirmed',
             'courier_id' => $courierId,
             'route_status' => 'active',
             'status_initiated' => 'initiated',

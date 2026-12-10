@@ -17,7 +17,7 @@ final class CourierProximityRepository
     public function getAvailableOrder(int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT order_id, origin_lat, origin_long
+            'SELECT order_id, origin_lat, origin_long, reassignment_excluded_courier_id
              FROM courier_available_orders
              WHERE order_id = :order_id'
         );
@@ -28,9 +28,11 @@ final class CourierProximityRepository
     public function getProposalStates(int $orderId): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT courier_id, status
-             FROM delivery_proposals
-             WHERE order_id = :order_id'
+            'SELECT proposal.courier_id, proposal.status
+             FROM delivery_proposals AS proposal
+             INNER JOIN orders AS current_order ON current_order.order_id = proposal.order_id
+             WHERE proposal.order_id = :order_id
+               AND proposal.assignment_generation = current_order.assignment_generation'
         );
         $statement->execute(['order_id' => $orderId]);
         return $statement->fetchAll();
@@ -70,6 +72,7 @@ final class CourierProximityRepository
                         COALESCE(SUM(product.volume_m3), 0) AS volume_m3
                  FROM orders AS assigned_order
                  LEFT JOIN products AS product ON product.order_id = assigned_order.order_id
+                 WHERE assigned_order.status NOT IN (:completed_status, :returned_status)
                  GROUP BY assigned_order.route_id, assigned_order.order_id,
                           assigned_order.actual_weight_kg
              ) AS order_load ON order_load.route_id = route.route_id
@@ -82,6 +85,8 @@ final class CourierProximityRepository
             'courier_id' => $courierId,
             'planning_status' => 'planning',
             'active_status' => 'active',
+            'completed_status' => 'completed',
+            'returned_status' => 'returned',
         ]);
         return $statement->fetchAll();
     }

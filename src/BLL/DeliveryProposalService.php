@@ -35,8 +35,12 @@ final class DeliveryProposalService
         $this->validateIdentifiers($orderId, $courierId);
 
         return $this->transactional(function () use ($orderId, $courierId): array {
-            if ($this->repository->getOrderForUpdate($orderId) === false) {
+            $order = $this->repository->getOrderForUpdate($orderId);
+            if ($order === false) {
                 throw new OutOfBoundsException('The order does not exist.');
+            }
+            if ((int) ($order['reassignment_excluded_courier_id'] ?? 0) === $courierId) {
+                throw new DomainException('The Courier who released this order cannot receive its reassignment proposal.');
             }
             if (!$this->repository->isOrderEligibleForProposal($orderId)) {
                 throw new DomainException('Only paid, pending and unassigned orders can receive a proposal.');
@@ -91,8 +95,18 @@ final class DeliveryProposalService
             }
 
             $orderId = (int) $initialProposal['order_id'];
-            if ($this->repository->getOrderForUpdate($orderId) === false) {
+            $currentOrder = $this->repository->getOrderForUpdate($orderId);
+            if ($currentOrder === false) {
                 throw new OutOfBoundsException('The order for this proposal does not exist.');
+            }
+            if (
+                (int) $initialProposal['assignment_generation'] !==
+                    (int) $currentOrder['assignment_generation']
+            ) {
+                throw new DomainException('This proposal belongs to an earlier order assignment.');
+            }
+            if ((int) ($currentOrder['reassignment_excluded_courier_id'] ?? 0) === $courierId) {
+                throw new DomainException('The Courier who released this order cannot accept its reassignment proposal.');
             }
             if (!$this->repository->lockApprovedCourier($courierId)) {
                 throw new DomainException('An approved Courier account is required to answer a proposal.');

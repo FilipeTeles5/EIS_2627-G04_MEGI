@@ -24,6 +24,7 @@ require_once dirname(__DIR__, 2) . '/src/Services/OsrmRouteDistance.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorage.php';
 require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
+require_once dirname(__DIR__, 2) . '/src/BLL/DeliveryProposalWorkflowFactory.php';
 
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true)) {
     header('Allow: GET, POST');
@@ -60,6 +61,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'GET') {
 
 $request = movioReadJsonRequest();
 $action = $request['action'] ?? null;
+$atPickupLocation = $request['at_pickup_location'] ?? false;
 $routeId = filter_var($request['route_id'] ?? null, FILTER_VALIDATE_INT);
 $orderId = array_key_exists('order_id', $request)
     ? filter_var($request['order_id'], FILTER_VALIDATE_INT)
@@ -67,6 +69,9 @@ $orderId = array_key_exists('order_id', $request)
 
 if (!is_string($action) || $action === '') {
     movioRespond(422, ['error' => 'action is required.']);
+}
+if ($action === 'release_order_for_reassignment' && !is_bool($atPickupLocation)) {
+    movioRespond(422, ['error' => 'at_pickup_location must be a boolean confirmation.']);
 }
 if ($routeId === false || $routeId === null || $routeId < 1) {
     movioRespond(422, ['error' => 'route_id must be a positive integer.']);
@@ -89,9 +94,22 @@ try {
         $action,
         (int) $routeId,
         $orderId === null ? null : (int) $orderId,
-        $courierId
+        $courierId,
+        $atPickupLocation === true
     );
     $pdo->commit();
+    if ($action === 'release_order_for_reassignment') {
+        try {
+            \Movio\BLL\DeliveryProposalWorkflowFactory::create($pdo)->dispatchNextProposal(
+                (int) $orderId
+            );
+        } catch (Throwable $exception) {
+            error_log(
+                'Order was released for reassignment but Dispatch could not create a proposal: ' .
+                $exception->getMessage()
+            );
+        }
+    }
     movioRespond(200, $result);
 } catch (InvalidArgumentException $exception) {
     if (isset($pdo) && $pdo->inTransaction()) {

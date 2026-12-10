@@ -36,7 +36,10 @@ function rtoHoldCard(hold) {
     reason.className = 'mb-3';
     reason.textContent = 'The courier weighed your parcel at ' + rtoFormatWeight(hold.actual_weight_kg)
         + ', but ' + rtoFormatWeight(hold.declared_weight_kg)
-        + ' were declared. The delivery is stopped until the extra fee is paid.';
+        + ' were declared. The delivery is stopped until the extra fee is paid.'
+        + (hold.reassignment_required
+            ? ' The vehicle capacity was exceeded, so another Courier will be required after payment.'
+            : '');
     card.appendChild(reason);
 
     const difference = Math.max(0, hold.recalculated_price - hold.paid_price);
@@ -66,8 +69,11 @@ function rtoHoldCard(hold) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'btn btn-primary mb-2';
-    button.textContent = 'Pay ' + amountText + ' and continue delivery';
+    button.textContent = hold.reassignment_required
+        ? 'Pay ' + amountText + ' and await another Courier'
+        : 'Pay ' + amountText + ' and continue delivery';
     button.dataset.rtoIncident = String(hold.incident_id);
+    button.dataset.reassignmentRequired = String(hold.reassignment_required);
     actions.appendChild(button);
     card.appendChild(actions);
     return card;
@@ -101,6 +107,9 @@ async function rtoVerifyPendingPayments(holds) {
     if (released) {
         await rtoLoadHolds();
         await cmsRefreshClientOrders();
+        if (typeof window.cmsLoadCourierRoutePage === 'function') {
+            await window.cmsLoadCourierRoutePage();
+        }
     }
 }
 
@@ -126,7 +135,9 @@ async function rtoPay(button) {
         cmsNavigatePaymentCheckout(checkoutTab, checkoutUrl);
         const status = await cmsWaitForPaymentCheckout(checkoutTab, paymentId);
         cmsToast(status === 'confirmed'
-            ? 'Payment confirmed. The delivery will continue.'
+            ? (button.dataset.reassignmentRequired === 'true'
+                ? 'Payment confirmed. Another Courier will be assigned to this order.'
+                : 'Payment confirmed. The delivery will continue.')
             : cmsPaymentStatusMessage(status));
     } catch (error) {
         if (!checkoutTab.closed) checkoutTab.close();
@@ -135,6 +146,9 @@ async function rtoPay(button) {
     try {
         await rtoLoadHolds();
         await cmsRefreshClientOrders();
+        if (typeof window.cmsLoadCourierRoutePage === 'function') {
+            await window.cmsLoadCourierRoutePage();
+        }
     } catch (error) {
         console.error('Could not refresh orders after an RTO payment.', error);
     }
@@ -189,8 +203,20 @@ function rtoCourierOrderRow(order) {
     if (order.status === 'rto_hold') {
         const alert = document.createElement('p');
         alert.className = 'cms-alert cms-alert-danger mb-0';
-        alert.textContent = 'Stop the delivery. Waiting for the client to pay the extra fee'
-            + (order.extra_amount === null ? '' : ' of ' + cmsFormatCurrency(order.extra_amount, 'EUR')) + '.';
+        alert.textContent = order.reassignment_required
+            ? (order.reassignment_ready
+                ? 'Vehicle capacity exceeded. The extra payment is settled. Keep this parcel at the original pickup location and release it for reassignment.'
+                : 'Vehicle capacity exceeded. Do not collect or deliver this parcel; another Courier is required after payment.')
+            : 'Stop the delivery. Waiting for the client to pay the extra fee'
+                + (order.extra_amount === null ? '' : ' of ' + cmsFormatCurrency(order.extra_amount, 'EUR')) + '.';
+        row.appendChild(alert);
+        return row;
+    }
+
+    if (order.reassignment_required) {
+        const alert = document.createElement('p');
+        alert.className = 'cms-alert cms-alert-danger mb-0';
+        alert.textContent = 'Vehicle capacity exceeded. Do not collect or deliver this parcel; keep it at the original pickup location for reassignment.';
         row.appendChild(alert);
         return row;
     }
@@ -276,6 +302,9 @@ async function rtoSubmitWeight(form) {
             ? 'Order #' + orderId + ' is on RTO hold. Extra fee: ' + cmsFormatCurrency(result.extra_amount, 'EUR') + '.'
             : (result.message || 'Weight confirmed.'));
         await rtoLoadCourierWeighList();
+        if (typeof window.cmsLoadCourierRoutePage === 'function') {
+            await window.cmsLoadCourierRoutePage();
+        }
     } catch (error) {
         input.classList.add('is-invalid');
         feedback.textContent = error.message || 'Could not save the weight.';

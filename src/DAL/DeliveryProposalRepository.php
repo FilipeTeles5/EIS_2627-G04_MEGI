@@ -17,7 +17,8 @@ final class DeliveryProposalRepository
     public function getOrderForUpdate(int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT order_id, status, route_id
+            'SELECT order_id, status, route_id, assignment_generation,
+                    reassignment_excluded_courier_id
              FROM orders
              WHERE order_id = :order_id
              FOR UPDATE'
@@ -154,7 +155,7 @@ final class DeliveryProposalRepository
     public function findProposal(int $proposalId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT proposal_id, order_id, courier_id, created_at, expires_at, status
+            'SELECT proposal_id, order_id, courier_id, assignment_generation, created_at, expires_at, status
              FROM delivery_proposals
              WHERE proposal_id = :proposal_id'
         );
@@ -165,7 +166,7 @@ final class DeliveryProposalRepository
     public function getProposalForUpdate(int $proposalId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT proposal_id, order_id, courier_id, created_at, expires_at, status
+            'SELECT proposal_id, order_id, courier_id, assignment_generation, created_at, expires_at, status
              FROM delivery_proposals
              WHERE proposal_id = :proposal_id
              FOR UPDATE'
@@ -177,10 +178,12 @@ final class DeliveryProposalRepository
     public function getPendingProposalForOrderForUpdate(int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT proposal_id
-             FROM delivery_proposals
-             WHERE order_id = :order_id
-               AND status = :status
+            'SELECT proposal.proposal_id
+             FROM delivery_proposals AS proposal
+             INNER JOIN orders AS current_order ON current_order.order_id = proposal.order_id
+             WHERE proposal.order_id = :order_id
+               AND proposal.assignment_generation = current_order.assignment_generation
+               AND proposal.status = :status
              LIMIT 1
              FOR UPDATE'
         );
@@ -194,10 +197,13 @@ final class DeliveryProposalRepository
     public function getPendingProposalForOrder(int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
-            'SELECT proposal_id, order_id, courier_id, created_at, expires_at, status
-             FROM delivery_proposals
-             WHERE order_id = :order_id
-               AND status = :status
+            'SELECT proposal.proposal_id, proposal.order_id, proposal.courier_id,
+                    proposal.created_at, proposal.expires_at, proposal.status
+             FROM delivery_proposals AS proposal
+             INNER JOIN orders AS current_order ON current_order.order_id = proposal.order_id
+             WHERE proposal.order_id = :order_id
+               AND proposal.assignment_generation = current_order.assignment_generation
+               AND proposal.status = :status
              LIMIT 1'
         );
         $statement->execute([
@@ -209,16 +215,18 @@ final class DeliveryProposalRepository
 
     public function hasAcceptedProposalForOrderForUpdate(int $orderId, ?int $exceptProposalId = null): bool
     {
-        $sql = 'SELECT proposal_id
-                FROM delivery_proposals
-                WHERE order_id = :order_id
-                  AND status = :status';
+        $sql = 'SELECT proposal.proposal_id
+                FROM delivery_proposals AS proposal
+                INNER JOIN orders AS current_order ON current_order.order_id = proposal.order_id
+                WHERE proposal.order_id = :order_id
+                  AND proposal.assignment_generation = current_order.assignment_generation
+                  AND proposal.status = :status';
         $parameters = [
             'order_id' => $orderId,
             'status' => 'accepted',
         ];
         if ($exceptProposalId !== null) {
-            $sql .= ' AND proposal_id <> :proposal_id';
+            $sql .= ' AND proposal.proposal_id <> :proposal_id';
             $parameters['proposal_id'] = $exceptProposalId;
         }
         $sql .= ' LIMIT 1 FOR UPDATE';
@@ -231,10 +239,12 @@ final class DeliveryProposalRepository
     public function hasAcceptedProposalForOrder(int $orderId): bool
     {
         $statement = $this->pdo->prepare(
-            'SELECT proposal_id
-             FROM delivery_proposals
-             WHERE order_id = :order_id
-               AND status = :status
+            'SELECT proposal.proposal_id
+             FROM delivery_proposals AS proposal
+             INNER JOIN orders AS current_order ON current_order.order_id = proposal.order_id
+             WHERE proposal.order_id = :order_id
+               AND proposal.assignment_generation = current_order.assignment_generation
+               AND proposal.status = :status
              LIMIT 1'
         );
         $statement->execute([
@@ -247,10 +257,12 @@ final class DeliveryProposalRepository
     public function hasProposalForCourierForUpdate(int $orderId, int $courierId): bool
     {
         $statement = $this->pdo->prepare(
-            'SELECT proposal_id
-             FROM delivery_proposals
-             WHERE order_id = :order_id
-               AND courier_id = :courier_id
+            'SELECT proposal.proposal_id
+             FROM delivery_proposals AS proposal
+             INNER JOIN orders AS current_order ON current_order.order_id = proposal.order_id
+             WHERE proposal.order_id = :order_id
+               AND proposal.assignment_generation = current_order.assignment_generation
+               AND proposal.courier_id = :courier_id
              LIMIT 1
              FOR UPDATE'
         );
@@ -264,8 +276,10 @@ final class DeliveryProposalRepository
     public function createPendingProposal(int $orderId, int $courierId): int
     {
         $statement = $this->pdo->prepare(
-            'INSERT INTO delivery_proposals (order_id, courier_id, status)
-             VALUES (:order_id, :courier_id, :status)'
+            'INSERT INTO delivery_proposals (order_id, courier_id, assignment_generation, status)
+             SELECT order_row.order_id, :courier_id, order_row.assignment_generation, :status
+             FROM orders AS order_row
+             WHERE order_row.order_id = :order_id'
         );
         $statement->execute([
             'order_id' => $orderId,
@@ -296,6 +310,7 @@ final class DeliveryProposalRepository
     {
         $statement = $this->pdo->prepare(
             'SELECT proposal.proposal_id, proposal.order_id, proposal.courier_id,
+                    proposal.assignment_generation,
                     courier.name AS courier_name, proposal.created_at,
                     proposal.expires_at, proposal.status
              FROM delivery_proposals AS proposal
@@ -310,10 +325,12 @@ final class DeliveryProposalRepository
     public function getCourierIdsAlreadyProposed(int $orderId): array
     {
         $statement = $this->pdo->prepare(
-            'SELECT DISTINCT courier_id
-             FROM delivery_proposals
-             WHERE order_id = :order_id
-             ORDER BY courier_id'
+            'SELECT DISTINCT proposal.courier_id
+             FROM delivery_proposals AS proposal
+             INNER JOIN orders AS current_order ON current_order.order_id = proposal.order_id
+             WHERE proposal.order_id = :order_id
+               AND proposal.assignment_generation = current_order.assignment_generation
+             ORDER BY proposal.courier_id'
         );
         $statement->execute(['order_id' => $orderId]);
         return array_map(
@@ -354,6 +371,7 @@ final class DeliveryProposalRepository
              WHERE proposal.courier_id = :courier_id
                AND proposal.status = :status
                AND proposal.expires_at > CURRENT_TIMESTAMP
+               AND proposal.assignment_generation = order_row.assignment_generation
              GROUP BY proposal.proposal_id, proposal.order_id, proposal.created_at,
                       proposal.expires_at, proposal.status, order_row.origin_lat,
                       order_row.origin_long, order_row.dest_lat, order_row.dest_long,

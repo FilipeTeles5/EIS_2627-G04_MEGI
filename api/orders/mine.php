@@ -15,6 +15,7 @@ try {
     $pdo = movioDatabase();
     $orderStatement = $pdo->prepare(
         'SELECT o.order_id, o.created_at, o.completed_at, o.status, o.route_id, o.attempt, o.total_price,
+                o.reassignment_required,
                 CONCAT(o.origin_lat, \', \', o.origin_long) AS pickup,
                 CONCAT(o.dest_lat, \', \', o.dest_long) AS destination,
                 courier.name AS courier,
@@ -64,6 +65,7 @@ try {
             'paymentAmount' => $row['payment_amount'],
             'paymentCurrency' => $row['payment_currency'],
             'paymentStatus' => $row['payment_status'],
+            'reassignmentRequired' => (bool) $row['reassignment_required'],
             'products' => [],
         ];
     }

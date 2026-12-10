@@ -50,18 +50,29 @@ final class RtoService
 
         $declared = $this->repository->getDeclaredLoad($orderId);
         $this->repository->saveActualWeight($orderId, $actualWeightKg);
+        $routeCapacity = $this->repository->getRouteCapacityForUpdate((int) $order['route_id']);
+        $reassignmentRequired = $actualWeightKg > (float) $order['max_weight_kg']
+            || (float) $routeCapacity['weight_kg'] > (float) $order['max_weight_kg'];
+        if ($reassignmentRequired && !$this->repository->markReassignmentRequired($orderId)) {
+            throw new DomainException('The order changed while its capacity was being checked. Please try again.');
+        }
 
         $result = [
             'order_id' => $orderId,
             'declared_weight_kg' => round($declared['weight_kg'], 3),
             'actual_weight_kg' => $actualWeightKg,
             'rto' => false,
+            'reassignment_required' => $reassignmentRequired,
+            'reassignment_ready' => false,
             'status' => $order['status'],
         ];
 
         // Rule 1: real weight not above the declared weight -> record it and carry on.
         if ($actualWeightKg <= $declared['weight_kg'] + self::WEIGHT_TOLERANCE_KG) {
-            $result['message'] = 'Weight confirmed. Continue the delivery.';
+            $result['reassignment_ready'] = $reassignmentRequired;
+            $result['message'] = $reassignmentRequired
+                ? 'Vehicle capacity exceeded. Keep the parcel at its original pickup location for reassignment.'
+                : 'Weight confirmed. Continue the delivery.';
             return $result;
         }
 
@@ -83,7 +94,10 @@ final class RtoService
         $extraAmount = round(max(0.0, $recalculatedPrice - $paidPrice) + $distanceFee, 2);
 
         if ($extraAmount <= 0) {
-            $result['message'] = 'Weight recorded. No extra fee applies.';
+            $result['reassignment_ready'] = $reassignmentRequired;
+            $result['message'] = $reassignmentRequired
+                ? 'No extra fee applies, but vehicle capacity was exceeded. Keep the parcel at its original pickup location for reassignment.'
+                : 'Weight recorded. No extra fee applies.';
             return $result;
         }
 
@@ -114,7 +128,9 @@ final class RtoService
             'distance_km' => round((float) $quote['distance_km'], 3),
             'distance_fee' => $distanceFee,
             'extra_amount' => $extraAmount,
-            'message' => 'Weight exceeds the declared weight. Stop the delivery: the order is on RTO hold until the client pays the extra fee.',
+            'message' => $reassignmentRequired
+                ? 'Vehicle capacity exceeded. Stop collection and delivery; after payment, another Courier must take this order.'
+                : 'Weight exceeds the declared weight. Stop the delivery: the order is on RTO hold until the client pays the extra fee.',
         ]);
     }
 
@@ -133,6 +149,7 @@ final class RtoService
                 'distance_km' => (float) $row['distance_km'],
                 'distance_fee' => (float) $row['distance_fee'],
                 'extra_amount' => (float) $row['extra_amount'],
+                'reassignment_required' => (bool) $row['reassignment_required'],
                 'resolution' => $row['resolution'],
                 'created_at' => $row['created_at'],
                 'payment_id' => $row['payment_id'] === null ? null : (int) $row['payment_id'],
@@ -207,6 +224,13 @@ final class RtoService
         $newStatus = $incident['previous_order_status'];
         $orderId = (int) $incident['order_id'];
 
+        if ((int) ($incident['reassignment_required'] ?? 0) === 1) {
+            if (!$this->repository->markIncidentResolved($incidentId, 'reassign')) {
+                throw new DomainException('The extra payment incident could not be resolved.');
+            }
+            return;
+        }
+
         if (!$this->repository->setOrderStatus($orderId, 'rto_hold', $newStatus)) {
             throw new DomainException('The order is no longer on RTO hold.');
         }
@@ -226,6 +250,10 @@ final class RtoService
                 'actual_weight_kg' => $row['actual_weight_kg'] === null ? null : (float) $row['actual_weight_kg'],
                 'weighed_at' => $row['weighed_at'],
                 'extra_amount' => $row['extra_amount'] === null ? null : (float) $row['extra_amount'],
+                'reassignment_required' => (bool) $row['reassignment_required'],
+                'reassignment_ready' => (bool) $row['reassignment_ready'],
+                'origin_lat' => (float) $row['origin_lat'],
+                'origin_long' => (float) $row['origin_long'],
             ];
         }
         return ['orders' => $orders];
