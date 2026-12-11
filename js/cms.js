@@ -2876,12 +2876,11 @@ function cmsRenderDatabaseCourierRoute(result) {
 function cmsRenderCourierDashboard() {
     if (!cmsDatabaseCourierData) return;
     cmsRenderDatabaseCourierRoute(cmsDatabaseCourierData);
-    cmsUpdatePoolSelection(cmsDatabaseCourierData);
 }
 
 // Bind database-backed route and order controls on the Courier dashboard.
 function cmsInitCourierDashboard() {
-    if (!document.getElementById('courierAvailableOrders')) return;
+    if (!document.getElementById('courierRouteOrders')) return;
     const routeOrderList = document.getElementById('courierRouteOrders');
     const routeVehicle = document.getElementById('courierRouteVehicle');
     document.getElementById('courierCompletedOrders')?.addEventListener('click', event => {
@@ -2955,7 +2954,6 @@ function cmsInitCourierDashboard() {
         if (!route) {
             cmsSelectedDatabaseVehicleId = selectedVehicleId;
             cmsRenderDatabaseCourierRoute(cmsDatabaseCourierData);
-            cmsUpdatePoolSelection(cmsDatabaseCourierData);
             return;
         }
         if (route.status !== 'planning') {
@@ -3383,88 +3381,10 @@ async function cmsSubmitCourierVehicleDocuments(event) {
     }
 }
 
-function cmsCourierAssignmentBlockMessage() {
-    return 'Unassigned orders are managed through dispatch. Only orders assigned to your routes are available.';
-}
-
-function cmsSelectedPoolOrderIds() {
-    return [...document.querySelectorAll('[data-select-paid-courier-order]:checked')]
-        .map(input => Number(input.dataset.selectPaidCourierOrder))
-        .filter(Number.isInteger);
-}
-
-function cmsUpdatePoolSelection(result) {
-    const selectedIds = cmsSelectedPoolOrderIds();
-    const selectedOrders = (result?.orders || [])
-        .filter(order => selectedIds.includes(Number(order.id)));
-    const selectedWeight = selectedOrders.reduce((total, order) =>
-        total + (order.products || []).reduce((sum, product) =>
-            sum + (Number(product.weight_kg) || 0), 0), 0);
-    const selectedVolume = selectedOrders.reduce((total, order) =>
-        total + (order.products || []).reduce((sum, product) =>
-            sum + (Number(product.volume_m3) || 0), 0), 0);
-
-    const routeWeight = Number(result?.route?.weight_kg || 0);
-    const routeVolume = Number(result?.route?.volume_m3 || 0);
-    const selectedVehicleId = document.getElementById('courierRouteVehicle')?.value;
-    const vehicle = result?.route?.vehicle ||
-        (result?.approved_vehicles || []).find(item =>
-            String(item.vehicle_id) === String(selectedVehicleId)
-        ) ||
-        result?.vehicle ||
-        null;
-    const maxWeight = Number(vehicle?.max_weight_kg || 0);
-    const maxVolume = Number(vehicle?.max_vol_m3 || 0);
-    const totalWeight = routeWeight + selectedWeight;
-    const totalVolume = routeVolume + selectedVolume;
-
-    const count = document.getElementById('courierSelectedOrderCount');
-    const totals = document.getElementById('courierSelectedOrderTotals');
-    const warning = document.getElementById('courierPoolCapacityWarning');
-    const assignButton = document.getElementById('assignSelectedCourierOrders');
-    if (count) count.textContent = String(selectedIds.length);
-    if (totals) {
-        totals.textContent = selectedIds.length
-            ? 'Selection: ' + selectedWeight.toFixed(3) + ' kg / ' +
-                selectedVolume.toFixed(3) + ' m³'
-            : 'No orders selected';
-    }
-    if (warning) {
-        if (!selectedIds.length) {
-            warning.textContent = 'Orders must be assigned through dispatch.';
-            warning.className = 'cms-alert cms-alert-info mb-3';
-        } else if (!vehicle) {
-            warning.textContent = 'Select an approved vehicle before assigning the route.';
-            warning.className = 'cms-alert cms-alert-warning mb-3';
-        } else if (totalWeight > maxWeight || totalVolume > maxVolume) {
-            warning.textContent = 'The cumulative selection exceeds capacity: ' +
-                totalWeight.toFixed(3) + ' / ' + maxWeight.toFixed(3) + ' kg; ' +
-                totalVolume.toFixed(3) + ' / ' + maxVolume.toFixed(3) + ' m³.';
-            warning.className = 'cms-alert cms-alert-danger mb-3';
-        } else {
-            warning.textContent = 'Cumulative capacity is sufficient: ' +
-                totalWeight.toFixed(3) + ' / ' + maxWeight.toFixed(3) + ' kg; ' +
-                totalVolume.toFixed(3) + ' / ' + maxVolume.toFixed(3) + ' m³.';
-            warning.className = 'cms-alert cms-alert-success mb-3';
-        }
-    }
-    if (assignButton) {
-        assignButton.disabled = selectedIds.length === 0 || !result?.can_assign ||
-            !vehicle || totalWeight > maxWeight || totalVolume > maxVolume;
-    }
-}
-
 async function cmsRefreshCourierAvailableOrders() {
-    const list = document.getElementById('courierAvailableOrders');
-    const notice = document.getElementById('courierAvailableOrdersNotice');
-    if (!list || !notice) return;
+    if (!document.getElementById('courierRouteOrders')) return;
     const requestId = ++cmsCourierDashboardRequestId;
     const routeVehicle = document.getElementById('courierRouteVehicle');
-    list.replaceChildren();
-    const loading = document.createElement('p');
-    loading.className = 'text-muted mb-0';
-    loading.textContent = 'Loading orders assigned to your routes...';
-    list.appendChild(loading);
 
     try {
         const result = await cmsAuthRequest('api/courier/orders.php', 'GET');
@@ -3498,7 +3418,7 @@ async function cmsRefreshCourierAvailableOrders() {
                             typeof order.vehicle.license_plate !== 'string') ||
                         (order.vehicle.type_name !== null &&
                             typeof order.vehicle.type_name !== 'string')))
-            ) || typeof result.can_assign !== 'boolean' ||
+            ) ||
             !dashboard || ![
                 dashboard.open_routes,
                 dashboard.orders_on_current_route,
@@ -3530,52 +3450,6 @@ async function cmsRefreshCourierAvailableOrders() {
             result.route_orders || [],
             result.current_route?.status || ''
         );
-
-        notice.textContent = cmsCourierAssignmentBlockMessage();
-
-        list.replaceChildren();
-        if (!result.orders.length) {
-            const empty = document.createElement('p');
-            empty.className = 'text-muted mb-0';
-            empty.textContent = 'The unassigned dispatch queue is not available to this Courier account.';
-            list.appendChild(empty);
-        }
-
-        result.orders.forEach(order => {
-            const card = document.createElement('div');
-            card.className = 'cms-order-card mb-3';
-            const header = document.createElement('div');
-            header.className = 'd-flex justify-content-between align-items-center';
-            const selection = document.createElement('label');
-            selection.className = 'mb-0 mr-2';
-            const checkbox = document.createElement('input');
-            checkbox.type = 'checkbox';
-            checkbox.className = 'mr-2';
-            checkbox.dataset.selectPaidCourierOrder = String(order.id);
-            checkbox.disabled = !result.can_assign;
-            selection.appendChild(checkbox);
-            const reference = document.createElement('strong');
-            reference.textContent = '#' + order.id;
-            selection.appendChild(reference);
-            const badges = document.createElement('div');
-            badges.className = 'd-flex align-items-center';
-            badges.append(cmsCourierOrderBadge('pending'));
-            const paymentBadge = document.createElement('span');
-            paymentBadge.className = 'cms-badge cms-badge-success ml-2';
-            paymentBadge.textContent = 'Payment confirmed';
-            badges.appendChild(paymentBadge);
-            header.append(selection, badges);
-
-            const detail = document.createElement('small');
-            detail.className = 'd-block mt-2';
-            detail.textContent = (order.clientName || 'Client') + ' · ' +
-                order.pickup + ' → ' + order.destination + ' · ' +
-                cmsFormatCurrency(order.totalPrice, 'EUR');
-            card.append(header, detail);
-            cmsAppendCourierProductDisclosure(card, order, 'available');
-
-            list.appendChild(card);
-        });
     } catch (error) {
         if (requestId !== cmsCourierDashboardRequestId) return;
         console.error('Could not load Courier orders.', error);
@@ -3597,13 +3471,6 @@ async function cmsRefreshCourierAvailableOrders() {
         ].forEach(id => {
             document.getElementById(id).textContent = '—';
         });
-        notice.textContent = 'Could not load Courier data.';
-        const assignButton = document.getElementById('assignSelectedCourierOrders');
-        const selectedCount = document.getElementById('courierSelectedOrderCount');
-        const selectedTotals = document.getElementById('courierSelectedOrderTotals');
-        if (assignButton) assignButton.disabled = true;
-        if (selectedCount) selectedCount.textContent = '0';
-        if (selectedTotals) selectedTotals.textContent = 'No orders selected';
         const routeTitle = document.getElementById('courierRouteTitle');
         const routeReference = document.getElementById('courierRouteReference');
         const routeStatus = document.getElementById('courierRouteStatus');
@@ -3633,11 +3500,6 @@ async function cmsRefreshCourierAvailableOrders() {
             historyError.textContent = 'Could not load delivery history.';
             completedList.appendChild(historyError);
         }
-        list.replaceChildren();
-        const message = document.createElement('p');
-        message.className = 'text-danger mb-0';
-        message.textContent = error.message || 'Please refresh the page and try again.';
-        list.appendChild(message);
     }
 }
 
@@ -3834,8 +3696,7 @@ async function cmsRefreshCourierProposals() {
 }
 
 function cmsInitCourierAvailableOrders() {
-    const list = document.getElementById('courierAvailableOrders');
-    if (!list) return;
+    if (!document.getElementById('courierDeliveryProposals')) return;
     cmsRefreshCourierAvailableOrders();
     cmsRefreshCourierProposals();
     window.addEventListener('focus', cmsRefreshCourierAvailableOrders);
@@ -3929,48 +3790,6 @@ function cmsInitCourierAvailableOrders() {
             cmsCourierProposalActionPending = false;
         }
         if (refreshOrders) await cmsRefreshCourierProposals();
-    });
-    list.addEventListener('change', event => {
-        if (event.target.matches('[data-select-paid-courier-order]')) {
-            cmsUpdatePoolSelection(cmsDatabaseCourierData);
-        }
-    });
-    document.getElementById('assignSelectedCourierOrders')?.addEventListener('click', async event => {
-        const orderIds = cmsSelectedPoolOrderIds();
-        if (!orderIds.length) {
-            cmsToast('Select at least one paid order.');
-            return;
-        }
-        const vehicleId = Number(document.getElementById('courierRouteVehicle')?.value ||
-            cmsDatabaseCourierData?.vehicle?.vehicle_id ||
-            cmsDatabaseCourierData?.route?.vehicle?.vehicle_id);
-        const approvedVehicleSelected = cmsApprovedCourierVehicles.some(vehicle =>
-            Number(vehicle.vehicle_id) === vehicleId
-        );
-        if (!Number.isInteger(vehicleId) || vehicleId < 1 || !approvedVehicleSelected) {
-            cmsToast('Select an approved vehicle.');
-            return;
-        }
-        event.currentTarget.disabled = true;
-        try {
-            const result = await cmsAuthRequest('api/courier/orders.php', 'POST', {
-                action: 'assign_pool',
-                order_ids: orderIds,
-                vehicle_id: vehicleId
-            });
-            cmsToast(result.order_ids.length + ' orders assigned to route #' + result.route_id + '.');
-            await cmsRefreshCourierAvailableOrders();
-        } catch (error) {
-            console.error('Could not assign the selected orders.', error);
-            cmsToast(error.message || 'Could not assign the selected orders.');
-            event.currentTarget.disabled = false;
-        }
-    });
-    list.addEventListener('click', async event => {
-        const productToggle = event.target.closest('[data-courier-product-toggle]');
-        if (productToggle) {
-            cmsToggleCourierProductDisclosure(list, productToggle);
-        }
     });
 }
 

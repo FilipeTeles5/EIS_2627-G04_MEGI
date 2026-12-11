@@ -116,32 +116,19 @@
     </div>
 
     <!-- Route-order logic:
-         - Orders on the current route are listed separately from the dispatch-managed queue.
+         - Orders on the current route are listed separately from proposals and available orders.
           - Each order on a route is Initiated once associated and progresses through its courier workflow.
          - Route membership is frozen as soon as execution starts. -->
     <div class="row">
-      <div class="col-lg-6 mb-4">
+      <div class="col-12 mb-4">
         <div class="cms-panel p-4 h-100">
           <div class="cms-panel-title"><div><h4>Route preview orders</h4><small>Orders associated with the real planning route</small></div></div>
           <div id="courierRouteOrders" aria-live="polite"></div>
         </div>
       </div>
-      <div class="col-lg-6 mb-4">
-        <div class="cms-panel p-4 h-100">
-          <div class="cms-panel-title"><div><h4>Dispatch queue</h4><small>Unassigned orders are managed through dispatch</small></div></div>
-          <div id="courierAvailableOrdersNotice" class="cms-alert cms-alert-info" role="status" aria-live="polite">Checking dispatch access...</div>
-          <div class="d-flex justify-content-between align-items-center mb-2">
-            <small><strong id="courierSelectedOrderCount">0</strong> selected</small>
-            <small id="courierSelectedOrderTotals">No orders selected</small>
-          </div>
-          <div id="courierPoolCapacityWarning" class="cms-alert cms-alert-info mb-3" role="status" aria-live="polite">Orders must be assigned through dispatch.</div>
-          <button id="assignSelectedCourierOrders" type="button" class="btn btn-primary btn-block mb-3" disabled>Assignment managed by dispatch</button>
-          <div id="courierAvailableOrders" aria-live="polite"><p class="text-muted mb-0">Loading orders assigned to your routes...</p></div>
-        </div>
-      </div>
     </div>
     <!-- Completed-order logic:
-         - Completed orders are shown in a history separate from the active route and pending queue.
+         - Completed orders are shown in a history separate from the active route.
          - The route ends only after every routed order reaches Completed or Cancelled.
           - Status transitions and proof submission are performed on the Active Route page. -->
     <div class="row">
@@ -195,6 +182,6 @@
 <script src="lib/easing/easing.min.js"></script>
 <script src="lib/waypoints/waypoints.min.js"></script>
 <script src="js/main.js"></script>
-<script src="js/cms.js?delivery-proposals=20261209-v4"></script>
+<script src="js/cms.js?delivery-proposals=20261211-v5"></script>
 </body>
 </html>
