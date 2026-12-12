@@ -42,21 +42,7 @@ final class RtoRepository
             'approved_status' => 'approved',
         ]);
         return $statement->fetch();
-public function getRouteCapacityForUpdate(int $routeId): array
-    {
-        $statement = $this->pdo->prepare(
-            'SELECT assigned.order_id, assigned.actual_weight_kg,
-                    product.weight_kg, product.volume_m3
-             FROM orders AS assigned
-             INNER JOIN products AS product ON product.order_id = assigned.order_id
-             WHERE assigned.route_id = :route_id
-               AND assigned.status NOT IN (:completed_status, :returned_status)
-               -- An order already flagged for reassignment will leave this route,
-               -- so it no longer counts towards the vehicle capacity.
-               AND assigned.reassignment_required = 0
-             ORDER BY assigned.order_id, product.product_id
-             FOR UPDATE'
-        );    }
+    }
 
     // Total declared weight and volume of the order's products (what the Client typed in).
     public function getDeclaredLoad(int $orderId): array
@@ -88,7 +74,21 @@ public function getRouteCapacityForUpdate(int $routeId): array
         ]);
     }
 
-    
+    public function getRouteCapacityForUpdate(int $routeId): array
+    {
+        $statement = $this->pdo->prepare(
+            'SELECT assigned.order_id, assigned.actual_weight_kg,
+                    product.weight_kg, product.volume_m3
+             FROM orders AS assigned
+             INNER JOIN products AS product ON product.order_id = assigned.order_id
+             WHERE assigned.route_id = :route_id
+               AND assigned.status NOT IN (:completed_status, :returned_status)
+               -- An order already flagged for reassignment will leave this route,
+               -- so it no longer counts towards the vehicle capacity.
+               AND assigned.reassignment_required = 0
+             ORDER BY assigned.order_id, product.product_id
+             FOR UPDATE'
+        );
         $statement->execute([
             'route_id' => $routeId,
             'completed_status' => 'completed',
