@@ -7,6 +7,7 @@ use DomainException;
 use InvalidArgumentException;
 use Movio\DAL\DrivingLicenceVehicleEligibilityRepository;
 
+// Determines which vehicle types a courier's current licence permits.
 final class DrivingLicenceVehicleEligibilityService
 {
     private const REQUIRED_CATEGORY_BY_TYPE = [
@@ -22,6 +23,7 @@ final class DrivingLicenceVehicleEligibilityService
         $this->repository = $repository;
     }
 
+    // Load the licence once, assess each vehicle type, and explain any motorized-vehicle restriction.
     public function getCourierEligibility(int $courierId, bool $forUpdate = false): array
     {
         if ($courierId < 1) {
@@ -70,6 +72,7 @@ final class DrivingLicenceVehicleEligibilityService
         ];
     }
 
+    // Check the type’s required category against licence presence, approval, and expiry.
     public function assessType(array $licence, string $typeName): array
     {
         if ($typeName === 'Bike') {
@@ -120,6 +123,7 @@ final class DrivingLicenceVehicleEligibilityService
         ];
     }
 
+    // Raise a domain error when the courier’s current licence does not permit the requested type.
     public function requireEligibleType(int $courierId, string $typeName): void
     {
         $eligibility = $this->getCourierEligibility($courierId, true);
@@ -129,6 +133,7 @@ final class DrivingLicenceVehicleEligibilityService
         }
     }
 
+    // Validate the stored calendar date before comparing it with today.
     private function isExpired(mixed $expiryDate): bool
     {
         if (

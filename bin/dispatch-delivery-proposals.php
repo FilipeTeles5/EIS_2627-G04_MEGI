@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use Movio\BLL\DeliveryProposalWorkflowFactory;
 
+// Keep this background worker unavailable to HTTP requests.
 if (PHP_SAPI !== 'cli') {
     http_response_code(404);
     exit;
@@ -12,6 +13,7 @@ require_once dirname(__DIR__) . '/src/BLL/DeliveryProposalWorkflowFactory.php';
 
 try {
     $pdo = require dirname(__DIR__) . '/config/database.php';
+    // Acquire a database advisory lock to prevent concurrent dispatch workers.
     $lock = $pdo->query(
         "SELECT GET_LOCK('movio_delivery_proposal_worker', 0)"
     )->fetchColumn();
@@ -20,6 +22,7 @@ try {
     }
 
     $workflow = DeliveryProposalWorkflowFactory::create($pdo);
+    // Run one pass with --once; otherwise repeat dispatch checks every ten seconds.
     $runOnce = in_array('--once', $argv, true);
 
     do {

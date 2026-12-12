@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Loads a courier-owned route and its stops for map rendering.
 final class CourierRouteMapRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class CourierRouteMapRepository
         $this->pdo = $pdo;
     }
 
+    // Load a courier-owned route with its orders, vehicle, payment, and proof metadata for map progress.
     public function getOwnedRoute(int $routeId, int $courierId): array|false
     {
         $statement = $this->pdo->prepare(

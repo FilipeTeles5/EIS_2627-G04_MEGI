@@ -23,6 +23,7 @@ function cmsOpenPaymentCheckoutTab() {
     return checkoutTab;
 }
 
+// Navigate the pre-opened tab only after confirming it is still available.
 function cmsNavigatePaymentCheckout(checkoutTab, checkoutUrl) {
     if (checkoutTab.closed) {
         throw new Error('The checkout tab was closed before it could be opened. You can retry from My Orders.');
@@ -30,6 +31,7 @@ function cmsNavigatePaymentCheckout(checkoutTab, checkoutUrl) {
     checkoutTab.location.replace(checkoutUrl.href);
 }
 
+// Ask the authenticated endpoint for a payment's final status and validate its response.
 async function cmsVerifyPaymentStatus(paymentId) {
     if (!Number.isInteger(paymentId) || paymentId < 1) {
         throw new Error('The payment service returned an invalid payment ID.');
@@ -45,6 +47,7 @@ async function cmsVerifyPaymentStatus(paymentId) {
     return result.status;
 }
 
+// Wait for checkout to close, then reconcile the payment with the server.
 async function cmsWaitForPaymentCheckout(checkoutTab, paymentId) {
     while (!checkoutTab.closed) {
         await new Promise(resolve => window.setTimeout(resolve, 500));
@@ -52,6 +55,7 @@ async function cmsWaitForPaymentCheckout(checkoutTab, paymentId) {
     return cmsVerifyPaymentStatus(paymentId);
 }
 
+// Add whitespace-aware required checks for control types the browser treats differently.
 function cmsIsControlValid(field) {
     if (!field.willValidate) return true;
     let requiredValueMissing = false;
@@ -113,6 +117,7 @@ function cmsIsValidPortugueseNif(value) {
     return Number(value[8]) === (checkDigit >= 10 ? 0 : checkDigit);
 }
 
+// Keep tracking-reference feedback accessible and block submission until the reference is valid.
 function cmsBindOrderReferenceValidation(form) {
     const input = form.elements.order;
     const feedback = document.getElementById(input.getAttribute('aria-describedby'));
@@ -358,6 +363,7 @@ const cmsClientOrdersPageSize = 10;
 let cmsClientOrdersSelectedId = null;
 let cmsClientOrders = [];
 
+// Keep list ordering and filtering separate so the same newest-first order drives paging and details.
 function cmsSortClientOrdersByCreatedAt(orders) {
     return [...orders].sort((first, second) => {
         const firstCreated = Date.parse(first.created_at);
@@ -372,6 +378,7 @@ function cmsNormalizeClientOrderNumber(value) {
     return String(value || '').replace(/\s+/g, '').replace(/^#/, '');
 }
 
+// Apply the order-number, status, and inclusive date filters selected by the Client.
 function cmsFilterClientOrders(orders) {
     const search = cmsNormalizeClientOrderNumber(
         document.getElementById('clientOrdersSearch')?.value
@@ -397,6 +404,7 @@ function cmsFilterClientOrders(orders) {
     });
 }
 
+// Keep pagination compact for long lists while retaining previous/next and current-page state.
 function cmsRenderClientOrdersPagination(totalPages) {
     const pagination = document.getElementById('clientOrdersPagination');
     if (!pagination) return;
@@ -452,6 +460,7 @@ function cmsRenderClientOrdersPagination(totalPages) {
     });
 }
 
+// Convert server payment states into consistent customer-facing labels and badge styles.
 function cmsPaymentStatusDisplay(status) {
     const statuses = {
         confirmed: {label: 'Paid', style: 'cms-badge-success'},
@@ -483,6 +492,7 @@ function cmsFormatCurrency(value, currency) {
         : '—';
 }
 
+// Restrict checkout navigation to the configured mock-gateway origin.
 function cmsMockGatewayCheckoutUrl(value) {
     if (typeof value !== 'string') {
         throw new Error('The payment service returned no checkout URL.');
@@ -494,6 +504,7 @@ function cmsMockGatewayCheckoutUrl(value) {
     return checkoutUrl;
 }
 
+// Render one page of filtered orders and expose expandable product rows.
 function cmsRenderClientOrdersTable(orders) {
     const tableBody = document.getElementById('clientOrdersTableBody');
     if (!tableBody) return;
@@ -598,12 +609,14 @@ function cmsRenderClientOrdersTable(orders) {
     cmsRenderClientOrdersPagination(totalPages);
 }
 
+// Treat empty and stringified null values as missing when building order details.
 function cmsClientOrderValue(value, fallback) {
     if (value === null || value === undefined) return fallback;
     const text = String(value).trim();
     return !text || ['null', 'undefined'].includes(text.toLowerCase()) ? fallback : text;
 }
 
+// Build the selected order's metadata, lifecycle timeline, products, and adjacent-order controls.
 function cmsRenderClientOrderDetails(order, sortedOrders) {
     const details = document.getElementById('clientOrderDetails');
     if (!details) return;
@@ -750,6 +763,7 @@ function cmsRenderClientOrders() {
     cmsRenderClientOrderDetails(selectedOrder, sortedOrders);
 }
 
+// Reconcile interrupted checkouts in parallel and update each order's cached payment state.
 async function cmsVerifyPendingClientPayments(orders) {
     const pendingOrders = orders.filter(order =>
         order.paymentStatus === 'pending' &&
@@ -768,6 +782,7 @@ async function cmsVerifyPendingClientPayments(orders) {
     }
 }
 
+// Reload the signed-in Client's orders, normalize records, and optionally reconcile pending payments.
 async function cmsRefreshClientOrders({verifyPendingPayments = false} = {}) {
     const result = await cmsAuthRequest('api/orders/mine.php', 'GET');
     if (!Array.isArray(result.orders)) {
@@ -800,6 +815,7 @@ function cmsPaymentStatusMessage(paymentStatus) {
     return messages[paymentStatus] || null;
 }
 
+// Display the payment result supplied when the gateway returns to this page.
 function cmsShowPaymentReturnNotice() {
     const paymentStatus = new URLSearchParams(window.location.search).get('payment');
     const message = cmsPaymentStatusMessage(paymentStatus);
@@ -808,6 +824,7 @@ function cmsShowPaymentReturnNotice() {
     }
 }
 
+// Bind order-list actions, filters, tracking lookup, and initial payment reconciliation.
 async function cmsInitClientOrders() {
     // Load Client orders and handle payment retries from the order list.
     const tableBody = document.getElementById('clientOrdersTableBody');
@@ -1111,6 +1128,7 @@ function cmsRenderClientDashboard(orders) {
     }
 }
 
+// Show a consistent unavailable state across the Client dashboard when its order request fails.
 function cmsRenderClientDashboardError(error) {
     const description = document.getElementById('clientDashboardActiveOrdersDescription');
     if (description) description.textContent = 'Your order information could not be loaded.';
@@ -1155,10 +1173,12 @@ function cmsInitClientDashboard() {
     window.addEventListener('focus', updateDashboard);
 }
 
+// Align the tracking API's underscore spelling with the dashboard's display status.
 function cmsTrackingNormalizeStatus(status) {
     return status === 'in_progress' ? 'in-progress' : status;
 }
 
+// Reject incomplete tracking payloads before any server data is rendered.
 function cmsTrackingValidateResponse(result) {
     const validStatuses = [
         'pending', 'initiated', 'in-progress', 'completed',
@@ -1195,6 +1215,7 @@ function cmsTrackingValidateResponse(result) {
             : result.proof.type === null && result.proof.submitted_at === null);
 }
 
+// Populate the tracking view from the validated order, history, products, and proof payload.
 function cmsRenderTrackingOrder(result) {
     const order = result.order;
     document.getElementById('trackingDetails').classList.remove('d-none');
@@ -1384,6 +1405,7 @@ function cmsCreateMap(id, points, options = {}) {
     return map;
 }
 
+// Reuse one Leaflet instance per route view so refreshes can replace its layers in place.
 function cmsEnsureCourierRouteMap(id) {
     const node = document.getElementById(id);
     if (!node) return null;
@@ -1447,6 +1469,7 @@ function cmsCourierStopPopup(stop) {
     return popup;
 }
 
+// Replace map layers with the returned road geometry and validated, sequenced stop markers.
 function cmsRenderCourierRouteMap(state, payload) {
     state.layers.clearLayers();
     state.stopMarkers = [];
@@ -1494,6 +1517,7 @@ function cmsRenderCourierRouteMap(state, payload) {
     requestAnimationFrame(() => state.map.invalidateSize({pan:false}));
 }
 
+// Refresh stop popups from lifecycle updates without rebuilding the route map.
 function cmsUpdateCourierRouteMapProgress(mapId, payload) {
     const state = cmsCourierRouteMaps.get(mapId);
     if (!state || !state.payload || !payload ||
@@ -1516,6 +1540,7 @@ function cmsUpdateCourierRouteMapProgress(mapId, payload) {
     });
 }
 
+// Recompute stop progress from the latest order states without refetching route geometry.
 function cmsApplyCourierOrderStatesToRouteMap(state, orderStates, routeStatus) {
     if (!state.payload || !Array.isArray(state.payload.stops) || !Array.isArray(orderStates)) {
         return state.payload;
@@ -1564,6 +1589,7 @@ function cmsApplyCourierOrderStatesToRouteMap(state, orderStates, routeStatus) {
     return state.payload;
 }
 
+// Fetch itinerary geometry only when the route/order set changes; ignore superseded requests.
 async function cmsLoadCourierRouteMap(mapId, routeId, orderIds, summaryId, orderStates = [], routeStatus = '') {
     const state = cmsEnsureCourierRouteMap(mapId);
     const summary = document.getElementById(summaryId);
@@ -1876,6 +1902,7 @@ function cmsInitSignature() {
         lastPosition = null;
     }
 
+    // Reset the canvas and notify the delivery-proof form that the signature is empty.
     function clear() {
         ctx.save();
         ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -2093,7 +2120,7 @@ function cmsCreateAccountMenu(role, displayName, logoutButton) {
         menu.appendChild(link);
     };
 
-    addLink('My workspace', cmsRoleHome(role), 'fa-th-large');
+    addLink('My Workspace', cmsRoleHome(role), 'fa-th-large');
     if (role === 'client') {
         addLink('My orders', 'client-orders.html', 'fa-box');
         addLink('Create an order', 'client-order.html', 'fa-plus');
@@ -2194,6 +2221,7 @@ function cmsStaffStatusBadge(status) {
     return badge;
 }
 
+// Update Admin account KPIs, the staff-application queue, and the full account directory.
 function cmsRenderAdminUsers(users) {
     const applicationTable = document.getElementById('staffApplicationsTable');
     const staffApplications = users.filter(user => user.role === 'staff');
@@ -2289,6 +2317,7 @@ function cmsRenderAdminUsers(users) {
     }
 }
 
+// Fetch the current account list before repainting Admin metrics and tables.
 async function cmsRefreshAdminUsers() {
     const response = await cmsAuthRequest('api/admin/users.php', 'GET');
     if (!Array.isArray(response.users)) {
@@ -2314,6 +2343,7 @@ function cmsGetRole() {
     return role;
 }
 
+// Share same-origin JSON/FormData requests and attach HTTP status to server errors.
 async function cmsAuthRequest(url, method = 'POST', payload = null) {
     const options = {
         method,
@@ -2484,13 +2514,13 @@ async function cmsInitRoleAccess() {
     document.querySelectorAll('[data-dashboard-link]').forEach(link => {
         if (role) {
             link.href = cmsRoleHome(role);
-            link.innerHTML = '<i class="fa fa-angle-right"></i>My workspace';
+            link.innerHTML = '<i class="fa fa-angle-right"></i>My Workspace';
         }
     });
     document.querySelectorAll('[data-get-started]').forEach(link => {
         if (role) {
             link.href = cmsRoleHome(role);
-            link.innerHTML = 'My workspace<i class="fa fa-arrow-right ml-2"></i>';
+            link.innerHTML = 'My Workspace<i class="fa fa-arrow-right ml-2"></i>';
         }
     });
 
@@ -2588,6 +2618,7 @@ function cmsFormatCourierCompletionDateTime(value) {
     });
 }
 
+// Render completed-order history with expandable product, proof, and location details.
 function cmsRenderDatabaseCourierCompletedOrders(orders) {
     const completedList = document.getElementById('courierCompletedOrders');
     if (!completedList) return;
@@ -2714,6 +2745,7 @@ function cmsRenderDatabaseCourierCompletedOrders(orders) {
     });
 }
 
+// Expand one completed order and create its location map only when first opened.
 function cmsToggleCourierCompletedDetails(container, button) {
     const panel = [...container.querySelectorAll('[data-courier-completed-details-panel]')]
         .find(item => item.dataset.courierCompletedDetailsPanel ===
@@ -2979,6 +3011,7 @@ function cmsInitCourierDashboard() {
     });
 }
 
+// Update required fields and document guidance to match the selected vehicle type.
 function cmsSetVehicleRequirements(form, typeName) {
     const isBike = typeName === 'Bike';
     const requiresVehicleDetails = typeName !== '' && !isBike;
@@ -3037,6 +3070,7 @@ function cmsVehicleDisplayLabel(vehicle) {
     return identifier + ' · ' + (vehicle.model || 'Unknown model');
 }
 
+// Load the Courier's vehicles and configure registration and document-edit controls.
 async function cmsLoadCourierVehiclesPage() {
     const form = document.getElementById('vehicleForm');
     const updateForm = document.getElementById('vehicleDocumentsForm');
@@ -3308,6 +3342,7 @@ async function cmsLoadCourierVehiclesPage() {
     }
 }
 
+// Submit a new vehicle and its documents, then reload the review status.
 async function cmsSubmitCourierVehicle(event) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -3345,6 +3380,7 @@ async function cmsSubmitCourierVehicle(event) {
     }
 }
 
+// Submit edited vehicle details or replacement documents for Staff re-review.
 async function cmsSubmitCourierVehicleDocuments(event) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -3381,6 +3417,7 @@ async function cmsSubmitCourierVehicleDocuments(event) {
     }
 }
 
+// Refresh route, vehicle, and completed-order data while ignoring stale responses.
 async function cmsRefreshCourierAvailableOrders() {
     if (!document.getElementById('courierRouteOrders')) return;
     const requestId = ++cmsCourierDashboardRequestId;
@@ -3506,6 +3543,7 @@ async function cmsRefreshCourierAvailableOrders() {
 let cmsCourierProposalRequestId = 0;
 let cmsCourierProposalActionPending = false;
 
+// Disable expired offers and trigger one refresh so the server can advance dispatch.
 function cmsUpdateCourierProposalCountdowns() {
     let refreshExpiredProposals = false;
     document.querySelectorAll('[data-courier-proposal-expiry]').forEach(card => {
@@ -3541,6 +3579,7 @@ function cmsUpdateCourierProposalCountdowns() {
     }
 }
 
+// Show unreserved orders that eligible Couriers can accept on a first-come basis.
 function cmsRenderCourierGeneralAvailableOrders(orders) {
     const list = document.getElementById('courierGeneralAvailableOrders');
     const notice = document.getElementById('courierGeneralAvailableOrdersNotice');
@@ -3583,6 +3622,7 @@ function cmsRenderCourierGeneralAvailableOrders(orders) {
     });
 }
 
+// Poll pending offers and public availability, validating payloads before rendering either list.
 async function cmsRefreshCourierProposals() {
     const list = document.getElementById('courierDeliveryProposals');
     const notice = document.getElementById('courierDeliveryProposalsNotice');
@@ -3695,6 +3735,7 @@ async function cmsRefreshCourierProposals() {
     }
 }
 
+// Start offer polling and delegate proposal and general-order decisions from their lists.
 function cmsInitCourierAvailableOrders() {
     if (!document.getElementById('courierDeliveryProposals')) return;
     cmsRefreshCourierAvailableOrders();
@@ -3793,6 +3834,7 @@ function cmsInitCourierAvailableOrders() {
     });
 }
 
+// Render route capacity and asynchronously combine its itinerary with persisted stop progress.
 function cmsRenderCourierRoutePage(result, requestId) {
     const route = result.route;
     const routeOrders = Array.isArray(result.route_orders) ? result.route_orders : [];
@@ -3927,6 +3969,7 @@ function cmsRenderCourierRoutePage(result, requestId) {
     });
 }
 
+// Derive stop controls and delivery-proof eligibility from the route's next persisted stop.
 function cmsRenderCourierRouteProgress(route, payload, routeOrders = []) {
     const unavailable = document.getElementById('courierRouteUnavailable');
     const panel = document.getElementById('courierRouteProgressPanel');
@@ -4062,6 +4105,7 @@ function cmsRenderCourierRouteProgress(route, payload, routeOrders = []) {
         : '';
 }
 
+// Load the current Courier route and ignore responses superseded by a newer refresh.
 async function cmsLoadCourierRoutePage() {
     const map = document.getElementById('courierRouteMap');
     if (!map) return;
@@ -4088,12 +4132,14 @@ async function cmsLoadCourierRoutePage() {
     }
 }
 
+// Delegate weighing-list refreshes to the Return-to-Origin page module when it is loaded.
 async function cmsRefreshCourierWeighList() {
     if (typeof window.rtoLoadCourierWeighList === 'function') {
         await window.rtoLoadCourierWeighList();
     }
 }
 
+// Bind route lifecycle actions and validate photo or signature proof before submission.
 function cmsInitDatabaseCourierRoute() {
     const map = document.getElementById('courierRouteMap');
     if (!map) return;
@@ -4330,6 +4376,7 @@ function cmsInitDatabaseCourierRoute() {
     });
 }
 
+// Enable delivery confirmation only when the selected proof is present and valid.
 function cmsUpdateDatabaseEpodSubmitButton() {
     const panel = document.getElementById('courierEpodPanel');
     const submit = document.getElementById('courierSubmitDeliveryProof');
@@ -4358,6 +4405,7 @@ function cmsSetDatabaseEpodMessage(message, isError) {
         (message ? '' : ' d-none');
 }
 
+// Release preview resources and reset both photo and signature proof controls.
 function cmsClearDatabaseCourierProof() {
     const input = document.getElementById('courierEpodPhoto');
     if (input) input.value = '';
@@ -5068,6 +5116,7 @@ document.addEventListener('DOMContentLoaded', async () => {
         }
         const orderForm = document.getElementById('createOrderForm');
         if (orderForm) cmsBindOrderFormValidation(orderForm);
+        // Restore the initial example map and a single empty product row after order submission.
         function resetOrderForm() {
             const productRows = orderForm.querySelector('#productRows');
             [...productRows.querySelectorAll('.cms-product-row')].slice(1).forEach(row => row.remove());

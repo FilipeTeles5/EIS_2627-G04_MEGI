@@ -6,6 +6,7 @@ namespace Movio\DAL;
 use PDO;
 use PDOException;
 
+// Updates the status of pending payment attempts.
 final class PaymentRepository
 {
     private PDO $pdo;
@@ -15,6 +16,7 @@ final class PaymentRepository
         $this->pdo = $pdo;
     }
 
+    // Update a payment attempt only if it remains pending.
     public function updatePendingPaymentStatus(
         int $paymentId,
         string $status,

@@ -29,8 +29,10 @@ require_once dirname(__DIR__) . '/BLL/DeliveryProposalService.php';
 require_once dirname(__DIR__) . '/BLL/DeliveryProposalWorkflowService.php';
 require_once dirname(__DIR__) . '/Services/VehicleDocumentStorage.php';
 
+// Wires the proposal workflow to its repositories and route-pooling service.
 final class DeliveryProposalWorkflowFactory
 {
+    // Assemble the shared repositories and services used by the proposal dispatch workflow.
     public static function create(PDO $pdo): DeliveryProposalWorkflowService
     {
         $documentStorage = new VehicleDocumentStorage();

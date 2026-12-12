@@ -12,6 +12,7 @@ require_once dirname(__DIR__, 2) . '/src/BLL/StaffVehicleReviewService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/VehicleDocumentPolicy.php';
 require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
 
+// List vehicle applications or record the Staff review decision and comment.
 $staffId = movioRequireRole('staff');
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 if (!in_array($method, ['GET', 'PUT'], true)) {
@@ -46,6 +47,7 @@ try {
     if (!$pdo->beginTransaction()) {
         throw new PDOException('Could not start the vehicle review transaction.');
     }
+    // Save the review decision and related status changes as one transaction.
     $result = $service->decide(
         $staffId,
         (int) $vehicleId,

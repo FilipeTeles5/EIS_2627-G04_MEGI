@@ -53,6 +53,7 @@ $passed = 0;
 $failures = [];
 $temporaryFiles = [];
 $temporaryDirectories = [];
+// Run each assertion independently and collect pass/fail results so later tests still execute.
 $test = static function (string $name, callable $assertion) use (&$passed, &$failures): void {
     try {
         $assertion();
@@ -64,6 +65,7 @@ $test = static function (string $name, callable $assertion) use (&$passed, &$fai
     }
 };
 
+// Check session identity and courier starting-location input.
 $test('session identity rejects invalid roles and user IDs', static function (): void {
     $_SESSION = ['user_id' => 42, 'role' => 'dispatcher'];
     if (movioCurrentUser() !== null) {
@@ -179,6 +181,7 @@ $test('Dispatch locations prefer completed deliveries and use initial coordinate
     }
 });
 
+// In-memory account repository used to isolate authentication tests from the database.
 class MovioTestAuthRepository extends \Movio\DAL\AuthRepository
 {
     public array|false $account = false;
@@ -221,6 +224,7 @@ class MovioTestAuthRepository extends \Movio\DAL\AuthRepository
 
 $authRepository = new MovioTestAuthRepository();
 $authService = new \Movio\BLL\AuthService($authRepository);
+// Verify registration, login, and current-session authorization rules.
 $test('active sessions revalidate current account role and approval status', static function () use (
     $authRepository,
     $authService
@@ -307,6 +311,7 @@ $test('registration approval is selected by account role', static function () us
         }
     }
 });
+// Verify that an operation throws the expected exception type.
 $assertThrows = static function (string $expectedClass, callable $operation): void {
     try {
         $operation();
@@ -353,6 +358,7 @@ $validLicence = [
     'expiry_date' => (new DateTimeImmutable('today'))->modify('+90 days')->format('Y-m-d'),
     'categories' => ['AM', 'B'],
 ];
+// Validate licence data and reject invalid categories, dates, and duplicates.
 $test('driving licence numbers accept international formats and trim outer spaces', static function () use (
     $assertThrows,
     $validLicence
@@ -523,6 +529,7 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     $eligibilityService = new \Movio\BLL\DrivingLicenceVehicleEligibilityService(
         new \Movio\DAL\DrivingLicenceVehicleEligibilityRepository($eligibilityPdo)
     );
+    // Exercise licence-based vehicle eligibility and document requirements.
     $test('driving licence categories govern the compatible vehicle types', static function () use (
         $eligibilityService
     ): void {
@@ -913,6 +920,7 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
         )'
     );
     $registrationRepository = new \Movio\DAL\AuthRepository($registrationPdo);
+    // Cover licence persistence, courier updates, and staff review decisions.
     $test('database registration persists a Courier licence and multiple categories', static function () use (
         $registrationPdo,
         $registrationRepository,
@@ -1391,6 +1399,7 @@ if (in_array('sqlite', PDO::getAvailableDrivers(), true)) {
     });
 }
 
+// PDO statement test double that returns configured courier-history rows.
 class MovioTestCourierOrderHistoryStatement extends PDOStatement
 {
     private array $rows;
@@ -1413,6 +1422,7 @@ class MovioTestCourierOrderHistoryStatement extends PDOStatement
     }
 }
 
+// PDO test double that verifies courier-history queries are scoped to the route owner.
 class MovioTestCourierOrderHistoryPDO extends PDO
 {
     private array $rows;
@@ -1423,6 +1433,7 @@ class MovioTestCourierOrderHistoryPDO extends PDO
         $this->rows = $rows;
     }
 
+    // Reject history queries that omit courier ownership before returning fixture rows.
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         if (strpos($query, 'assigned_route.courier_id = :courier_id') === false) {
@@ -1434,6 +1445,7 @@ class MovioTestCourierOrderHistoryPDO extends PDO
     }
 }
 
+// PDO statement test double for configured RTO order, load, and update results.
 class MovioTestRtoStatement extends PDOStatement
 {
     private array|false $order;
@@ -1468,6 +1480,7 @@ class MovioTestRtoStatement extends PDOStatement
     }
 }
 
+// PDO test double that records RTO weight updates and reassignment markers.
 class MovioTestRtoPDO extends PDO
 {
     private array|false $order;
@@ -1487,6 +1500,7 @@ class MovioTestRtoPDO extends PDO
         $this->routeCapacityRows = $routeCapacityRows;
     }
 
+    // Route RTO repository query patterns to the corresponding in-memory fixture result.
     public function prepare(string $query, array $options = []): PDOStatement|false
     {
         if (strpos($query, 'assigned.status NOT IN') !== false) {
@@ -1514,6 +1528,7 @@ class MovioTestRtoPDO extends PDO
     }
 }
 
+// PDO statement test double that forwards RTO resolution operations to its fixture.
 class MovioTestRtoResolutionStatement extends PDOStatement
 {
     private MovioTestRtoResolutionPDO $pdo;
@@ -1544,6 +1559,7 @@ class MovioTestRtoResolutionStatement extends PDOStatement
     }
 }
 
+// In-memory PDO fixture for testing incident and order-status resolution together.
 class MovioTestRtoResolutionPDO extends PDO
 {
     public array $incident;
@@ -1567,6 +1583,7 @@ class MovioTestRtoResolutionPDO extends PDO
         return new MovioTestRtoResolutionStatement($this, $query);
     }
 
+    // Apply supported RTO update statements to the in-memory fixture state.
     public function executeStatement(string $query, array $params): array
     {
         if (strpos($query, 'SELECT incident.incident_id, incident.order_id, incident.status') !== false) {
@@ -1676,6 +1693,7 @@ $historyPdo = new MovioTestCourierOrderHistoryPDO($historyRows);
 $historyService = new \Movio\BLL\CourierOrderHistoryService(
     new \Movio\DAL\CourierOrderHistoryRepository($historyPdo)
 );
+// Confirm courier history and client tracking remain owner-scoped.
 $test('completed Courier history includes order details and scopes by session Courier', static function () use (
     $historyService,
     $historyPdo
@@ -1798,6 +1816,7 @@ $test('Client tracking returns owned order data, logged statuses and proof witho
     });
 });
 
+// Check registration-role restrictions before capacity and payment scenarios.
 $test('registration rejects unsupported self-registration roles', static function () use (
     $authService,
     $assertThrows
@@ -1813,6 +1832,7 @@ $test('registration rejects unsupported self-registration roles', static functio
         ], 'TestPassword123');
     });
 });
+// Build a small PNG test image from pixel data supplied by the test.
 $makePng = static function (int $width, int $height, callable $pixel): string {
     $scanlines = '';
     for ($y = 0; $y < $height; $y++) {
@@ -1832,6 +1852,7 @@ $makePng = static function (int $width, int $height, callable $pixel): string {
         $chunk('IDAT', gzcompress($scanlines)) .
         $chunk('IEND', '');
 };
+// Create a fixture file and register it for cleanup at the end of the test run.
 $writeTemporaryFile = static function (string $bytes) use (&$temporaryFiles): string {
     $path = tempnam(sys_get_temp_dir(), 'movio-wp2-');
     if ($path === false || file_put_contents($path, $bytes) === false) {
@@ -1842,6 +1863,7 @@ $writeTemporaryFile = static function (string $bytes) use (&$temporaryFiles): st
 };
 
 $vehicle = ['max_weight_kg' => 100, 'max_vol_m3' => 0.5];
+// Test route capacity, reweighing, and RTO payment/status transitions.
 $test('weight capacity accepts values within the limit', static function () use ($vehicle): void {
     \Movio\BLL\RoutePoolService::assertCapacityWithinVehicle($vehicle, 99.9, 0.4);
 });
@@ -1998,6 +2020,7 @@ $test('payment return uses the persisted status and only the first confirmation 
         throw new RuntimeException('A stale gateway response overrode or misreported the persisted payment status.');
     }
 });
+// Check staff access controls and vehicle-review restrictions.
 $test('Staff Courier access transitions are controlled and active routes block suspension', static function () use (
     $assertThrows
 ): void {
@@ -2284,6 +2307,7 @@ $loadPdo->exec(
 );
 $routePoolRepository = new \Movio\DAL\RoutePoolRepository($loadPdo);
 $proximityRepository = new \Movio\DAL\CourierProximityRepository($loadPdo);
+// Compare calculated route load with expected weight and volume within the test tolerance.
 $assertLoad = static function (array $load, float $weight, float $volume): void {
     if (
         abs((float) $load['weight_kg'] - $weight) > 0.0001 ||
@@ -2292,6 +2316,7 @@ $assertLoad = static function (array $load, float $weight, float $volume): void 
         throw new RuntimeException('Unexpected vehicle load: ' . json_encode($load));
     }
 };
+// Cover measured loads, proposal cycles, and reassignment release.
 $test('measured weight replaces declared weight when calculating route capacity', static function () use (
     $assertLoad,
     $routePoolRepository,
@@ -2540,6 +2565,7 @@ $orders = [
     ['order_id' => 10, 'origin_lat' => 41.00, 'origin_long' => -8.60, 'dest_lat' => 41.03, 'dest_long' => -8.59],
     ['order_id' => 11, 'origin_lat' => 41.02, 'origin_long' => -8.62, 'dest_lat' => 41.05, 'dest_long' => -8.58],
 ];
+// Verify route-stop ordering and private delivery-proof validation.
 $test('stop sequence is stable regardless of input order', static function () use ($orders): void {
     $sequence = \Movio\BLL\CourierRouteMapService::buildStopSequence($orders);
     $reversedSequence = \Movio\BLL\CourierRouteMapService::buildStopSequence(array_reverse($orders));
@@ -2715,6 +2741,7 @@ $test('vehicle document references cannot escape private storage', static functi
         throw new RuntimeException('An unsafe vehicle document reference was accepted.');
     }
 });
+// Check supported product categories and rejection of unknown values.
 $test('product category validation accepts every database enum value', static function (): void {
     foreach (\Movio\Services\ProductCategory::VALUES as $category) {
         if (!\Movio\Services\ProductCategory::isValid($category)) {

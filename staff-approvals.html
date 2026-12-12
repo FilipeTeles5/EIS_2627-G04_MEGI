@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- Define the Staff review page metadata and shared styles. -->
     <meta charset="utf-8">
     <title>Courier and vehicle reviews | Movio</title>
     <meta content="width=device-width, initial-scale=1.0" name="viewport">
@@ -52,6 +53,7 @@
 
     <div class="cms-panel p-4 mb-4">
       <div class="cms-panel-title"><div><h4>Driving licence information</h4><small>Review declared licence details independently of Courier account approval</small></div></div>
+      <!-- Review the licence details declared by each Courier. -->
       <div class="table-responsive"><table class="table cms-table"><thead><tr><th>Courier</th><th>Driving licence information</th><th>Licence approval</th><th>Courier account</th><th>Decision</th></tr></thead><tbody id="drivingLicenceReviewsBody">
       </tbody></table></div>
     </div>
@@ -108,6 +110,7 @@
 <div class="modal fade" id="rejectReasonModal" tabindex="-1" role="dialog" aria-labelledby="rejectReasonModalTitle" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered" role="document">
     <div class="modal-content">
+      <!-- Collect the reason for rejecting an application or vehicle. -->
       <form id="rejectReasonForm" novalidate>
         <div class="modal-header">
           <h5 class="modal-title" id="rejectReasonModalTitle">Record decision</h5>
@@ -131,6 +134,7 @@
     </div>
   </div>
 </div>
+<!-- Show the selected Courier's account, licence, and vehicle details. -->
 <div class="modal fade" id="staffCourierDetailsModal" tabindex="-1" role="dialog" aria-labelledby="staffCourierDetailsTitle" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable modal-lg" role="document">
     <div class="modal-content">

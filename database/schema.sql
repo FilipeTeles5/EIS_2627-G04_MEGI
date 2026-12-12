@@ -1,3 +1,4 @@
+-- Create the shared Movio database with Unicode support for names and text.
 CREATE DATABASE IF NOT EXISTS movio
     CHARACTER SET utf8mb4
     COLLATE utf8mb4_unicode_ci;
@@ -50,6 +51,7 @@ CREATE TABLE IF NOT EXISTS driving_licences (
         ON UPDATE CASCADE ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Normalize each licence's permitted categories into a separate relation.
 CREATE TABLE IF NOT EXISTS driving_licence_categories (
     licence_id INT UNSIGNED NOT NULL,
     category ENUM('AM', 'A1', 'A2', 'A', 'B1', 'B', 'BE', 'C1', 'C1E', 'C', 'CE') NOT NULL,
@@ -74,6 +76,7 @@ CREATE TABLE IF NOT EXISTS vehicle_types (
         CHECK (max_vol_m3 >= 0)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Store each Courier's vehicle details, capacity, documents, and approval state.
 CREATE TABLE IF NOT EXISTS vehicles (
     vehicle_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
     courier_id INT UNSIGNED NOT NULL,
@@ -100,6 +103,7 @@ CREATE TABLE IF NOT EXISTS vehicles (
         ON UPDATE CASCADE ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Preserve the Staff decisions and comments made during vehicle reviews.
 CREATE TABLE IF NOT EXISTS vehicle_audit (
     audit_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
     vehicle_id INT UNSIGNED NOT NULL,
@@ -173,6 +177,7 @@ CREATE TABLE IF NOT EXISTS orders (
         ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Store the parcel descriptions and declared measurements attached to each order.
 CREATE TABLE IF NOT EXISTS products (
     product_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
     order_id BIGINT UNSIGNED NOT NULL,
@@ -199,6 +204,7 @@ CREATE TABLE IF NOT EXISTS products (
         ON UPDATE CASCADE ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Record the single proof-of-delivery file associated with each order.
 CREATE TABLE IF NOT EXISTS epods (
     epod_id INT UNSIGNED NOT NULL AUTO_INCREMENT,
     order_id BIGINT UNSIGNED NOT NULL,
@@ -212,6 +218,7 @@ CREATE TABLE IF NOT EXISTS epods (
         ON UPDATE CASCADE ON DELETE RESTRICT
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Keep an auditable history of order status changes and the users who made them.
 CREATE TABLE IF NOT EXISTS order_status_log (
     log_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     order_id BIGINT UNSIGNED NOT NULL,
@@ -247,6 +254,7 @@ CREATE TABLE IF NOT EXISTS notifications (
         ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- Hold the single configurable pricing rate set used for new quotes.
 CREATE TABLE IF NOT EXISTS pricing_config (
     config_id TINYINT UNSIGNED NOT NULL,
     fee_base DECIMAL(10, 2) NOT NULL,
@@ -356,6 +364,7 @@ CREATE TABLE IF NOT EXISTS delivery_proposals (
 
 -- config_id 1 is the single active pricing configuration; orders keep their quoted total.
 -- Courier-facing code should read this view so unpaid orders cannot be offered.
+-- Offer paid, unassigned orders only when no payment or proposal is still pending.
 CREATE OR REPLACE VIEW courier_available_orders AS
 SELECT o.*
 FROM orders AS o
@@ -382,6 +391,7 @@ WHERE o.route_id IS NULL
         AND proposal.status = 'pending'
   );
 
+-- Apply the same payment and proposal safeguards to orders released to all Couriers.
 CREATE OR REPLACE VIEW courier_general_available_orders AS
 SELECT o.*
 FROM orders AS o

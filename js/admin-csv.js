@@ -1,5 +1,6 @@
 // Admin backoffice: CSV export links and CSV import with a list of row errors (spec section 6).
 
+// Render import feedback as text and cap long row-error lists for readability.
 function adminCsvShowResult(type, lines) {
     const result = document.getElementById('csvImportResult');
     result.replaceChildren();
@@ -24,6 +25,7 @@ function adminCsvShowResult(type, lines) {
     }
 }
 
+// Validate the selected file, submit it, and refresh Admin data affected by the import.
 async function adminCsvImport(event) {
     event.preventDefault();
     const form = event.target;

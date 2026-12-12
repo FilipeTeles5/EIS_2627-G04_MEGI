@@ -9,6 +9,7 @@
     let debounceTimer = null;
     let activeRequest = null;
 
+    // Abort any outstanding request before clearing its displayed quote.
     function clearQuote(message) {
         if (activeRequest) {
             activeRequest.abort();
@@ -25,6 +26,7 @@
         return Number.isFinite(value) && value > 0 ? value : null;
     }
 
+    // Cancel superseded quotes so a slower response cannot replace newer form values.
     async function requestQuote() {
         const originLat = Number(form.elements.originLat.value);
         const originLong = Number(form.elements.originLng.value);
@@ -103,6 +105,7 @@
         }
     }
 
+    // Debounce input bursts so edits trigger one quote request after typing pauses.
     function scheduleQuote() {
         window.clearTimeout(debounceTimer);
         debounceTimer = window.setTimeout(requestQuote, 500);

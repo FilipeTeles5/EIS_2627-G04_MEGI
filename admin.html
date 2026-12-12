@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- Define the dashboard metadata and load shared page styles. -->
     <meta charset="utf-8">
     <title>Admin Dashboard | Movio</title>
     <meta content="width=device-width, initial-scale=1.0" name="viewport">
@@ -43,6 +44,7 @@
 <!-- Main content section containing the primary information and actions for this page. -->
 <section class="container-fluid py-5">
   <div class="container">
+    <!-- Account, Courier, Staff, and route summary cards. -->
     <div class="row">
       <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="kpiClients">—</div><small>Clients</small></div></div>
       <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="kpiCouriers">—</div><small>Approved couriers</small></div></div>
@@ -59,6 +61,7 @@
     </div>
     <p id="adminAnalyticsStatus" class="text-danger mb-0" role="status" aria-live="polite"></p>
 
+    <!-- Delivery status and account-management panels. -->
     <div class="row mt-3">
       <div class="col-lg-7 mb-4">
         <div class="cms-panel p-4 h-100">
@@ -78,6 +81,7 @@
       </div>
     </div>
 
+    <!-- Revenue by month and approved fleet breakdown. -->
     <div class="row">
       <div class="col-lg-7 mb-4">
         <div class="cms-panel p-4 h-100">
@@ -93,6 +97,7 @@
       </div>
     </div>
 
+    <!-- Payment statuses and weight-related RTO summaries. -->
     <div class="row">
       <div class="col-lg-7 mb-4">
         <div class="cms-panel p-4 h-100">
@@ -138,6 +143,7 @@
                 <a href="api/admin/csv-export.php?type=vehicles&amp;template=1" download>vehicles</a> ·
                 <a href="api/admin/csv-export.php?type=orders&amp;template=1" download>orders</a>
               </p>
+              <!-- Select a dataset and upload its CSV file for import. -->
               <form id="csvImportForm" novalidate>
                 <div class="form-row">
                   <div class="form-group col-md-5">
@@ -164,10 +170,12 @@
       </div>
     </div>
 
+    <!-- Admin controls for updating the delivery pricing rates. -->
     <div class="row mt-3">
       <div class="col-lg-8 mb-4">
         <div class="cms-panel p-4">
           <div class="cms-panel-title"><div><h4>Pricing configuration</h4><small>Set the rates used for new delivery quotes</small></div></div>
+          <!-- Save the base fee and per-kilometre and per-kilogram rates. -->
           <form id="pricingConfigForm" novalidate>
             <div class="form-row">
               <div class="form-group col-md-4">

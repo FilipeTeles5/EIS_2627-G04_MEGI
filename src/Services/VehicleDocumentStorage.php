@@ -9,6 +9,7 @@ use RuntimeException;
 
 require_once __DIR__ . '/EpodStorage.php';
 
+// Validates and manages private vehicle-insurance and inspection documents.
 final class VehicleDocumentStorage
 {
     private const MAX_FILE_BYTES = 5242880;
@@ -21,6 +22,7 @@ final class VehicleDocumentStorage
         $this->imageValidator = $imageValidator ?? new EpodStorage();
     }
 
+    // Validate and privately store an optional or required PDF/image upload under a random filename.
     public function storeUploadedDocument(?array $upload, bool $required = true): ?string
     {
         if ($upload === null) {
@@ -70,6 +72,7 @@ final class VehicleDocumentStorage
         return $filename;
     }
 
+    // Resolve a safe filename and revalidate its actual file content and extension.
     public function inspectStoredDocument(?string $filename): array|false
     {
         if (!is_string($filename) ||
@@ -98,6 +101,7 @@ final class VehicleDocumentStorage
         return ['path' => $path] + $document;
     }
 
+    // Remove a stored document only after resolving it inside the private directory.
     public function deleteStoredDocument(?string $filename): void
     {
         if ($filename === null || $filename === '') {
@@ -120,6 +124,7 @@ final class VehicleDocumentStorage
         }
     }
 
+    // Classify a document as missing, invalid, expired, expiring soon, or valid.
     public function documentStatus(?string $expiryDate, ?string $filename): string
     {
         if ($filename === null || $filename === '') {
@@ -155,6 +160,7 @@ final class VehicleDocumentStorage
         return in_array($this->documentStatus($expiryDate, $filename), ['valid', 'expiring'], true);
     }
 
+    // Enforce size and format checks, including PDF boundary markers and image validation.
     private function validateDocumentFile(string $path): array
     {
         $size = @filesize($path);
@@ -196,6 +202,7 @@ final class VehicleDocumentStorage
         return ['mime_type' => $mimeType, 'extension' => $image['extension']];
     }
 
+    // Resolve a writable private directory outside the web root and secure its permissions.
     private function storageDirectory(bool $create): ?string
     {
         $configured = getenv('VEHICLE_DOCUMENTS_DIR');
@@ -239,6 +246,7 @@ final class VehicleDocumentStorage
         return $directory;
     }
 
+    // Recognize absolute paths according to the host operating system.
     private function isAbsolutePath(string $path): bool
     {
         if (DIRECTORY_SEPARATOR === '\\') {
@@ -247,6 +255,7 @@ final class VehicleDocumentStorage
         return str_starts_with($path, DIRECTORY_SEPARATOR);
     }
 
+    // Compare normalized paths safely, including case-insensitive Windows paths.
     private function isSameOrChildPath(string $candidate, string $parent): bool
     {
         $candidate = rtrim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $candidate), DIRECTORY_SEPARATOR);

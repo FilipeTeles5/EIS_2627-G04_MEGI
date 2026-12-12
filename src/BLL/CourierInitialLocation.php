@@ -5,8 +5,10 @@ namespace Movio\BLL;
 
 use InvalidArgumentException;
 
+// Normalizes an optional latitude/longitude pair for a courier starting location.
 final class CourierInitialLocation
 {
+    // Normalize both optional coordinates, requiring either a complete valid pair or two blank values.
     public static function fromInput(mixed $latitude, mixed $longitude): ?array
     {
         $latitude = self::parseCoordinate($latitude, -90.0, 90.0, 'latitude');
@@ -25,6 +27,7 @@ final class CourierInitialLocation
         ];
     }
 
+    // Convert a nullable coordinate input to a finite number within its geographic bounds.
     private static function parseCoordinate(
         mixed $value,
         float $minimum,

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Movio\Services;
 
+// Validates product categories against the supported set.
 final class ProductCategory
 {
     public const VALUES = [

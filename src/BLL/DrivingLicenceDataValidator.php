@@ -5,10 +5,12 @@ namespace Movio\BLL;
 
 use InvalidArgumentException;
 
+// Validates submitted driving-licence numbers, categories, and expiry dates.
 final class DrivingLicenceDataValidator
 {
     private const ALLOWED_CATEGORIES = ['AM', 'A1', 'A2', 'A', 'B1', 'B', 'BE', 'C1', 'C1E', 'C', 'CE'];
 
+    // Normalize and validate licence number, unique supported categories, and a valid nonexpired date.
     public static function validate(array $licence): array
     {
         $number = $licence['number'] ?? null;

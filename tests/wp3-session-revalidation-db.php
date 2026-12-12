@@ -12,6 +12,7 @@ if (!$pdo instanceof PDO) {
     throw new RuntimeException('The database configuration did not return a PDO connection.');
 }
 
+// Use existing staff and courier accounts to verify current authorization state.
 $staffId = (int) $pdo->query(
     "SELECT user_id FROM users WHERE role = 'staff' ORDER BY user_id LIMIT 1"
 )->fetchColumn();
@@ -23,6 +24,7 @@ if ($staffId < 1 || $courierId < 1) {
 }
 
 $authService = new AuthService(new AuthRepository($pdo));
+// Apply temporary approval and role changes transactionally, then roll them back.
 $pdo->beginTransaction();
 try {
     $updateApproval = $pdo->prepare(

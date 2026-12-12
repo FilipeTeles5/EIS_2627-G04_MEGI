@@ -26,6 +26,7 @@ require_once dirname(__DIR__, 2) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorage.php';
 require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
 
+// Log diagnostic details privately when possible instead of returning them to the caller.
 function movioLogEpodFailure(string $stage, Throwable $exception): void
 {
     $driverDetails = $exception instanceof PDOException && is_array($exception->errorInfo)
@@ -79,6 +80,7 @@ function movioLogEpodFailure(string $stage, Throwable $exception): void
 
 function movioRollbackEpodTransaction(?PDO $pdo): void
 {
+    // Keep rollback failures from hiding the original delivery error.
     try {
         if ($pdo instanceof PDO && $pdo->inTransaction()) {
             $pdo->rollBack();
@@ -94,12 +96,14 @@ function movioRemoveUncommittedEpod(?string $filePath, EpodStorage $storage): vo
         return;
     }
     try {
+        // Remove a proof file if its database transaction did not commit.
         $storage->deleteStoredFile($filePath);
     } catch (EpodStorageException $exception) {
         movioLogEpodFailure('cleanup', $exception);
     }
 }
 
+// Validate the uploaded proof, store it, and complete the delivery transactionally.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     header('Allow: POST');
     movioRespond(405, ['error' => 'Method not allowed. Use POST.']);

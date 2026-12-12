@@ -8,6 +8,7 @@ require_once dirname(__DIR__, 2) . '/src/BLL/StaffCourierAccessService.php';
 use Movio\BLL\StaffCourierAccessService;
 use Movio\DAL\StaffCourierAccessRepository;
 
+// List Courier applications/details or record a Staff access decision.
 movioRequireRole('staff');
 
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
@@ -49,6 +50,7 @@ try {
     if (!$pdo->beginTransaction()) {
         throw new PDOException('Could not start the Courier access update transaction.');
     }
+    // Keep the access change and its related updates in one transaction.
     $result = $service->changeAccess(
         (int) $userId,
         $decision,

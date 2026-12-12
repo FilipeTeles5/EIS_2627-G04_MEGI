@@ -11,6 +11,7 @@ use PDOException;
 use RuntimeException;
 use Throwable;
 
+// Applies ownership, validation, and status rules to courier driving-licence changes.
 final class CourierDrivingLicenceService
 {
     private PDO $pdo;
@@ -27,6 +28,7 @@ final class CourierDrivingLicenceService
         $this->vehicleEligibility = $vehicleEligibility;
     }
 
+    // Combine the courier licence, eligible vehicle types, active-route state, and review message.
     public function getOwnLicence(int $courierId): array
     {
         $this->assertCourierId($courierId);
@@ -62,6 +64,7 @@ final class CourierDrivingLicenceService
         ];
     }
 
+    // Validate permitted fields, prevent edits on active routes, and save changed licence data transactionally.
     public function saveOwnLicence(int $courierId, array $request): array
     {
         $this->assertCourierId($courierId);
@@ -115,6 +118,7 @@ final class CourierDrivingLicenceService
         ];
     }
 
+    // Compare licence identity, expiry, and categories independent of category order.
     private function matches(array $currentLicence, array $licence): bool
     {
         $currentCategories = $currentLicence['categories'];
@@ -127,6 +131,7 @@ final class CourierDrivingLicenceService
             $currentCategories === $newCategories;
     }
 
+    // Choose the courier-facing message from expiry, review status, and vehicle eligibility.
     private function getStatusMessage(
         string $approvalStatus,
         bool $expired,

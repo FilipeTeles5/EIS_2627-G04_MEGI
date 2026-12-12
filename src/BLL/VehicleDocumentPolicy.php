@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace Movio\BLL;
 
+// Defines which vehicle types require registration plates and supporting documents.
 final class VehicleDocumentPolicy
 {
     public static function requiresLicensePlate(string $vehicleType): bool

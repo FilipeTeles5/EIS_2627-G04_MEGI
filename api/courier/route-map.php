@@ -20,6 +20,7 @@ require_once dirname(__DIR__, 2) . '/src/Services/EpodStorageException.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorage.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierRouteMapService.php';
 
+// Build the signed-in Courier's road itinerary and include relevant order history.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     header('Allow: GET');
     movioRespond(405, ['error' => 'Method not allowed. Use GET.']);

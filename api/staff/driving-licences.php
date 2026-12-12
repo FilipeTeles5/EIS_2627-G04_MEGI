@@ -11,6 +11,7 @@ use Movio\DAL\StaffDrivingLicenceReviewRepository;
 require_once dirname(__DIR__, 2) . '/src/DAL/StaffDrivingLicenceReviewRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/StaffDrivingLicenceReviewService.php';
 
+// List submitted Courier licences or save a Staff review decision.
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 if (!in_array($method, ['GET', 'PUT'], true)) {
     header('Allow: GET, PUT');
@@ -40,6 +41,7 @@ try {
     if (!$pdo->beginTransaction()) {
         throw new PDOException('Could not start the driving licence review transaction.');
     }
+    // Persist the review decision within the active database transaction.
     $result = $service->decide((int) $courierId, $request['decision'] ?? null);
     if (!$pdo->commit()) {
         throw new PDOException('Could not commit the driving licence review decision.');

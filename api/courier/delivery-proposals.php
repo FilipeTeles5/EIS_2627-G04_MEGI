@@ -6,6 +6,7 @@ use Movio\BLL\DeliveryProposalWorkflowFactory;
 require_once dirname(__DIR__) . '/bootstrap.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/DeliveryProposalWorkflowFactory.php';
 
+// List pending proposals and available orders, or accept an order or respond to a proposal.
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 if (!in_array($method, ['GET', 'POST'], true)) {
     header('Allow: GET, POST');

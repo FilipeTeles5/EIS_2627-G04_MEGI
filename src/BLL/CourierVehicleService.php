@@ -9,6 +9,7 @@ use Movio\Services\VehicleDocumentStorage;
 use RuntimeException;
 use Throwable;
 
+// Validates courier vehicle details and manages their documents and approval data.
 final class CourierVehicleService
 {
     private CourierVehicleRepository $repository;
@@ -25,6 +26,7 @@ final class CourierVehicleService
         $this->documentStorage = $documentStorage ?? new VehicleDocumentStorage();
     }
 
+    // Add document and licence eligibility results to the courier’s vehicles and available vehicle types.
     public function getVehicleData(int $courierId): array
     {
         $vehicles = $this->repository->getVehiclesByCourier($courierId);
@@ -75,6 +77,7 @@ final class CourierVehicleService
         ];
     }
 
+    // Validate vehicle details and uploads, persist the vehicle, and remove files if registration fails.
     public function registerVehicle(int $courierId, array $request, array $uploads): array
     {
         $model = trim((string) ($request['model'] ?? ''));
@@ -165,6 +168,7 @@ final class CourierVehicleService
         ];
     }
 
+    // Validate and save vehicle changes, reset review when needed, and return document refs for cleanup.
     public function updateVehicle(
         int $courierId,
         array $request,
@@ -241,6 +245,7 @@ final class CourierVehicleService
                 $storedDocuments[] = $inspectionDocument;
             }
 
+            // Track document changes separately from vehicle fields to identify files that may need cleanup.
             $documentsChanged = $insuranceDocument !== null ||
                 $inspectionDocument !== null ||
                 $insuranceExpiry !== $vehicle['insurance_expiry_date'] ||
@@ -272,6 +277,7 @@ final class CourierVehicleService
             throw $exception;
         }
 
+        // Collect replaced file references for cleanup after the caller completes the update.
         $oldDocuments = [];
         if ($insuranceDocument !== null && is_string($vehicle['insurance_expiry_doc']) &&
             preg_match('/\A[a-f0-9]{64}\.(?:pdf|jpg|png)\z/D', $vehicle['insurance_expiry_doc'])) {
@@ -299,6 +305,7 @@ final class CourierVehicleService
         ];
     }
 
+    // Filter approved vehicles by valid required documents and current licence eligibility.
     public function getApprovedVehicles(int $courierId, bool $forUpdate = false): array
     {
         $eligibility = $this->drivingLicenceEligibility->getCourierEligibility($courierId, $forUpdate);
@@ -312,6 +319,7 @@ final class CourierVehicleService
         ));
     }
 
+    // Return one approved vehicle only when its documents and licence requirements remain valid.
     public function getApprovedVehicle(int $courierId, int $vehicleId, bool $forUpdate = false): array|false
     {
         $vehicle = $this->repository->getApprovedVehicle($courierId, $vehicleId);
@@ -332,6 +340,7 @@ final class CourierVehicleService
         return $this->documentStorage->documentStatus($expiryDate, $filename);
     }
 
+    // Require eligible insurance and inspection records only for vehicle types that need them.
     public function hasValidDocuments(array $vehicle): bool
     {
         if (!VehicleDocumentPolicy::requiresDocuments($vehicle['type_name'])) {
@@ -355,6 +364,7 @@ final class CourierVehicleService
         );
     }
 
+    // Parse an exact calendar date and reject missing required or already expired dates.
     private function validateExpiryDate(
         mixed $value,
         string $fieldName,
@@ -382,6 +392,7 @@ final class CourierVehicleService
         return $value;
     }
 
+    // Normalize and validate Portuguese plates, omitting plates for vehicle types that do not require them.
     private function validateLicensePlate(mixed $value, string $typeName): ?string
     {
         if ($value !== null && !is_string($value)) {
@@ -398,6 +409,7 @@ final class CourierVehicleService
         return $licensePlate;
     }
 
+    // Best-effort delete newly stored documents after a failed vehicle update.
     private function cleanupDocuments(array $filenames): void
     {
         foreach ($filenames as $filename) {

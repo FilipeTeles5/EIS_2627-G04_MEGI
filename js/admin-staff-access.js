@@ -32,6 +32,7 @@ function staffAccessRow(staff) {
     return row;
 }
 
+// Replace the account table from the server's current access decisions.
 async function staffAccessLoad() {
     const table = document.getElementById('staffAccessTable');
     const result = await cmsAuthRequest('api/admin/staff-access.php', 'GET');
@@ -52,6 +53,7 @@ async function staffAccessLoad() {
     result.staff.forEach(staff => table.appendChild(staffAccessRow(staff)));
 }
 
+// Confirm and submit one access change, then refresh both Staff views.
 async function staffAccessChange(button) {
     const userId = Number(button.dataset.staffAccessUser);
     const action = button.dataset.staffAccessAction;

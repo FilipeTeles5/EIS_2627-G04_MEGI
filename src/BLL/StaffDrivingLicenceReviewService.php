@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Movio\DAL\StaffDrivingLicenceReviewRepository;
 use OutOfBoundsException;
 
+// Loads courier licence reviews and applies staff decisions.
 final class StaffDrivingLicenceReviewService
 {
     private StaffDrivingLicenceReviewRepository $repository;
@@ -17,6 +18,7 @@ final class StaffDrivingLicenceReviewService
         $this->repository = $repository;
     }
 
+    // Normalize licence categories and expose missing, approval, and expiry details for staff.
     public function getCourierReviews(): array
     {
         $couriers = $this->repository->getCourierReviews();
@@ -46,6 +48,7 @@ final class StaffDrivingLicenceReviewService
         return ['couriers' => $couriers];
     }
 
+    // Apply an allowed staff decision only to a pending, nonexpired courier licence.
     public function decide(int $courierId, mixed $decision): array
     {
         if ($courierId < 1) {
@@ -75,6 +78,7 @@ final class StaffDrivingLicenceReviewService
         ];
     }
 
+    // Validate the stored expiry date before checking whether it has passed.
     private function isExpired(mixed $expiryDate): bool
     {
         if (

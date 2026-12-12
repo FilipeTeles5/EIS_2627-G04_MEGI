@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Persists proposal states and queries dispatch eligibility and availability.
 final class DeliveryProposalRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class DeliveryProposalRepository
         $this->pdo = $pdo;
     }
 
+    // Lock dispatch and assignment state before a proposal decision.
     public function getOrderForUpdate(int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -41,6 +43,7 @@ final class DeliveryProposalRepository
         return $statement->fetch();
     }
 
+    // Require an unassigned pending order with a confirmed payment and no pending payment.
     public function isOrderEligibleForProposal(int $orderId): bool
     {
         $statement = $this->pdo->prepare(
@@ -71,6 +74,7 @@ final class DeliveryProposalRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Lock payment attempts and summarize whether confirmed or pending attempts exist.
     public function getPaymentStatesForUpdate(int $orderId): array
     {
         $statement = $this->pdo->prepare(
@@ -92,6 +96,7 @@ final class DeliveryProposalRepository
         return $states;
     }
 
+    // Lock the account only if it is an approved courier.
     public function lockApprovedCourier(int $courierId): bool
     {
         $statement = $this->pdo->prepare(
@@ -127,6 +132,7 @@ final class DeliveryProposalRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Mark overdue pending proposals expired, optionally for one order only.
     public function expireDueProposals(?int $orderId = null): int
     {
         $sql = "UPDATE delivery_proposals
@@ -147,6 +153,7 @@ final class DeliveryProposalRepository
         return $statement->rowCount();
     }
 
+    // Lock due proposals, expire them conditionally, and return orders actually affected.
     public function expireDueProposalsAndGetOrderIds(): array
     {
         $statement = $this->pdo->query(
@@ -208,6 +215,7 @@ final class DeliveryProposalRepository
         return $statement->fetch();
     }
 
+    // Lock a pending proposal from the order’s current assignment generation.
     public function getPendingProposalForOrderForUpdate(int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -227,6 +235,7 @@ final class DeliveryProposalRepository
         return $statement->fetch();
     }
 
+    // Fetch a pending proposal from the order’s current assignment generation.
     public function getPendingProposalForOrder(int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -246,6 +255,7 @@ final class DeliveryProposalRepository
         return $statement->fetch();
     }
 
+    // Lock-check for an accepted proposal in the current generation, optionally excluding one ID.
     public function hasAcceptedProposalForOrderForUpdate(int $orderId, ?int $exceptProposalId = null): bool
     {
         $sql = 'SELECT proposal.proposal_id
@@ -269,6 +279,7 @@ final class DeliveryProposalRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Check for an accepted proposal in the current assignment generation.
     public function hasAcceptedProposalForOrder(int $orderId): bool
     {
         $statement = $this->pdo->prepare(
@@ -287,6 +298,7 @@ final class DeliveryProposalRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Lock-check whether this courier has already been proposed in the current dispatch attempt.
     public function hasProposalForCourierForUpdate(int $orderId, int $courierId): bool
     {
         $statement = $this->pdo->prepare(
@@ -307,6 +319,7 @@ final class DeliveryProposalRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Insert a new proposal stamped with the order’s active assignment generation and dispatch cycle.
     public function createPendingProposal(int $orderId, int $courierId): int
     {
         $statement = $this->pdo->prepare(
@@ -325,6 +338,7 @@ final class DeliveryProposalRepository
         return (int) $this->pdo->lastInsertId();
     }
 
+    // Clear the exhausted-cycle timestamp only if generation and cycle still match.
     public function clearDispatchCycleCooldown(int $orderId, int $generation, int $cycle): void
     {
         $statement = $this->pdo->prepare(
@@ -341,6 +355,7 @@ final class DeliveryProposalRepository
         ]);
     }
 
+    // Record exhaustion time only for the matching assignment generation and cycle.
     public function markDispatchCycleExhausted(int $orderId, int $generation, int $cycle): void
     {
         $statement = $this->pdo->prepare(
@@ -361,6 +376,7 @@ final class DeliveryProposalRepository
         ]);
     }
 
+    // Advance a matching order to cycle two and clear its cooldown marker.
     public function startSecondDispatchCycle(int $orderId, int $generation): bool
     {
         $statement = $this->pdo->prepare(
@@ -380,6 +396,7 @@ final class DeliveryProposalRepository
         return $statement->rowCount() === 1;
     }
 
+    // Open the matching order to all couriers after its dispatch cycles are exhausted.
     public function makeDispatchGenerallyAvailable(int $orderId, int $generation): bool
     {
         $statement = $this->pdo->prepare(
@@ -406,6 +423,7 @@ final class DeliveryProposalRepository
         return $statement->rowCount() === 1;
     }
 
+    // Change proposal status only while it is still pending.
     public function updatePendingProposalStatus(int $proposalId, string $status): bool
     {
         $statement = $this->pdo->prepare(
@@ -423,6 +441,7 @@ final class DeliveryProposalRepository
         return $statement->rowCount() === 1;
     }
 
+    // Return the full proposal history for an order in creation order.
     public function getProposalsForOrder(int $orderId): array
     {
         $statement = $this->pdo->prepare(
@@ -439,6 +458,7 @@ final class DeliveryProposalRepository
         return $statement->fetchAll();
     }
 
+    // List distinct couriers already contacted for the order’s current assignment.
     public function getCourierIdsAlreadyProposed(int $orderId): array
     {
         $statement = $this->pdo->prepare(
@@ -457,6 +477,7 @@ final class DeliveryProposalRepository
         );
     }
 
+    // List orders exposed for exclusive courier dispatch.
     public function getAvailableOrderIds(): array
     {
         $statement = $this->pdo->query(
@@ -470,6 +491,7 @@ final class DeliveryProposalRepository
         );
     }
 
+    // Load paid orders currently exposed to all eligible couriers.
     public function getGenerallyAvailableOrders(): array
     {
         $statement = $this->pdo->query(
@@ -492,6 +514,7 @@ final class DeliveryProposalRepository
         return $statement->fetchAll();
     }
 
+    // Load pending proposals with expiry countdown and product descriptions for the courier.
     public function getPendingProposalsForCourier(int $courierId): array
     {
         $statement = $this->pdo->prepare(

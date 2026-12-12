@@ -11,6 +11,7 @@ use OverflowException;
 use PDO;
 use Throwable;
 
+// Manages proposal eligibility, dispatch-cycle state, responses, and assignments.
 final class DeliveryProposalService
 {
     private PDO $pdo;
@@ -30,6 +31,7 @@ final class DeliveryProposalService
         $this->vehicleService = $vehicleService;
     }
 
+    // Lock and recheck order, payment, courier, and proposal history before creating a pending proposal.
     public function createProposal(int $orderId, int $courierId): array
     {
         $this->validateIdentifiers($orderId, $courierId);
@@ -84,6 +86,7 @@ final class DeliveryProposalService
         });
     }
 
+    // Revalidate proposal ownership and cycle state, then atomically record rejection or assignment.
     public function respondToProposal(int $proposalId, int $courierId, string $decision): array
     {
         if ($proposalId < 1 || $courierId < 1) {
@@ -174,6 +177,7 @@ final class DeliveryProposalService
         return $updatedProposal;
     }
 
+    // Expire overdue proposals before returning the order’s proposal history.
     public function getProposalsForOrder(int $orderId): array
     {
         if ($orderId < 1) {
@@ -186,6 +190,7 @@ final class DeliveryProposalService
         });
     }
 
+    // Expire overdue proposals before listing couriers already contacted for the order.
     public function getCourierIdsAlreadyProposed(int $orderId): array
     {
         if ($orderId < 1) {
@@ -198,6 +203,7 @@ final class DeliveryProposalService
         });
     }
 
+    // Expire overdue pending proposals inside the service’s transaction boundary.
     public function expireExpiredProposals(): int
     {
         return $this->transactional(
@@ -205,6 +211,7 @@ final class DeliveryProposalService
         );
     }
 
+    // Expire due proposals and return the distinct orders that need another dispatch attempt.
     public function expireExpiredProposalsAndGetOrderIds(): array
     {
         return $this->transactional(
@@ -234,6 +241,7 @@ final class DeliveryProposalService
         return $this->repository->getDispatchState($orderId);
     }
 
+    // Recheck the locked order before starting its cooldown or opening general availability.
     public function markDispatchCycleExhausted(int $orderId, int $generation, int $cycle): bool
     {
         return $this->transactional(function () use ($orderId, $generation, $cycle): bool {
@@ -269,6 +277,7 @@ final class DeliveryProposalService
         });
     }
 
+    // Start cycle two only while the first cycle remains eligible and has no pending proposal.
     public function startSecondDispatchCycle(int $orderId, int $generation): bool
     {
         return $this->transactional(function () use ($orderId, $generation): bool {
@@ -307,6 +316,7 @@ final class DeliveryProposalService
         return $this->repository->getGenerallyAvailableOrders();
     }
 
+    // Lock and revalidate the order, payment, and courier before assigning a generally available order.
     public function acceptGenerallyAvailableOrder(int $orderId, int $courierId): array
     {
         $this->validateIdentifiers($orderId, $courierId);
@@ -360,6 +370,7 @@ final class DeliveryProposalService
         return $this->repository->hasAcceptedProposalForOrder($orderId);
     }
 
+    // Try the courier’s approved vehicles until route pooling can fit and assign the order.
     private function assignAcceptedProposal(int $orderId, int $courierId): array
     {
         $vehicles = $this->vehicleService->getApprovedVehicles($courierId, true);
@@ -393,6 +404,7 @@ final class DeliveryProposalService
         }
     }
 
+    // Commit only a transaction opened here, and roll it back if the operation throws.
     private function transactional(callable $operation): mixed
     {
         $ownsTransaction = !$this->pdo->inTransaction();

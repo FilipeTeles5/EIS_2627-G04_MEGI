@@ -9,6 +9,7 @@ use Movio\DAL\StaffVehicleReviewRepository;
 use Movio\Services\VehicleDocumentStorage;
 use RuntimeException;
 
+// Loads vehicle review data and applies staff approval decisions.
 final class StaffVehicleReviewService
 {
     private StaffVehicleReviewRepository $repository;
@@ -22,6 +23,7 @@ final class StaffVehicleReviewService
         $this->documentStorage = $documentStorage;
     }
 
+    // Calculate document eligibility, review flags, and decision history for staff.
     public function getReviewData(): array
     {
         $vehicles = $this->repository->getVehiclesForReview();
@@ -68,6 +70,7 @@ final class StaffVehicleReviewService
         ];
     }
 
+    // Validate a status transition and required documents before saving and auditing the staff decision.
     public function decide(int $staffId, int $vehicleId, mixed $decision, mixed $comment): array
     {
         if ($vehicleId < 1) {
@@ -137,6 +140,7 @@ final class StaffVehicleReviewService
         return ['vehicle_id' => $vehicleId, 'approval_status' => $decision];
     }
 
+    // Return the requested stored insurance or inspection reference for an existing vehicle.
     public function getDocumentReference(int $vehicleId, string $documentType): string
     {
         if ($vehicleId < 1 || !in_array($documentType, ['insurance', 'inspection'], true)) {

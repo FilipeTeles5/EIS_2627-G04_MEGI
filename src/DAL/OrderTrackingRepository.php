@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Queries client-owned order details, products, and status history.
 final class OrderTrackingRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class OrderTrackingRepository
         $this->pdo = $pdo;
     }
 
+    // Load tracking and proof metadata only for the specified client-owned order.
     public function findOrderForClient(int $clientId, int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -37,6 +39,7 @@ final class OrderTrackingRepository
         return $statement->fetch();
     }
 
+    // Return products only when the order belongs to the requesting client.
     public function getProductsForClientOrder(int $clientId, int $orderId): array
     {
         $statement = $this->pdo->prepare(
@@ -54,6 +57,7 @@ final class OrderTrackingRepository
         return $statement->fetchAll();
     }
 
+    // Return logged status changes only for the requesting client’s order.
     public function getStatusHistoryForClientOrder(int $clientId, int $orderId): array
     {
         $statement = $this->pdo->prepare(

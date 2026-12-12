@@ -6,6 +6,7 @@ namespace Movio\BLL;
 use InvalidArgumentException;
 use Movio\DAL\DeliveryProposalRepository;
 
+// Coordinates proposal dispatch, expiry handling, and courier responses.
 final class DeliveryProposalWorkflowService
 {
     private DeliveryProposalService $proposalService;
@@ -22,6 +23,7 @@ final class DeliveryProposalWorkflowService
         $this->repository = $repository;
     }
 
+    // Dispatch to the nearest eligible courier or advance an exhausted proposal cycle.
     public function dispatchNextProposal(int $orderId): ?array
     {
         if ($orderId < 1) {
@@ -64,11 +66,13 @@ final class DeliveryProposalWorkflowService
             return $proposal;
         }
 
+        // Check whether any eligible courier remains when current-cycle history is ignored.
         $eligibleCourier = $this->proximityService->findClosestCourier($orderId, true);
         if ($eligibleCourier === null) {
             return null;
         }
 
+        // Advance from the first cooldown to cycle two, then open general availability after cycle two.
         $generation = (int) $state['assignment_generation'];
         $cycle = (int) $state['dispatch_cycle'];
         if ($cycle === 1) {
@@ -87,6 +91,7 @@ final class DeliveryProposalWorkflowService
         return null;
     }
 
+    // Expire due proposals, process the sorted available order set, and report created or unassigned orders.
     public function processAvailableOrders(): array
     {
         $expiredOrderIds = $this->proposalService->expireExpiredProposalsAndGetOrderIds();
@@ -119,6 +124,7 @@ final class DeliveryProposalWorkflowService
         ];
     }
 
+    // Retry dispatch for each expired order and report orders that remain unassigned.
     public function processExpiredProposals(): array
     {
         $expiredOrderIds = $this->proposalService->expireExpiredProposalsAndGetOrderIds();
@@ -140,12 +146,14 @@ final class DeliveryProposalWorkflowService
         ];
     }
 
+    // Advance expired proposals before returning the courier’s current pending list.
     public function getPendingProposalsForCourier(int $courierId): array
     {
         $this->processExpiredProposals();
         return $this->proposalService->getPendingProposalsForCourier($courierId);
     }
 
+    // Filter generally available orders by courier eligibility, reassignment exclusion, and capacity.
     public function getGenerallyAvailableOrdersForCourier(int $courierId): array
     {
         if ($courierId < 1) {
@@ -176,6 +184,7 @@ final class DeliveryProposalWorkflowService
         return $this->proposalService->acceptGenerallyAvailableOrder($orderId, $courierId);
     }
 
+    // Handle expiry or rejection follow-up dispatch and report the resulting availability state.
     public function respondToProposal(int $proposalId, int $courierId, string $decision): array
     {
         $proposal = $this->proposalService->respondToProposal(

@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- Define the profile page metadata and shared stylesheets. -->
     <meta charset="utf-8">
     <title>My Profile | Movio</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -26,7 +27,7 @@
         <a href="index.html" class="nav-item nav-link">Home</a>
         <a href="about.html" class="nav-item nav-link">About Us</a>
         <a href="team.html" class="nav-item nav-link">Team</a>
-        <a href="workspace.html" class="nav-item nav-link d-none" data-workspace-link>My workspace</a>
+        <a href="workspace.html" class="nav-item nav-link d-none" data-workspace-link>My Workspace</a>
       </div>
       <div class="d-flex align-items-center">
         <a href="login.html" class="btn btn-outline-primary py-2 px-3 mr-2">Login</a>
@@ -55,6 +56,7 @@
           <div class="cms-panel-title">
             <div><h2 class="h4">Personal details</h2><small>Changes are saved to your account.</small></div>
           </div>
+          <!-- Collect the account details that the signed-in user can edit. -->
           <form id="accountProfileForm" class="needs-validation" novalidate>
             <div class="form-row">
               <div class="form-group col-md-6">
@@ -88,6 +90,7 @@
                 <div class="invalid-feedback">Enter a valid 9-digit Portuguese NIF or leave this field blank.</div>
               </div>
             </div>
+            <!-- Provide an optional starting point for Courier proximity dispatch. -->
             <section id="courierInitialLocationSection" class="d-none" aria-labelledby="courierInitialLocationHeading">
               <div class="form-group">
                 <h3 id="courierInitialLocationHeading" class="h5">Starting location</h3>
@@ -123,6 +126,7 @@
           </div>
           <p id="courierDrivingLicenceNotice" class="cms-alert cms-alert-info d-none" role="status"></p>
           <p id="courierNoDrivingLicence" class="cms-driving-licence-empty d-none">No driving licence registered</p>
+          <!-- Display the current licence, approval state, and eligible vehicle types. -->
           <div id="courierDrivingLicenceDetails" class="d-none">
             <div class="cms-driving-licence-facts">
               <div class="cms-driving-licence-fact">
@@ -155,6 +159,7 @@
             <button id="courierDrivingLicenceAddButton" class="btn btn-primary cms-driving-licence-edit-btn d-none" type="button" aria-describedby="courierDrivingLicenceRouteLock">Add driving licence</button>
             <p id="courierDrivingLicenceRouteLock" class="cms-alert cms-alert-info cms-driving-licence-route-lock d-none" role="status">Driving licence details cannot be changed while you have an active route.</p>
           </div>
+          <!-- Let the Courier add or update licence details for Staff review. -->
           <form id="courierDrivingLicenceForm" class="needs-validation d-none" novalidate>
             <div class="form-row">
               <div class="form-group col-md-6">
@@ -228,8 +233,10 @@
     <div class="cms-footer-bottom"><p>&copy; 2026 Movio. All rights reserved.</p></div>
   </div>
 </footer>
+<!-- Provide shared back-to-top and toast notification elements. -->
 <a href="#" class="btn btn-lg btn-primary back-to-top" aria-label="Back to top"><i class="fa fa-angle-double-up"></i></a>
 <div id="cmsToast"></div>
+<!-- Load shared libraries and the page interaction scripts. -->
 <script src="https://code.jquery.com/jquery-3.4.1.min.js"></script>
 <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.4.1/js/bootstrap.bundle.min.js"></script>
 <script src="lib/easing/easing.min.js"></script>

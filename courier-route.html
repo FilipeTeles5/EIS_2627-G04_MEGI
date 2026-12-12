@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- Define the active-route page metadata and shared styles. -->
     <meta charset="utf-8">
     <title>Active Route | Movio</title>
     <meta content="width=device-width, initial-scale=1.0" name="viewport">
@@ -60,6 +61,7 @@
 <!-- Main content section containing the primary information and actions for this page. -->
 <section class="container-fluid py-5">
   <div class="container">
+    <!-- Show the OSRM route map and the vehicle assigned to this route. -->
     <div class="row">
       <div class="col-lg-8 mb-4">
         <div class="cms-panel p-4">
@@ -83,6 +85,7 @@
       </div>
     </div>
 
+    <!-- Display persisted route progress and the next required stop. -->
     <div class="row">
       <div class="col-lg-7 mb-4">
         <p id="courierRouteUnavailable" class="cms-alert cms-alert-info">
@@ -96,6 +99,7 @@
           <p class="mb-3"><strong>Next stop:</strong> <span id="courierNextStop">—</span></p>
           <div class="cms-route-actions">
             <button id="courierConfirmPickup" type="button" class="btn btn-primary btn-block d-none">Confirm pickup</button>
+            <!-- Capture a photo or recipient signature as proof of delivery. -->
             <div id="courierEpodPanel" class="cms-file-box cms-epod-panel d-none" data-proof-type="photo">
               <div class="cms-panel-title mb-3">
                 <div><h5>Proof of delivery</h5><small>Submit one photo or digital signature to complete this delivery.</small></div>
@@ -126,6 +130,7 @@
       </div>
       <div class="col-lg-5 mb-4">
         <div class="cms-panel p-4">
+          <!-- List route stops in the sequence required for pickup and delivery. -->
           <div class="cms-panel-title"><div><h4>Ordered stops</h4><small>Pickup must precede delivery; states are backend-confirmed</small></div></div>
           <div id="courierRouteOrderList" aria-live="polite"></div>
         </div>

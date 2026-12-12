@@ -23,6 +23,7 @@ function rtoAmountRow(label, value, strong) {
     return row;
 }
 
+// Summarize the weight-triggered hold, extra charges, and client payment action.
 function rtoHoldCard(hold) {
     const card = document.createElement('div');
     card.className = 'border rounded p-3 mb-3';
@@ -79,6 +80,7 @@ function rtoHoldCard(hold) {
     return card;
 }
 
+// Fetch and render all RTO holds visible to the signed-in Client.
 async function rtoLoadHolds() {
     const panel = document.getElementById('rtoHoldPanel');
     const list = document.getElementById('rtoHoldList');
@@ -116,6 +118,7 @@ async function rtoVerifyPendingPayments(holds) {
     }
 }
 
+// Open checkout, verify the extra-fee payment, and refresh affected order views.
 async function rtoPay(button) {
     const incidentId = Number(button.dataset.rtoIncident);
     if (!Number.isInteger(incidentId) || incidentId < 1) return;
@@ -185,6 +188,7 @@ const rtoCourierStatusLabels = {
     rto_hold: 'On hold (RTO)'
 };
 
+// Show weighing controls only for eligible parcels; holds and prior measurements are read-only.
 function rtoCourierOrderRow(order) {
     const row = document.createElement('div');
     row.className = 'border rounded p-3 mb-3';
@@ -264,6 +268,7 @@ function rtoCourierOrderRow(order) {
     return row;
 }
 
+// Fetch current route orders so each parcel's weighing state can be rendered.
 async function rtoLoadCourierWeighList() {
     const list = document.getElementById('courierWeighList');
     if (!list) return;
@@ -282,6 +287,7 @@ async function rtoLoadCourierWeighList() {
     result.orders.forEach(order => list.appendChild(rtoCourierOrderRow(order)));
 }
 
+// Validate one parcel measurement and persist it for the Courier's current route.
 async function rtoSubmitWeight(form) {
     const orderId = Number(form.dataset.rtoWeighOrder);
     const input = form.querySelector('input');

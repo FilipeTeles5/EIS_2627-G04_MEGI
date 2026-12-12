@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Movio\DAL\StaffCourierAccessRepository;
 use OutOfBoundsException;
 
+// Provides staff-scoped courier account details and access changes.
 final class StaffCourierAccessService
 {
     private const TRANSITIONS = [
@@ -28,6 +29,7 @@ final class StaffCourierAccessService
         return ['couriers' => $this->repository->listCourierAccounts()];
     }
 
+    // Collect a courier’s account, licence, and vehicle details for staff review.
     public function getCourierDetails(int $userId): array
     {
         if ($userId < 1) {
@@ -47,6 +49,7 @@ final class StaffCourierAccessService
         ];
     }
 
+    // Validate the requested access transition and prevent suspension during an active route.
     public function changeAccess(int $userId, mixed $decision, mixed $comment): array
     {
         if ($userId < 1) {

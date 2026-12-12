@@ -21,6 +21,7 @@ function publicKpiIsCount(value) {
     return Number.isInteger(value) && value >= 0;
 }
 
+// Accept only well-formed public metrics before replacing the displayed figures.
 async function publicKpiLoad() {
     const status = document.getElementById('publicKpiStatus');
     const typeRow = document.getElementById('publicVehiclesByType');

@@ -28,6 +28,7 @@ if ($clientId < 1 || $vehicleType === false) {
     throw new RuntimeException('The test requires one Client account and at least one vehicle type.');
 }
 
+// Use private temporary document fixtures and restore the environment after the test.
 $documentDirectory = sys_get_temp_dir() . DIRECTORY_SEPARATOR .
     'movio-wp3-proposals-' . bin2hex(random_bytes(6));
 if (!mkdir($documentDirectory, 0700, true)) {
@@ -95,6 +96,7 @@ try {
             [41.160000, -8.600000],
             [41.180000, -8.600000],
         ];
+        // Seed courier history, licence categories, approved vehicles, and their required documents.
         foreach ($locations as $index => $location) {
             $createCourier->execute([
                 'username' => 'wp3-proposal-' . $suffix . '-' . $index,
@@ -162,6 +164,7 @@ try {
         $insertPayment->execute(['order_id' => $orderId]);
         $insertProduct->execute(['order_id' => $orderId, 'weight_kg' => 1.000]);
 
+        // Verify proposal creation, recipient authorization, expiry, and assignment.
         $workflow = DeliveryProposalWorkflowFactory::create($pdo);
         $first = $workflow->dispatchNextProposal($orderId);
         if ($first === null || (int) $first['courier_id'] !== $courierIds[0]) {
@@ -376,6 +379,7 @@ try {
         }
         echo "PASS: Accept assigns one Courier, updates the planning Route and prevents duplicate assignment.\n";
 
+        // Exercise the cooldown, second dispatch cycle, and general-availability handoff.
         $createOrder->execute(['client_id' => $clientId]);
         $cycleOrderId = (int) $pdo->lastInsertId();
         $insertPayment->execute(['order_id' => $cycleOrderId]);
@@ -498,6 +502,7 @@ try {
         }
         echo "PASS: Two persistent cycles reopen proposals, then general acceptance is exclusive and uses Route Pool.\n";
 
+        // Confirm ineligible capacity and pending payments prevent dispatch.
         $createOrder->execute(['client_id' => $clientId]);
         $unassignedOrderId = (int) $pdo->lastInsertId();
         $insertPayment->execute(['order_id' => $unassignedOrderId]);
@@ -548,6 +553,7 @@ try {
         }
         throw $exception;
     }
+// Roll back database fixtures and restore temporary document storage.
 } finally {
     if ($pdo->inTransaction()) {
         $pdo->rollBack();

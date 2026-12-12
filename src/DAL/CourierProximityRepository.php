@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Queries available orders, proposal history, courier loads, and active routes.
 final class CourierProximityRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class CourierProximityRepository
         $this->pdo = $pdo;
     }
 
+    // Load the order’s dispatch origin and reassignment/cycle metadata from the eligible-order view.
     public function getAvailableOrder(int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -26,6 +28,7 @@ final class CourierProximityRepository
         return $statement->fetch();
     }
 
+    // Read only proposal history belonging to the order’s current assignment generation and cycle.
     public function getProposalStates(int $orderId): array
     {
         $statement = $this->pdo->prepare(
@@ -40,6 +43,7 @@ final class CourierProximityRepository
         return $statement->fetchAll();
     }
 
+    // Use measured weight when present, otherwise summed product weight, while summing volume.
     public function getOrderLoad(int $orderId): array
     {
         $statement = $this->pdo->prepare(
@@ -57,6 +61,7 @@ final class CourierProximityRepository
         return $statement->fetch();
     }
 
+    // Load planning and active routes with remaining load, excluding completed and returned orders.
     public function getOpenRoutes(int $courierId): array
     {
         $statement = $this->pdo->prepare(

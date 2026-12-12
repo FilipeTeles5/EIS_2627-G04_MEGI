@@ -7,6 +7,7 @@ use InvalidArgumentException;
 use PDO;
 use Throwable;
 
+// Reads account records and creates newly registered accounts.
 class AuthRepository
 {
     private PDO $pdo;
@@ -38,6 +39,7 @@ class AuthRepository
         return $statement->fetch();
     }
 
+    // Persist the account and optional courier licence data together, rolling back partial registration on failure.
     public function createAccount(
         array $account,
         string $passwordHash,

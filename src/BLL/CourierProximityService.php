@@ -9,6 +9,7 @@ use Movio\DAL\CourierProximityRepository;
 use OverflowException;
 use UnexpectedValueException;
 
+// Selects eligible couriers using location, availability, proposal, and capacity data.
 final class CourierProximityService
 {
     private CourierProximityRepository $repository;
@@ -25,6 +26,7 @@ final class CourierProximityService
         $this->vehicleService = $vehicleService;
     }
 
+    // Choose the nearest courier who passes dispatch-history, route, location, and vehicle-capacity checks.
     public function findClosestCourier(int $orderId, bool $includeCurrentCycleHistory = false): ?array
     {
         if ($orderId < 1) {
@@ -51,6 +53,7 @@ final class CourierProximityService
         $excludedCourierId = ($order['reassignment_excluded_courier_id'] ?? null) === null
             ? null
             : (int) $order['reassignment_excluded_courier_id'];
+        // Compare only couriers with a valid current location and a vehicle that can carry the order.
         $bestCandidate = null;
         foreach ($this->historyRepository->getLastKnownLocationsForApprovedCouriers() as $location) {
             $courierId = (int) $location['courier_id'];
@@ -116,6 +119,7 @@ final class CourierProximityService
         ];
     }
 
+    // Check whether an approved vehicle and the courier’s current route can fit the supplied load.
     public function canCourierAcceptOrder(int $courierId, array $orderLoad): bool
     {
         if ($courierId < 1) {
@@ -124,6 +128,7 @@ final class CourierProximityService
         return $this->getVehicleThatCanAcceptOrder($courierId, $orderLoad) !== null;
     }
 
+    // Find an approved vehicle with room on the courier’s sole planning route and no active route.
     private function getVehicleThatCanAcceptOrder(int $courierId, array $orderLoad): ?array
     {
         $openRoutes = $this->repository->getOpenRoutes($courierId);
@@ -162,6 +167,7 @@ final class CourierProximityService
         return null;
     }
 
+    // Detect whether this courier was already contacted during the current proposal cycle.
     private static function hasProposalHistory(array $proposalStates, int $courierId): bool
     {
         foreach ($proposalStates as $proposal) {
@@ -172,6 +178,7 @@ final class CourierProximityService
         return false;
     }
 
+    // Validate a coordinate value and enforce its latitude or longitude range.
     private static function readCoordinate(
         mixed $value,
         float $minimum,

@@ -8,6 +8,7 @@ use Movio\DAL\RoutePoolRepository;
 use Movio\Services\VehicleDocumentStorage;
 use RuntimeException;
 
+// Validates and assigns compatible orders to a courier's planning route.
 final class RoutePoolService
 {
     private RoutePoolRepository $repository;
@@ -24,6 +25,7 @@ final class RoutePoolService
         $this->documentStorage = $documentStorage ?? new VehicleDocumentStorage();
     }
 
+    // Validate a bounded list of unique positive order IDs and sort it for stable processing.
     public function normalizeOrderIds(array $request): array
     {
         $orderIds = $request['order_ids'] ?? null;
@@ -54,6 +56,7 @@ final class RoutePoolService
         }
     }
 
+    // Verify vehicle ownership, approval, required documents, and licence eligibility.
     public function requireApprovedVehicle(int $courierId, int $vehicleId): array
     {
         $vehicle = $this->repository->getApprovedVehicle($courierId, $vehicleId);
@@ -81,6 +84,7 @@ final class RoutePoolService
         return $vehicle;
     }
 
+    // Validate route, orders, payments, and combined capacity before assigning orders to a planning route.
     public function validateAndAssign(array $orderIds, int $courierId, int $vehicleId): array
     {
         $this->requireApprovedCourier($courierId);
@@ -118,6 +122,7 @@ final class RoutePoolService
             throw new InvalidArgumentException('All selected orders must have a confirmed payment.');
         }
 
+        // Reuse the courier’s planning route when possible; otherwise start a new one.
         $routeId = null;
         $routeCreated = false;
         if (count($planningRoutes) === 1) {
@@ -128,6 +133,7 @@ final class RoutePoolService
             $routeCreated = true;
         }
 
+        // Include existing route load before checking the selected orders against vehicle capacity.
         $existingCapacity = $this->repository->sumRouteProducts($routeId);
         $newCapacity = $this->repository->sumOrderProducts($orderIds);
         $totalWeight = (float) $existingCapacity['weight_kg'] + (float) $newCapacity['weight_kg'];
@@ -146,6 +152,7 @@ final class RoutePoolService
         ];
     }
 
+    // Reject the proposed route load when either weight or volume exceeds vehicle limits.
     public static function assertCapacityWithinVehicle(array $vehicle, float $weight, float $volume): void
     {
         $maxWeight = (float) $vehicle['max_weight_kg'];
@@ -160,6 +167,7 @@ final class RoutePoolService
         }
     }
 
+    // Return an initiated order to pending only when it belongs to the courier’s planning route.
     public function removeOrder(int $routeId, int $orderId, int $courierId): void
     {
         $this->requireApprovedCourier($courierId);

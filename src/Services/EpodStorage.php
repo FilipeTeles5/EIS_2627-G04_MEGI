@@ -6,6 +6,7 @@ namespace Movio\Services;
 use InvalidArgumentException;
 use Random\RandomException;
 
+// Validates and stores private electronic proof-of-delivery files.
 final class EpodStorage
 {
     private const MAX_FILE_BYTES = 5242880;
@@ -13,6 +14,7 @@ final class EpodStorage
     private const MAX_IMAGE_PIXELS = 8000000;
     private const MAX_DECODED_IMAGE_BYTES = 33554432;
 
+    // Validate and privately store an uploaded proof only after its content passes image checks.
     public function storeUploadedFile(array $upload, string $proofType): string
     {
         $this->assertProofType($proofType);
@@ -53,6 +55,7 @@ final class EpodStorage
         return $filename;
     }
 
+    // Check image size, dimensions, MIME/content agreement, format completeness, and signature visibility.
     public function validateImageFile(string $path, string $proofType): array
     {
         $this->assertProofType($proofType);
@@ -112,6 +115,7 @@ final class EpodStorage
         ];
     }
 
+    // When GD supports the format, fully decode the image and verify its dimensions.
     private function assertGdImageDecodes(string $path, string $mimeType, int $width, int $height): void
     {
         if (!extension_loaded('gd') || !function_exists('imagecreatefromstring')) {
@@ -143,11 +147,13 @@ final class EpodStorage
         }
     }
 
+    // Report whether the reference resolves to a private, valid proof image of the requested type.
     public function isValidStoredProof(string $relativePath, string $proofType): bool
     {
         return $this->getStoredProofPath($relativePath, $proofType) !== false;
     }
 
+    // Constrain the filename to the private storage directory and revalidate the referenced image.
     public function getStoredProofPath(string $relativePath, string $proofType): string|false
     {
         if (
@@ -178,6 +184,7 @@ final class EpodStorage
         return $path;
     }
 
+    // Delete only a valid proof filename resolved directly inside the private storage directory.
     public function deleteStoredFile(string $relativePath): void
     {
         if (!preg_match('/\A[a-f0-9]{64}\.(?:jpg|png)\z/D', $relativePath)) {
@@ -204,6 +211,7 @@ final class EpodStorage
         }
     }
 
+    // Require JPEG start and end markers so truncated files are rejected.
     private function assertCompleteJpeg(string $path, int $fileSize): void
     {
         $handle = @fopen($path, 'rb');
@@ -224,6 +232,7 @@ final class EpodStorage
         }
     }
 
+    // Validate PNG chunks and encoding, bound decompression size, and return checked scanline data.
     private function readPng(string $path, int $width, int $height): array
     {
         $bytes = @file_get_contents($path);
@@ -231,6 +240,7 @@ final class EpodStorage
             throw new InvalidArgumentException('The uploaded PNG image is invalid.');
         }
 
+        // Walk the PNG chunks in order and verify each chunk checksum before decoding image data.
         $offset = 8;
         $fileLength = strlen($bytes);
         $header = null;
@@ -299,6 +309,7 @@ final class EpodStorage
             throw new InvalidArgumentException('The uploaded PNG image is incomplete.');
         }
 
+        // Validate supported PNG color encodings and calculate a bounded decoded size.
         $channels = match ($header['color_type']) {
             0 => 1,
             2 => 3,
@@ -322,6 +333,7 @@ final class EpodStorage
             throw new InvalidArgumentException('The uploaded PNG image uses an unsupported encoding.');
         }
 
+        // Inflate only the expected scanline length, then validate its filter bytes.
         $bitsPerPixel = $channels * $header['bit_depth'];
         $expectedLength = $this->pngDecodedLength(
             $width,
@@ -358,6 +370,7 @@ final class EpodStorage
         ];
     }
 
+    // Validate filter bytes and decoded row lengths for standard or Adam7-interlaced images.
     private function hasValidPngFilters(
         string $decoded,
         int $width,
@@ -394,6 +407,7 @@ final class EpodStorage
         return $offset === strlen($decoded);
     }
 
+    // Check each decoded row’s filter byte and ensure its scanline fits the data.
     private function hasValidPngPassFilters(
         string $decoded,
         int &$offset,
@@ -413,6 +427,7 @@ final class EpodStorage
         return true;
     }
 
+    // Calculate the exact filtered scanline length for standard or Adam7 image data.
     private function pngDecodedLength(int $width, int $height, int $bitsPerPixel, int $interlace): int
     {
         if ($interlace === 0) {
@@ -440,6 +455,7 @@ final class EpodStorage
         return $totalLength;
     }
 
+    // Unfilter supported PNG scanlines and require visible nonwhite marks across a minimum area.
     private function containsSignatureInk(array $png): bool
     {
         if (
@@ -461,6 +477,7 @@ final class EpodStorage
         $maximumX = -1;
         $maximumY = -1;
 
+        // Undo each PNG row filter before inspecting decoded pixels.
         for ($y = 0; $y < $png['height']; $y++) {
             $filter = ord($decoded[$offset++]);
             if ($filter > 4) {
@@ -482,6 +499,7 @@ final class EpodStorage
                 $row[$index] = ($raw + $predictor) & 255;
             }
 
+            // Count visible dark pixels and track their bounds as evidence of signature ink.
             for ($x = 0; $x < $png['width']; $x++) {
                 $pixel = $x * $channels;
                 $alpha = $channels === 4 ? $row[$pixel + 3] : 255;
@@ -504,6 +522,7 @@ final class EpodStorage
             $maximumY - $minimumY >= 3;
     }
 
+    // Select the nearest PNG Paeth predictor from the left, above, and upper-left bytes.
     private function paethPredictor(int $left, int $above, int $upperLeft): int
     {
         $estimate = $left + $above - $upperLeft;
@@ -519,6 +538,7 @@ final class EpodStorage
         return $upperLeft;
     }
 
+    // Resolve and secure the configured private directory, keeping it outside the public web root.
     private function storageDirectory(bool $create): ?string
     {
         $configured = getenv('EPOD_STORAGE_DIR');
@@ -561,6 +581,7 @@ final class EpodStorage
         return $directory;
     }
 
+    // Recognize absolute paths using the current operating system’s path rules.
     private function isAbsolutePath(string $path): bool
     {
         if (DIRECTORY_SEPARATOR === '\\') {
@@ -569,6 +590,7 @@ final class EpodStorage
         return str_starts_with($path, DIRECTORY_SEPARATOR);
     }
 
+    // Compare normalized paths safely, including case-insensitive Windows paths.
     private function isSameOrChildPath(string $candidate, string $parent): bool
     {
         $candidate = rtrim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $candidate), DIRECTORY_SEPARATOR);

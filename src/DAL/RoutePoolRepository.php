@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Loads route-pooling data and persists planning-route assignments.
 final class RoutePoolRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class RoutePoolRepository
         $this->pdo = $pdo;
     }
 
+    // Lock and return a user only when the supplied ID identifies an approved courier.
     public function getCourier(array $courierIds): array|false
     {
         $statement = $this->pdo->prepare(
@@ -32,6 +34,7 @@ final class RoutePoolRepository
         return $statement->fetch();
     }
 
+    // Load an approved courier-owned vehicle and its capacity and document data.
     public function getApprovedVehicle(int $courierId, int $vehicleId): array|false
     {
         $sql = 'SELECT vehicles.vehicle_id, vehicles.model, vehicles.license_plate,
@@ -56,6 +59,7 @@ final class RoutePoolRepository
         return $statement->fetch();
     }
 
+    // Lock the courier’s planning and active routes.
     public function getOpenRoutes(int $courierId): array
     {
         $statement = $this->pdo->prepare(
@@ -74,6 +78,7 @@ final class RoutePoolRepository
         return $statement->fetchAll();
     }
 
+    // Lock selected orders in ID order to stabilize assignment checks.
     public function getOrdersForUpdate(array $orderIds): array
     {
         $placeholders = [];
@@ -94,6 +99,7 @@ final class RoutePoolRepository
         return $statement->fetchAll();
     }
 
+    // Return selected order IDs with at least one confirmed payment.
     public function getConfirmedPayments(array $orderIds): array
     {
         $placeholders = [];
@@ -118,6 +124,7 @@ final class RoutePoolRepository
         );
     }
 
+    // Sum selected orders’ volume and measured weight, falling back to product totals.
     public function sumOrderProducts(array $orderIds): array
     {
         $placeholders = [];
@@ -147,6 +154,7 @@ final class RoutePoolRepository
         return $statement->fetch();
     }
 
+    // Sum unfinished route load, excluding completed/returned orders and preferring measured weight.
     public function sumRouteProducts(int $routeId): array
     {
         $statement = $this->pdo->prepare(
@@ -174,6 +182,7 @@ final class RoutePoolRepository
         return $statement->fetch();
     }
 
+    // Create a new planning route for the selected courier and vehicle.
     public function createPlanningRoute(int $courierId, int $vehicleId): int
     {
         $statement = $this->pdo->prepare(
@@ -188,6 +197,7 @@ final class RoutePoolRepository
         return (int) $this->pdo->lastInsertId();
     }
 
+    // Change the vehicle only on the courier’s existing planning route.
     public function updatePlanningRouteVehicle(int $routeId, int $courierId, int $vehicleId): void
     {
         $statement = $this->pdo->prepare(
@@ -205,6 +215,7 @@ final class RoutePoolRepository
         ]);
     }
 
+    // Assign pending orders, reset dispatch/reassignment state, and append initiated status logs.
     public function assignOrders(array $orderIds, int $routeId, int $courierId): void
     {
         $placeholders = [];
@@ -249,6 +260,7 @@ final class RoutePoolRepository
         }
     }
 
+    // Lock a planning route only when it belongs to the courier.
     public function getPlanningRoute(int $routeId, int $courierId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -267,6 +279,7 @@ final class RoutePoolRepository
         return $statement->fetch();
     }
 
+    // Unassign the initiated order, advance its generation, reset dispatch state, and log pending status.
     public function removeOrderFromPlanningRoute(int $routeId, int $courierId, int $orderId): void
     {
         $statement = $this->pdo->prepare(

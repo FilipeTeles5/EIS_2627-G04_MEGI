@@ -6,6 +6,7 @@ namespace Movio\BLL;
 use InvalidArgumentException;
 use Movio\DAL\OrderTrackingRepository;
 
+// Returns a client's authorized order-tracking information.
 final class OrderTrackingService
 {
     private OrderTrackingRepository $repository;
@@ -15,6 +16,7 @@ final class OrderTrackingService
         $this->repository = $repository;
     }
 
+    // Build owner-scoped order, product, status-history, and proof details for a client.
     public function getOrderForClient(int $clientId, int $orderId): array|false
     {
         if ($clientId < 1 || $orderId < 1) {

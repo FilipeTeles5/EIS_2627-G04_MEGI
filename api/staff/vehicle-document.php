@@ -12,6 +12,7 @@ require_once dirname(__DIR__, 2) . '/src/BLL/StaffVehicleReviewService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/VehicleDocumentPolicy.php';
 require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
 
+// Download a stored vehicle document for an authenticated Staff reviewer.
 movioRequireRole('staff');
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     header('Allow: GET');
@@ -30,6 +31,7 @@ try {
         new StaffVehicleReviewRepository(movioDatabase()),
         new VehicleDocumentStorage()
     );
+    // Resolve the document reference and inspect the stored file before download.
     $filename = $service->getDocumentReference((int) $vehicleId, $documentType);
     $document = (new VehicleDocumentStorage())->inspectStoredDocument($filename);
     if ($document === false) {

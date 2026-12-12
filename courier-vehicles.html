@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- Define the vehicle-management page metadata and shared styles. -->
     <meta charset="utf-8">
     <title>My Vehicles | Movio</title>
     <meta content="width=device-width, initial-scale=1.0" name="viewport">
@@ -58,6 +59,7 @@
   <div class="container">
     <div class="cms-panel p-4 mb-4">
       <div class="cms-panel-title"><div><h4>Your vehicles</h4><small>Vehicles registered to your account</small></div></div>
+      <!-- Show registered vehicle details, document status, and available actions. -->
       <div class="table-responsive">
         <table class="table cms-table">
           <thead><tr><th>License plate</th><th>Model</th><th>Type</th><th>Max weight</th><th>Max volume</th><th>Insurance expiry</th><th>Insurance document</th><th>Inspection expiry</th><th>Inspection document</th><th>Vehicle status / driving eligibility</th><th>Documents updated</th><th>Actions</th></tr></thead>
@@ -93,6 +95,7 @@
 
     <div class="cms-panel p-4 mt-4">
       <div class="cms-panel-title"><div><h4>Edit vehicle</h4><small>Vehicle changes are reviewed again by Staff</small></div></div>
+      <!-- Update a selected vehicle and optionally replace its documents. -->
       <form id="vehicleDocumentsForm" enctype="multipart/form-data" novalidate>
         <div class="form-row">
           <div class="form-group col-md-4">

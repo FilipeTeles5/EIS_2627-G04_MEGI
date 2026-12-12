@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Loads a courier's approved licence categories for eligibility checks.
 final class DrivingLicenceVehicleEligibilityRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class DrivingLicenceVehicleEligibilityRepository
         $this->pdo = $pdo;
     }
 
+    // Load a courier licence and its categories, optionally locking the licence row for update.
     public function getCourierLicence(int $courierId, bool $forUpdate = false): array|false
     {
         $sql = 'SELECT licence_id, expiry_date, approval_status

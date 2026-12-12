@@ -10,6 +10,7 @@ use Movio\Services\EpodStorage;
 use Movio\Services\OsrmRouteDistance;
 use RuntimeException;
 
+// Builds a courier's ordered route itinerary and progress from assigned stops.
 final class CourierRouteMapService
 {
     private CourierRouteMapRepository $repository;
@@ -29,6 +30,7 @@ final class CourierRouteMapService
         $this->orderHistory = $orderHistory;
     }
 
+    // Combine route progress with road geometry and distance for the ordered stops.
     public function getItinerary(int $routeId, int $courierId): array
     {
         $progress = $this->getProgress($routeId, $courierId);
@@ -52,6 +54,7 @@ final class CourierRouteMapService
         ];
     }
 
+    // Validate proof files and derive stop states, the next stop, and route-completion eligibility.
     public function getProgress(int $routeId, int $courierId): array
     {
         if ($routeId < 1 || $courierId < 1) {
@@ -62,6 +65,7 @@ final class CourierRouteMapService
             throw new DomainException('Route not found.');
         }
 
+        // Validate stored proof references before exposing route completion progress.
         foreach ($route['orders'] as &$order) {
             $order['proof_valid'] = in_array($order['proof_type'], ['photo', 'signature'], true) &&
                 is_string($order['proof_file_path']) &&
@@ -82,6 +86,7 @@ final class CourierRouteMapService
         foreach ($route['orders'] as $order) {
             $ordersById[(int) $order['order_id']] = $order;
         }
+        // Translate each planned stop into its current pickup or delivery status.
         foreach ($stops as &$stop) {
             $order = $ordersById[$stop['order_id']];
             // WP4: a returned order (RTO resolved by returning it) has no remaining stops.
@@ -114,6 +119,7 @@ final class CourierRouteMapService
         }
         unset($stop);
 
+        // A route can finish only when orders, payments, and required proofs are all resolved.
         $allOrdersCompleted = $route['orders'] !== [];
         $hasPaymentBlocker = false;
         $lastCompletedDelivery = null;
@@ -173,6 +179,7 @@ final class CourierRouteMapService
         ];
     }
 
+    // Create a stable nearest-stop itinerary while ensuring each pickup precedes its delivery.
     public static function buildStopSequence(array $orders, ?array $startingLocation = null): array
     {
         if ($orders === []) {
@@ -266,6 +273,7 @@ final class CourierRouteMapService
         return $stops;
     }
 
+    // Append a numbered stop and return its coordinates as the next route origin.
     private static function appendStop(array &$stops, array $order, string $type): array
     {
         $coordinates = $order[$type];
@@ -279,6 +287,7 @@ final class CourierRouteMapService
         return $coordinates;
     }
 
+    // Reject nonnumeric or out-of-range coordinates before distance calculations.
     private static function readCoordinate(mixed $value, float $minimum, float $maximum, string $name): float
     {
         if ((!is_int($value) && !is_float($value) && !is_string($value)) || !is_numeric($value)) {
@@ -292,6 +301,7 @@ final class CourierRouteMapService
         return $coordinate;
     }
 
+    // Calculate the spherical great-circle distance between two latitude/longitude pairs.
     public static function greatCircleDistance(array $from, array $to): float
     {
         $earthRadiusKm = 6371.0088;

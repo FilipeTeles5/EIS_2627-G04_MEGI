@@ -11,6 +11,7 @@ require_once dirname(__DIR__, 2) . '/src/DAL/CourierOrderHistoryRepository.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierOrderHistoryService.php';
 require_once dirname(__DIR__, 2) . '/src/Services/EpodStorage.php';
 
+// Serve a completed proof image only to the Courier who owns the order.
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store, private');
 
@@ -40,6 +41,7 @@ try {
         movioRespond(404, ['error' => 'The stored proof is unavailable.']);
     }
 
+    // Check the stored file's actual MIME type before serving it as an image.
     $fileInfo = new finfo(FILEINFO_MIME_TYPE);
     $mimeType = $fileInfo->file($path);
     if (!in_array($mimeType, ['image/jpeg', 'image/png'], true)) {

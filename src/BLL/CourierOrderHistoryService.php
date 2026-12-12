@@ -6,6 +6,7 @@ namespace Movio\BLL;
 use InvalidArgumentException;
 use Movio\DAL\CourierOrderHistoryRepository;
 
+// Builds courier delivery history and resolves its latest known location and proof.
 final class CourierOrderHistoryService
 {
     private CourierOrderHistoryRepository $repository;
@@ -15,12 +16,14 @@ final class CourierOrderHistoryService
         $this->repository = $repository;
     }
 
+    // Group joined rows by delivery, attach product details, and total each order’s weight and volume.
     public function getCompletedDeliveries(int $courierId): array
     {
         $deliveries = [];
         foreach ($this->repository->getCompletedDeliveryRows($courierId) as $row) {
             $orderId = (int) $row['order_id'];
             $orderKey = (string) $orderId;
+            // The joined query repeats order fields for each product, so initialize each delivery only once.
             if (!isset($deliveries[$orderKey])) {
                 $proofType = (int) $row['proof_available'] === 1 &&
                     in_array($row['proof_type'], ['photo', 'signature'], true)
@@ -82,6 +85,7 @@ final class CourierOrderHistoryService
         return array_values($deliveries);
     }
 
+    // Return the latest completed destination in the courier-history response format.
     public function getLastCompletedDelivery(int $courierId): ?array
     {
         if ($courierId < 1) {
@@ -102,6 +106,7 @@ final class CourierOrderHistoryService
         ];
     }
 
+    // Normalize the last usable historical or initial location, ignoring invalid coordinates.
     public function getLastKnownLocation(int $courierId, int $excludeRouteId): ?array
     {
         if ($courierId < 1 || $excludeRouteId < 1) {
@@ -125,6 +130,7 @@ final class CourierOrderHistoryService
         return $coordinates;
     }
 
+    // Return a valid proof reference only for the courier’s completed order.
     public function getCompletedProofFile(int $courierId, int $orderId): array|false
     {
         if ($courierId < 1 || $orderId < 1) {

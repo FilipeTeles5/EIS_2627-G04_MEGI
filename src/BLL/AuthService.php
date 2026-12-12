@@ -7,6 +7,7 @@ use InvalidArgumentException;
 use Movio\DAL\AuthRepository;
 use RuntimeException;
 
+// Coordinates account authentication, registration, and active-session checks.
 final class AuthService
 {
     private AuthRepository $repository;
@@ -16,6 +17,7 @@ final class AuthService
         $this->repository = $repository;
     }
 
+    // Verify the supplied password and return account details without the stored hash.
     public function authenticate(string $email, string $password): array|false
     {
         $account = $this->repository->findByEmail($email);
@@ -33,6 +35,7 @@ final class AuthService
         ];
     }
 
+    // Reload the account and reject sessions whose role or staff/courier approval is no longer valid.
     public function findActiveSession(int $userId, string $sessionRole): array|false
     {
         $account = $this->repository->findById($userId);
@@ -57,6 +60,7 @@ final class AuthService
         ];
     }
 
+    // Validate optional courier licence data, assign the role-specific review state, and persist the account.
     public function register(
         array $account,
         string $password,

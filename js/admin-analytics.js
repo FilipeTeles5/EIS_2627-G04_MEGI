@@ -41,6 +41,7 @@ function adminAnalyticsBarRow(label, valueText, value, maximum) {
     return row;
 }
 
+// Compare monthly revenue using a shared scale across all returned months.
 function adminRenderRevenueByMonth(months) {
     const container = document.getElementById('revenueByMonth');
     container.replaceChildren();
@@ -54,6 +55,7 @@ function adminRenderRevenueByMonth(months) {
     });
 }
 
+// Scale fleet counts against their own maximum so the bars show relative composition.
 function adminRenderFleetByType(types) {
     const container = document.getElementById('fleetByType');
     container.replaceChildren();
@@ -65,6 +67,7 @@ function adminRenderFleetByType(types) {
     });
 }
 
+// Validate the full analytics payload before updating any KPIs or charts.
 async function adminLoadAnalytics() {
     const status = document.getElementById('adminAnalyticsStatus');
     try {

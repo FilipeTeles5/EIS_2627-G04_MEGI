@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- Define the Courier dashboard metadata and shared styles. -->
     <meta charset="utf-8">
     <title>Courier Dashboard | Movio</title>
     <meta content="width=device-width, initial-scale=1.0" name="viewport">
@@ -61,6 +62,7 @@
 <section class="container-fluid py-5">
   <div class="container">
     <p class="text-muted small mb-2">Your assigned routes, vehicles and delivery history are loaded from the database.</p>
+    <!-- Summarize the Courier's route, order, vehicle, and delivery counts. -->
     <div class="row">
       <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="courierActiveRouteCount">—</div><small>Open routes</small></div></div>
       <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="courierRouteOrderCount">—</div><small>Orders on route</small></div></div>
@@ -68,18 +70,21 @@
       <div class="col-md-3 col-6 mb-3"><div class="cms-panel cms-kpi p-3"><div class="value" id="courierCompletedOrderCount">—</div><small>Completed deliveries</small></div></div>
     </div>
 
+    <!-- Review delivery proposals and respond within the available time window. -->
     <div class="cms-panel p-4 mb-4">
       <div class="cms-panel-title"><div><h4>Delivery proposals</h4><small>Offers are sent to one eligible Courier at a time</small></div></div>
       <div id="courierDeliveryProposalsNotice" class="cms-alert cms-alert-info" role="status" aria-live="polite">Checking for delivery proposals...</div>
       <div id="courierDeliveryProposals" aria-live="polite"></div>
     </div>
 
+    <!-- Show orders available after proposal cycles have elapsed. -->
     <div class="cms-panel p-4 mb-4">
       <div class="cms-panel-title"><div><h4>Available orders</h4><small>Orders not accepted during two proposal cycles are available to eligible Couriers</small></div></div>
       <div id="courierGeneralAvailableOrdersNotice" class="cms-alert cms-alert-info" role="status" aria-live="polite">Checking for available orders...</div>
       <div id="courierGeneralAvailableOrders" aria-live="polite"></div>
     </div>
 
+    <!-- Display the current route controls alongside its road map. -->
     <div class="row mt-3">
       <div class="col-lg-5 mb-4">
         <div class="cms-panel p-4 h-100">

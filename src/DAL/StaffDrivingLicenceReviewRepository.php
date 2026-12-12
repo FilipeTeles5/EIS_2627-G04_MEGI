@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Loads licence review data and persists staff decisions.
 final class StaffDrivingLicenceReviewRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class StaffDrivingLicenceReviewRepository
         $this->pdo = $pdo;
     }
 
+    // List courier accounts with any licence and aggregated category details for review.
     public function getCourierReviews(): array
     {
         $statement = $this->pdo->prepare(
@@ -35,6 +37,7 @@ final class StaffDrivingLicenceReviewRepository
         return $statement->fetchAll();
     }
 
+    // Lock and load the registered courier licence that is awaiting a decision.
     public function getLicenceForDecision(int $courierId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -50,6 +53,7 @@ final class StaffDrivingLicenceReviewRepository
         return $statement->fetch();
     }
 
+    // Save a licence decision only while the licence remains pending.
     public function applyDecision(int $licenceId, string $decision): bool
     {
         $statement = $this->pdo->prepare(

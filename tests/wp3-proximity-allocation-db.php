@@ -35,6 +35,7 @@ if (!$pdo instanceof PDO) {
     throw new RuntimeException('The database configuration did not return a PDO connection.');
 }
 
+// Use private temporary document fixtures and restore the environment after the test.
 $documentDirectory = sys_get_temp_dir() . DIRECTORY_SEPARATOR .
     'movio-wp3-proximity-' . bin2hex(random_bytes(6));
 if (!mkdir($documentDirectory, 0700, true)) {
@@ -163,6 +164,7 @@ try {
     $courierWithoutLocationId = (int) $courierWithoutLocationId;
     $suffix = bin2hex(random_bytes(5));
 
+    // Run generated fixture data inside a transaction so it can be rolled back.
     $pdo->beginTransaction();
     try {
         $courierIdsSql = implode(',', array_map('intval', $courierIds));
@@ -425,6 +427,7 @@ try {
         ]);
         $loadOrderId = (int) $pdo->lastInsertId();
 
+        // Check courier approval, location sources, and nearest-courier selection.
         $historyRows = $historyRepository->getLastCompletedDeliveriesForApprovedCouriers();
         $historyIds = array_map(
             static fn(array $row): int => (int) $row['courier_id'],
@@ -546,6 +549,7 @@ try {
             'courier_id' => $initialLocationCourierId,
         ]);
 
+        // Check how proposal history and route state exclude couriers from dispatch.
         $insertProposal = $pdo->prepare(
             'INSERT INTO delivery_proposals (order_id, courier_id, created_at, status)
              VALUES (:order_id, :courier_id, :created_at, :status)'
@@ -569,6 +573,7 @@ try {
             'courier_id' => $courierIds[0],
             'status' => 'rejected',
         ]);
+        // Verify route pooling uses measured weight and declared volume when checking capacity.
         $candidateLoad = (new CourierProximityRepository($pdo))->getOrderLoad($orderId);
         $limitedVehicleStatement = $pdo->prepare(
             'SELECT vehicle_types.max_weight_kg, vehicle_types.max_vol_m3
@@ -695,6 +700,7 @@ try {
             throw new RuntimeException('An order without confirmed payment or dispatch availability was selected.');
         }
 
+        // Report the combined allocation scenarios after every assertion succeeds.
         echo 'PASS: nearest-distance selection, approval/location/document filters, proposal history, ' .
             'route pooling, route capacity, and dispatch eligibility.' . PHP_EOL;
         echo 'Courier ' . $courierIds[0] . ' selected first at ' .
@@ -704,6 +710,7 @@ try {
             $pdo->rollBack();
         }
     }
+// Restore the document-storage environment and remove temporary files after rollback.
 } finally {
     if ($previousDocumentDirectory === false) {
         putenv('VEHICLE_DOCUMENTS_DIR');

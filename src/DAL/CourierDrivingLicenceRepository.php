@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Persists courier licences and categories while enforcing update locks.
 final class CourierDrivingLicenceRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class CourierDrivingLicenceRepository
         $this->pdo = $pdo;
     }
 
+    // Lock the row only when the account is an approved courier.
     public function lockApprovedCourier(int $courierId): bool
     {
         $sql = 'SELECT user_id
@@ -33,6 +35,7 @@ final class CourierDrivingLicenceRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Check whether an active route currently prevents licence changes.
     public function hasActiveRoute(int $courierId): bool
     {
         $sql = 'SELECT route_id
@@ -51,6 +54,7 @@ final class CourierDrivingLicenceRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Load licence details and ordered categories, optionally locking the licence row.
     public function getLicence(int $courierId, bool $forUpdate = false): array|false
     {
         $sql = 'SELECT licence.licence_id, licence.licence_number,
@@ -83,6 +87,7 @@ final class CourierDrivingLicenceRepository
         return $licence;
     }
 
+    // Insert a pending licence and its category rows.
     public function insertLicence(int $courierId, array $licence): int
     {
         $statement = $this->pdo->prepare(
@@ -101,6 +106,7 @@ final class CourierDrivingLicenceRepository
         return $licenceId;
     }
 
+    // Replace the courier’s licence fields, reset review to pending, and replace categories.
     public function updateLicence(int $courierId, int $licenceId, array $licence): void
     {
         $statement = $this->pdo->prepare(
@@ -134,6 +140,7 @@ final class CourierDrivingLicenceRepository
         $this->replaceCategories($licenceId, $licence['categories']);
     }
 
+    // Insert the supplied categories for the licence after old rows are removed.
     private function replaceCategories(int $licenceId, array $categories): void
     {
         $statement = $this->pdo->prepare(

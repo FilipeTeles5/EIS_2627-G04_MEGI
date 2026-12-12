@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Queries completed delivery history, known locations, and proof records.
 final class CourierOrderHistoryRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class CourierOrderHistoryRepository
         $this->pdo = $pdo;
     }
 
+    // Fetch completed orders with their route, vehicle, proof, and product details.
     public function getCompletedDeliveryRows(int $courierId): array
     {
         $statement = $this->pdo->prepare(
@@ -52,6 +54,7 @@ final class CourierOrderHistoryRepository
         return $statement->fetchAll();
     }
 
+    // Fetch the courier’s most recent completed destination with valid completion data.
     public function getLastCompletedDelivery(int $courierId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -73,6 +76,7 @@ final class CourierOrderHistoryRepository
         return $statement->fetch();
     }
 
+    // Prefer the latest valid completed destination outside the current route, then fall back to profile coordinates.
     public function getLastKnownLocationForCourier(int $courierId, int $excludeRouteId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -124,6 +128,7 @@ final class CourierOrderHistoryRepository
         return $statement->fetch();
     }
 
+    // Keep only approved-courier locations sourced from completed deliveries.
     public function getLastCompletedDeliveriesForApprovedCouriers(): array
     {
         return array_values(array_filter(
@@ -132,6 +137,7 @@ final class CourierOrderHistoryRepository
         ));
     }
 
+    // Return each approved courier’s latest completion, or initial coordinates when no history exists.
     public function getLastKnownLocationsForApprovedCouriers(): array
     {
         $statement = $this->pdo->query(
@@ -188,6 +194,7 @@ final class CourierOrderHistoryRepository
         return $statement->fetchAll();
     }
 
+    // Fetch proof only when it belongs to this approved courier’s completed delivery.
     public function getCompletedProof(int $courierId, int $orderId): array|false
     {
         $statement = $this->pdo->prepare(

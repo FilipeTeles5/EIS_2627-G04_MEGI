@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Queries courier accounts and applies staff-controlled access changes.
 final class StaffCourierAccessRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class StaffCourierAccessRepository
         $this->pdo = $pdo;
     }
 
+    // List courier accounts with their current approval status for staff review.
     public function listCourierAccounts(): array
     {
         $statement = $this->pdo->query(
@@ -37,6 +39,7 @@ final class StaffCourierAccessRepository
         return $statement->fetchAll();
     }
 
+    // Load public account details only when the user has the courier role.
     public function findCourierDetails(int $userId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -51,6 +54,7 @@ final class StaffCourierAccessRepository
         return $statement->fetch();
     }
 
+    // Load a courier’s licence and joined category details for staff.
     public function findDrivingLicenceDetails(int $courierId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -77,6 +81,7 @@ final class StaffCourierAccessRepository
         return $licence;
     }
 
+    // Load the courier’s vehicle type, plate, model, and approval status for staff review.
     public function listCourierVehicles(int $courierId): array
     {
         $statement = $this->pdo->prepare(
@@ -91,6 +96,7 @@ final class StaffCourierAccessRepository
         return $statement->fetchAll();
     }
 
+    // Lock the user row only when it identifies a courier account.
     public function lockCourier(int $userId): array|false
     {
         $sql = 'SELECT user_id, approved_status
@@ -107,6 +113,7 @@ final class StaffCourierAccessRepository
         return $statement->fetch();
     }
 
+    // Check whether the courier has a route that blocks access suspension.
     public function hasActiveRoute(int $courierId): bool
     {
         $sql = 'SELECT route_id
@@ -124,6 +131,7 @@ final class StaffCourierAccessRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Apply an access change only if the courier still has the expected current status.
     public function setAccess(int $userId, string $from, string $to, string $comment): bool
     {
         $statement = $this->pdo->prepare(

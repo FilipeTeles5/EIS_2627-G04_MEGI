@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Loads vehicle review data, applies decisions, and records audit details.
 final class StaffVehicleReviewRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class StaffVehicleReviewRepository
         $this->pdo = $pdo;
     }
 
+    // Load vehicle, courier, type, and document fields needed to calculate review status.
     public function getVehiclesForReview(): array
     {
         $statement = $this->pdo->prepare(
@@ -38,6 +40,7 @@ final class StaffVehicleReviewRepository
         return $statement->fetchAll();
     }
 
+    // Return vehicle approval decisions with the reviewing staff account.
     public function getDecisionHistory(): array
     {
         $statement = $this->pdo->query(
@@ -53,6 +56,7 @@ final class StaffVehicleReviewRepository
         return $statement->fetchAll();
     }
 
+    // Load a vehicle’s approval, document, and type data before applying a decision.
     public function getVehicleForDecision(int $vehicleId): array|false
     {
         $sql = 'SELECT vehicle.vehicle_id, vehicle.approval_status, vehicle.insurance_expiry_date,
@@ -69,6 +73,7 @@ final class StaffVehicleReviewRepository
         return $statement->fetch();
     }
 
+    // Check whether the vehicle is currently in use on an active route.
     public function hasActiveRoute(int $vehicleId): bool
     {
         $sql = 'SELECT route_id
@@ -86,6 +91,7 @@ final class StaffVehicleReviewRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Change vehicle approval only when its status still matches the expected value.
     public function applyDecision(int $vehicleId, string $from, string $decision): bool
     {
         $statement = $this->pdo->prepare(
@@ -101,6 +107,7 @@ final class StaffVehicleReviewRepository
         return $statement->rowCount() === 1;
     }
 
+    // Append the staff member’s decision and review comment to vehicle history.
     public function addAudit(int $vehicleId, int $staffId, string $decision, string $comment): void
     {
         $statement = $this->pdo->prepare(
@@ -115,6 +122,7 @@ final class StaffVehicleReviewRepository
         ]);
     }
 
+    // Fetch the selected insurance or inspection file reference for the vehicle.
     public function getDocumentReference(int $vehicleId, string $documentType): string|null|false
     {
         $column = match ($documentType) {

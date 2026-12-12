@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Provides locked route and order data and persists lifecycle transitions.
 final class CourierRouteLifecycleRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class CourierRouteLifecycleRepository
         $this->pdo = $pdo;
     }
 
+    // Lock the approved courier row before changing route state.
     public function lockApprovedCourier(int $courierId): bool
     {
         $sql = 'SELECT user_id
@@ -33,6 +35,7 @@ final class CourierRouteLifecycleRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Lock an owned route and load its vehicle approval, licence type, capacity, and document fields.
     public function getOwnedRouteForUpdate(int $routeId, int $courierId): array|false
     {
         $sql = 'SELECT route.route_id, route.status, route.vehicle_id,
@@ -57,6 +60,7 @@ final class CourierRouteLifecycleRepository
         return $statement->fetch();
     }
 
+    // Resolve and lock the route that owns this order for the specified courier.
     public function getOwnedRouteIdForOrderForUpdate(int $orderId, int $courierId): int|false
     {
         $statement = $this->pdo->prepare(
@@ -77,6 +81,7 @@ final class CourierRouteLifecycleRepository
         return $routeId === false ? false : (int) $routeId;
     }
 
+    // Lock any other active routes that would block starting this route.
     public function getOtherActiveRoutesForUpdate(int $courierId, int $exceptRouteId): array
     {
         $sql = 'SELECT route_id
@@ -97,6 +102,7 @@ final class CourierRouteLifecycleRepository
         return $statement->fetchAll();
     }
 
+    // Lock all route orders and load the fields needed for stop and status checks.
     public function getRouteOrdersForUpdate(int $routeId): array
     {
         $sql = 'SELECT order_id, route_id, status, completed_at, reassignment_required,
@@ -113,6 +119,7 @@ final class CourierRouteLifecycleRepository
         return $statement->fetchAll();
     }
 
+    // Lock one order only when it is assigned to the specified route.
     public function getRouteOrderForUpdate(int $routeId, int $orderId): array|false
     {
         $sql = 'SELECT order_id, route_id, status, completed_at, reassignment_required,
@@ -132,6 +139,7 @@ final class CourierRouteLifecycleRepository
         return $statement->fetch();
     }
 
+    // Aggregate remaining product volume and measured-or-declared weight across locked route orders.
     public function getRouteCapacityForUpdate(int $routeId): array
     {
         $statement = $this->pdo->prepare(
@@ -174,6 +182,7 @@ final class CourierRouteLifecycleRepository
         return ['weight_kg' => $weight, 'volume_m3' => $volume];
     }
 
+    // Lock payment rows and summarize confirmed and pending states for each order.
     public function getPaymentStatesForUpdate(array $orderIds): array
     {
         if ($orderIds === []) {
@@ -204,6 +213,7 @@ final class CourierRouteLifecycleRepository
         return $states;
     }
 
+    // Check the latest locked RTO incident and its extra-payment confirmation.
     public function hasUnpaidReassignmentIncidentForUpdate(int $orderId): bool
     {
         $sql = 'SELECT incident.status,
@@ -230,6 +240,7 @@ final class CourierRouteLifecycleRepository
             ($incident['status'] !== 'resolved' || (int) $incident['payment_confirmed'] !== 1);
     }
 
+    // Conditionally clear route ownership, advance assignment generation, and reset dispatch state.
     public function releaseOrderForReassignment(int $routeId, int $orderId, int $courierId): bool
     {
         $statement = $this->pdo->prepare(
@@ -258,6 +269,7 @@ final class CourierRouteLifecycleRepository
         return $statement->rowCount() === 1;
     }
 
+    // Expire outstanding proposals when an order is released for reassignment.
     public function expirePendingProposalsForReassignment(int $orderId): void
     {
         $statement = $this->pdo->prepare(
@@ -273,6 +285,7 @@ final class CourierRouteLifecycleRepository
         ]);
     }
 
+    // Complete an active route only when no orders remain assigned to it.
     public function closeRouteIfEmpty(int $routeId): bool
     {
         $statement = $this->pdo->prepare(
@@ -293,6 +306,7 @@ final class CourierRouteLifecycleRepository
         return $statement->rowCount() === 1;
     }
 
+    // Lock and load the delivery-proof record for the order.
     public function getEpodForUpdate(int $orderId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -306,6 +320,7 @@ final class CourierRouteLifecycleRepository
         return $statement->fetch();
     }
 
+    // Persist the proof type and private stored-file reference for an order.
     public function insertEpod(int $orderId, string $proofType, string $filePath): void
     {
         $statement = $this->pdo->prepare(
@@ -319,6 +334,7 @@ final class CourierRouteLifecycleRepository
         ]);
     }
 
+    // Perform a conditional route-state transition and report whether it succeeded.
     public function setRouteStatus(int $routeId, string $from, string $to): bool
     {
         $statement = $this->pdo->prepare(
@@ -335,6 +351,7 @@ final class CourierRouteLifecycleRepository
         return $statement->rowCount() === 1;
     }
 
+    // Perform a conditional order-state transition, optionally stamping completion time.
     public function setOrderStatus(int $orderId, string $from, string $to, bool $complete): bool
     {
         $sql = 'UPDATE orders SET status = :new_status';
@@ -351,6 +368,7 @@ final class CourierRouteLifecycleRepository
         return $statement->rowCount() === 1;
     }
 
+    // Append the courier-attributed status change to the order history.
     public function logOrderStatus(int $orderId, int $courierId, string $status): void
     {
         $statement = $this->pdo->prepare(
@@ -364,6 +382,7 @@ final class CourierRouteLifecycleRepository
         ]);
     }
 
+    // Build unique bound parameter names for a variable order-ID list.
     private function orderPlaceholders(array $orderIds): array
     {
         $placeholders = [];

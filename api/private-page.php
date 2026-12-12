@@ -6,6 +6,7 @@ require_once __DIR__ . '/bootstrap.php';
 header_remove('Content-Type');
 header('Content-Type: text/html; charset=utf-8');
 
+// Serve only allowlisted pages after checking the active session and required role.
 $page = $_GET['page'] ?? null;
 $pageRoles = [
     'client.html' => 'client',

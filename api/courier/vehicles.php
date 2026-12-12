@@ -17,6 +17,7 @@ require_once dirname(__DIR__, 2) . '/src/BLL/DrivingLicenceVehicleEligibilitySer
 require_once dirname(__DIR__, 2) . '/src/BLL/VehicleDocumentPolicy.php';
 require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
 
+// List the Courier's vehicles or register/update one with its supporting documents.
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 if (!in_array($method, ['GET', 'POST'], true)) {
     header('Allow: GET, POST');
@@ -89,6 +90,7 @@ try {
     }
     $result = null;
     try {
+        // Persist vehicle details and document references together.
         if ($isUpdate) {
             $result = $service->updateVehicle($courierId, $_POST, $_FILES);
         } else {
@@ -155,6 +157,7 @@ try {
         throw $exception;
     }
 
+    // Delete superseded document files only after the database commit succeeds.
     $oldDocuments = $result['_old_document_refs'] ?? [];
     unset($result['_new_document_refs'], $result['_old_document_refs']);
     foreach ($oldDocuments as $filename) {

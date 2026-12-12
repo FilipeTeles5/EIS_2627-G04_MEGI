@@ -31,6 +31,7 @@ require_once dirname(__DIR__, 2) . '/src/Services/EpodStorage.php';
 require_once dirname(__DIR__, 2) . '/src/Services/VehicleDocumentStorage.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/DeliveryProposalWorkflowFactory.php';
 
+// Return route progress on GET and apply Courier route/order transitions on POST.
 if (!in_array($_SERVER['REQUEST_METHOD'] ?? '', ['GET', 'POST'], true)) {
     header('Allow: GET, POST');
     movioRespond(405, ['error' => 'Method not allowed. Use GET or POST.']);
@@ -98,6 +99,7 @@ try {
         new CourierOrderHistoryService(new CourierOrderHistoryRepository($pdo))
     );
     $pdo->beginTransaction();
+    // Apply the requested route transition inside the database transaction.
     $result = $service->transition(
         $action,
         (int) $routeId,
@@ -106,6 +108,7 @@ try {
         $atPickupLocation === true
     );
     $pdo->commit();
+    // Dispatch the next proposal only after the route transition has committed.
     if ($action === 'release_order_for_reassignment') {
         try {
             \Movio\BLL\DeliveryProposalWorkflowFactory::create($pdo)->dispatchNextProposal(

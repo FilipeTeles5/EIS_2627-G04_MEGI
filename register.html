@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- Define the registration page metadata and shared styles. -->
     <meta charset="utf-8">
     <title>Register | Movio</title>
     <meta content="width=device-width, initial-scale=1.0" name="viewport">
@@ -29,7 +30,7 @@
         <a href="index.html" class="nav-item nav-link">Home</a>
         <a href="about.html" class="nav-item nav-link">About Us</a>
         <a href="team.html" class="nav-item nav-link">Team</a>
-        <a href="workspace.html" class="nav-item nav-link d-none" data-workspace-link>My workspace</a>
+        <a href="workspace.html" class="nav-item nav-link d-none" data-workspace-link>My Workspace</a>
       </div>
       <div class="d-flex align-items-center">
         <a href="login.html" class="btn btn-outline-primary py-2 px-3 mr-2">Login</a>
@@ -64,6 +65,7 @@
           <div class="form-group col-md-6"><label for="registerNif">Tax ID (NIF)</label><input id="registerNif" required inputmode="numeric" pattern="[0-9]{9}" title="Enter a valid 9-digit Portuguese NIF." class="form-control p-4" name="nif"><div class="invalid-feedback">Enter a valid 9-digit Portuguese NIF.</div></div>
           <div class="form-group col-md-6"><label for="registerRole">Account role</label><select id="registerRole" required class="form-control" name="role"><option value="client">Client</option><option value="courier">Courier</option><option value="staff">Apply for Staff</option></select></div>
         </div>
+        <!-- Collect driving-licence details when the applicant selects Courier. -->
         <section id="drivingLicenceQuestion" class="d-none" aria-labelledby="drivingLicenceQuestionLabel">
           <fieldset class="form-group">
             <legend id="drivingLicenceQuestionLabel" class="h6">Do you have a driving licence?</legend>

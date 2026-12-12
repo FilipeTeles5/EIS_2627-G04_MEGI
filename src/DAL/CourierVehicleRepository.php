@@ -5,6 +5,7 @@ namespace Movio\DAL;
 
 use PDO;
 
+// Reads and updates courier vehicle records and their approval state.
 final class CourierVehicleRepository
 {
     private PDO $pdo;
@@ -14,6 +15,7 @@ final class CourierVehicleRepository
         $this->pdo = $pdo;
     }
 
+    // List vehicle types with their configured capacity limits.
     public function getTypes(): array
     {
         $statement = $this->pdo->query(
@@ -24,6 +26,7 @@ final class CourierVehicleRepository
         return $statement->fetchAll();
     }
 
+    // Load the capacity and name for one vehicle type.
     public function getTypeById(int $typeId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -35,6 +38,7 @@ final class CourierVehicleRepository
         return $statement->fetch();
     }
 
+    // Load a courier’s vehicles with type, approval, and document references.
     public function getVehiclesByCourier(int $courierId): array
     {
         $statement = $this->pdo->prepare(
@@ -55,6 +59,7 @@ final class CourierVehicleRepository
         return $statement->fetchAll();
     }
 
+    // Check plate uniqueness, optionally excluding the vehicle being edited.
     public function licensePlateExists(string $licensePlate, ?int $exceptVehicleId = null): bool
     {
         $sql = 'SELECT vehicle_id FROM vehicles WHERE license_plate = :license_plate';
@@ -68,6 +73,7 @@ final class CourierVehicleRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Create a vehicle application with the supplied type limits and document references.
     public function insertVehicle(
         int $courierId,
         int $typeId,
@@ -106,6 +112,7 @@ final class CourierVehicleRepository
         return (int) $this->pdo->lastInsertId();
     }
 
+    // Lock one vehicle only when it belongs to this courier.
     public function getVehicleForCourierForUpdate(int $courierId, int $vehicleId): array|false
     {
         $sql = 'SELECT vehicle_id, license_plate, model, type_id, approval_status,
@@ -124,6 +131,7 @@ final class CourierVehicleRepository
         return $statement->fetch();
     }
 
+    // Check whether an active route currently uses the vehicle.
     public function hasActiveRoute(int $vehicleId): bool
     {
         $sql = 'SELECT route_id
@@ -141,6 +149,7 @@ final class CourierVehicleRepository
         return $statement->fetchColumn() !== false;
     }
 
+    // Save vehicle details and document refs, resetting approval when reviewable data changed.
     public function updateVehicle(
         int $courierId,
         int $vehicleId,
@@ -190,6 +199,7 @@ final class CourierVehicleRepository
         ]);
     }
 
+    // Load one vehicle only when its owner and approval status match.
     public function getApprovedVehicle(int $courierId, int $vehicleId): array|false
     {
         $statement = $this->pdo->prepare(
@@ -213,6 +223,7 @@ final class CourierVehicleRepository
         return $statement->fetch();
     }
 
+    // List a courier’s currently approved vehicles.
     public function getApprovedVehicles(int $courierId): array
     {
         $statement = $this->pdo->prepare(

@@ -121,6 +121,7 @@ function staffAppendDecisionCells(row, status, id, blockReason) {
 
 // ---------- Courier applications ----------
 
+// Show actions allowed by the Courier's status, blocking suspension during an active route.
 function staffAppendCourierAccessCells(row, courier) {
     const statusCell = document.createElement('td');
     statusCell.appendChild(staffStatusBadge(courier.approved_status));
@@ -175,6 +176,7 @@ function staffAppendCourierDetailField(list, label, value) {
     list.append(term, description);
 }
 
+// Fill the detail modal's account, licence, and vehicle sections from one API record.
 function staffRenderCourierDetails(details) {
     const account = document.getElementById('staffCourierDetailsAccount');
     const licence = document.getElementById('staffCourierDetailsLicence');
@@ -250,6 +252,7 @@ function staffRenderCourierDetails(details) {
     }
 }
 
+// Load and validate one Courier's related records before revealing the detail modal.
 async function staffShowCourierDetails(userId) {
     const modal = document.getElementById('staffCourierDetailsModal');
     const loading = document.getElementById('staffCourierDetailsLoading');
@@ -340,6 +343,7 @@ function staffRenderCourierApplications() {
     });
 }
 
+// Load validated Courier accounts and refresh both the review table and pending KPI.
 async function staffRefreshCourierApplications() {
     const body = document.getElementById('courierApplicationsBody');
     try {
@@ -402,6 +406,7 @@ function staffDecideCourier(userId, action) {
     }
 }
 
+// Submit a Courier access decision and restore controls if the API rejects it.
 async function staffApplyCourierDecision(userId, status, comment) {
     const user = staffCourierApplications.find(item => item.user_id === userId);
     const previousStatus = user?.approved_status;
@@ -461,6 +466,7 @@ function staffDrivingLicenceButton(action, userId) {
     return button;
 }
 
+// Render licence records alongside account status and expiry-aware review actions.
 function staffRenderDrivingLicenceReviews() {
     const body = document.getElementById('drivingLicenceReviewsBody');
     if (!body) {
@@ -533,6 +539,7 @@ function staffRenderDrivingLicenceReviews() {
     });
 }
 
+// Validate the licence-review payload before replacing the current table data.
 async function staffRefreshDrivingLicenceReviews() {
     const body = document.getElementById('drivingLicenceReviewsBody');
     try {
@@ -576,6 +583,7 @@ async function staffRefreshDrivingLicenceReviews() {
     }
 }
 
+// Submit a licence decision and refresh the review queue after success.
 async function staffApplyDrivingLicenceDecision(userId, decision) {
     const body = document.getElementById('drivingLicenceReviewsBody');
     const row = body?.querySelector('tr[data-courier-id="' + userId + '"]');
@@ -601,6 +609,7 @@ async function staffApplyDrivingLicenceDecision(userId, decision) {
     void staffRefreshDrivingLicenceReviews();
 }
 
+// Ignore stale clicks unless this Courier still has a pending licence decision.
 function staffDecideDrivingLicence(userId, action) {
     if (!staffDrivingLicenceReviews.some(courier =>
         courier.user_id === userId && courier.licence_approval_status === 'pending'
@@ -621,6 +630,7 @@ const staffDocumentBadge = {
     not_required: ['Not required', 'cms-badge-success']
 };
 
+// Show document validity, expiry, and a download link when the server allows access.
 function staffDocumentCell(vehicle, documentType) {
     const isInsurance = documentType === 'insurance';
     const expiryDate = vehicle[isInsurance ? 'insurance_expiry_date' : 'inspection_expiry_date'];
@@ -652,6 +662,7 @@ function staffDocumentCell(vehicle, documentType) {
     return cell;
 }
 
+// Explain approval blockers for missing, expired, or invalid required documents.
 function staffVehicleApprovalBlock(vehicle) {
     const problems = [];
     [['insurance', vehicle.insurance_document_status],
@@ -671,6 +682,7 @@ function staffRefreshDashboardAfterVehicleLoad() {
     staffRenderDashboard();
 }
 
+// Render vehicle applications with document eligibility and available review actions.
 function staffRenderVehicleReviews() {
     const body = document.getElementById('vehicleReviewsBody');
     if (!body) return;
@@ -699,6 +711,7 @@ function staffRenderVehicleReviews() {
     });
 }
 
+// Restrict vehicle actions by review status and prevent suspension during an active route.
 function staffAppendVehicleAccessCells(row, vehicle, displayStatus, blockReason) {
     const statusCell = document.createElement('td');
     statusCell.appendChild(staffStatusBadge(displayStatus));
@@ -748,6 +761,7 @@ function staffAppendVehicleAccessCells(row, vehicle, displayStatus, blockReason)
     row.appendChild(decisionCell);
 }
 
+// Display the vehicle audit history returned by the Staff API.
 function staffRenderDecisionHistory() {
     const body = document.getElementById('decisionHistoryBody');
     if (!body) return;
@@ -771,6 +785,7 @@ function staffRenderDecisionHistory() {
     });
 }
 
+// Fetch vehicle reviews and history together, then refresh dependent Staff views.
 async function staffRefreshVehicleApplications() {
     const body = document.getElementById('vehicleReviewsBody');
     try {
@@ -808,6 +823,7 @@ async function staffRefreshVehicleApplications() {
     }
 }
 
+// Route each vehicle action to approval, rejection-reason, or re-review handling.
 function staffDecideVehicle(vehicleId, action) {
     const vehicle = staffVehicleApplications.find(item =>
         Number(item.vehicle_id) === vehicleId
@@ -837,6 +853,7 @@ function staffVehicleDisplayLabel(vehicle) {
     return identifier + ' - ' + (vehicle.model || 'Unknown model');
 }
 
+// Save the decision and reload all dependent vehicle-review and dashboard views.
 async function staffApplyVehicleDecision(vehicleId, decision, comment) {
     const vehicle = staffVehicleApplications.find(item =>
         Number(item.vehicle_id) === vehicleId

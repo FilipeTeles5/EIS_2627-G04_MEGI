@@ -14,6 +14,7 @@ require_once dirname(__DIR__, 2) . '/src/BLL/DrivingLicenceDataValidator.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/DrivingLicenceVehicleEligibilityService.php';
 require_once dirname(__DIR__, 2) . '/src/BLL/CourierDrivingLicenceService.php';
 
+// Read or submit the signed-in Courier's driving licence details.
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 if (!in_array($method, ['GET', 'PUT'], true)) {
     header('Allow: GET, PUT');
@@ -37,6 +38,7 @@ try {
     }
 
     $request = movioReadJsonRequest();
+    // Restrict updates to fields supported by the Courier licence service.
     if (array_diff(array_keys($request), ['licence_number', 'categories', 'expiry_date']) !== []) {
         movioRespond(422, ['error' => 'Only licence number, categories and expiry date can be changed.']);
     }

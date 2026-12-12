@@ -10,6 +10,7 @@ use Movio\Services\EpodStorage;
 use Movio\Services\VehicleDocumentStorage;
 use RuntimeException;
 
+// Coordinates route starts, delivery completion, reassignment, and status transitions.
 final class CourierRouteLifecycleService
 {
     private CourierRouteLifecycleRepository $repository;
@@ -32,6 +33,7 @@ final class CourierRouteLifecycleService
         $this->orderHistory = $orderHistory;
     }
 
+    // Validate the active route, stop order, and payment before storing proof; remove the file if persistence fails.
     public function completeDeliveryWithProof(
         int $orderId,
         int $courierId,
@@ -101,6 +103,7 @@ final class CourierRouteLifecycleService
         ];
     }
 
+    // Dispatch a route action to route start, route finish, or the selected order transition.
     public function transition(
         string $action,
         int $routeId,
@@ -149,6 +152,7 @@ final class CourierRouteLifecycleService
         );
     }
 
+    // Check route, vehicle, licence, documents, orders, payments, and capacity before activating the route.
     private function startRoute(array $route, int $routeId, int $courierId): array
     {
         if ($route['status'] !== 'planning') {
@@ -217,6 +221,7 @@ final class CourierRouteLifecycleService
         ];
     }
 
+    // Apply pickup, completion-readiness, delivery, or reassignment logic to an active route order.
     private function transitionOrder(
         string $action,
         array $route,
@@ -244,6 +249,7 @@ final class CourierRouteLifecycleService
         $this->assertNotOnRtoHold($order);
         $this->assertNotMarkedForReassignment($order);
 
+        // Pickup actions validate the next pickup stop; delivery actions require an in-progress order.
         if ($action === 'confirm_pickup') {
             if ($order['status'] !== 'initiated') {
                 throw new DomainException('Only an order awaiting pickup can be picked up.');
@@ -269,6 +275,7 @@ final class CourierRouteLifecycleService
         if (!$payment['confirmed'] || $payment['pending']) {
             $blockers[] = 'The order must have a confirmed payment and no pending payment.';
         }
+        // Return unmet proof or payment requirements before allowing completion.
         if ($action === 'prepare_delivery_completion') {
             return [
                 'route_id' => $routeId,
@@ -285,6 +292,7 @@ final class CourierRouteLifecycleService
         return ['route_id' => $routeId, 'order_id' => $orderId, 'status' => 'completed'];
     }
 
+    // Release an eligible order at its pickup location after settling payment and expire its pending proposals.
     private function releaseOrderForReassignment(
         int $routeId,
         int $orderId,
@@ -324,6 +332,7 @@ final class CourierRouteLifecycleService
         ];
     }
 
+    // Require every order, payment, and proof to be resolved before completing the active route.
     private function finishRoute(array $route, int $routeId): array
     {
         if ($route['status'] !== 'active') {
@@ -366,6 +375,7 @@ final class CourierRouteLifecycleService
         return ['route_id' => $routeId, 'status' => 'completed'];
     }
 
+    // Require a settled confirmed payment and recheck the route’s combined vehicle load.
     private function assertPaymentAndCapacity(int $routeId, array $route, int $orderId): void
     {
         $payments = $this->repository->getPaymentStatesForUpdate([$orderId]);
@@ -381,6 +391,7 @@ final class CourierRouteLifecycleService
         );
     }
 
+    // Verify the locked proof record and revalidate the referenced private image file.
     private function hasValidEpodForUpdate(int $orderId): bool
     {
         $proof = $this->repository->getEpodForUpdate($orderId);
@@ -394,6 +405,7 @@ final class CourierRouteLifecycleService
             );
     }
 
+    // Build the route stop sequence and reject progress that skips a blocking or earlier stop.
     private function assertNextStop(int $routeId, int $orderId, string $type, int $courierId): void
     {
         $orders = $this->repository->getRouteOrdersForUpdate($routeId);
@@ -441,6 +453,7 @@ final class CourierRouteLifecycleService
         }
     }
 
+    // Prevent collection or delivery of an order already flagged for reassignment.
     private function assertNotMarkedForReassignment(array $order): void
     {
         if ((int) $order['reassignment_required'] === 1) {
@@ -451,6 +464,7 @@ final class CourierRouteLifecycleService
         }
     }
 
+    // Apply a conditional order-state update and record the resulting status in the audit log.
     private function changeOrderStatus(
         int $orderId,
         string $from,

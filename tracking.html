@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <!-- Define the delivery-tracking page metadata and shared styles. -->
     <meta charset="utf-8">
     <title>Track an order | Movio</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -27,7 +28,7 @@
         <a href="index.html" class="nav-item nav-link">Home</a>
         <a href="about.html" class="nav-item nav-link">About Us</a>
         <a href="team.html" class="nav-item nav-link">Team</a>
-        <a href="workspace.html" class="nav-item nav-link d-none" data-workspace-link>My workspace</a>
+        <a href="workspace.html" class="nav-item nav-link d-none" data-workspace-link>My Workspace</a>
       </div>
       <div class="d-flex align-items-center">
         <a href="login.html" class="btn btn-outline-primary py-2 px-3 mr-2">Login</a>
@@ -60,6 +61,7 @@
       <div id="trackingSearchError" class="invalid-feedback" role="alert"></div>
     </form>
 
+    <!-- Indicate that the requested order's tracking data is being loaded. -->
     <section id="trackingLoading" class="cms-panel p-4 text-center d-none" role="status">
       Loading tracking details...
     </section>
@@ -91,15 +93,17 @@
 
       <div class="row">
         <div class="col-lg-7 mb-4">
+          <!-- Show the chronological status events recorded for the order. -->
           <section class="cms-panel p-4 p-md-5 h-100">
             <div class="cms-panel-title">
               <div><h3 class="h4">Delivery progress</h3><small>Recorded order updates</small></div>
             </div>
-            <!-- Chronological delivery events for the tracked order. -->
+            <!-- Timeline entries are populated from the order's saved events. -->
             <ul id="trackingTimeline" class="cms-timeline cms-tracking-timeline"></ul>
           </section>
         </div>
         <div class="col-lg-5 mb-4">
+          <!-- Present pickup, destination, route, attempts, and parcel count. -->
           <section class="cms-panel p-4 p-md-5 h-100">
             <div class="cms-panel-title">
               <div><h3 class="h4">Delivery details</h3><small>Pickup, destination and assignment</small></div>
@@ -121,6 +125,7 @@
         </div>
       </div>
 
+      <!-- List the shipment items and their recorded measurements. -->
       <section class="cms-panel p-4 p-md-5 mb-4">
         <div class="cms-panel-title">
           <div><h3 class="h4">Items in this delivery</h3><small>Parcel details recorded with the order</small></div>

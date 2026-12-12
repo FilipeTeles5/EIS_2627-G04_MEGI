@@ -40,6 +40,7 @@ function adminOverviewRow(label, count, total, isLast) {
     return row;
 }
 
+// Keep every configured status visible, including statuses with zero records.
 function adminRenderStatusOverview(container, statuses, counts, total) {
     container.replaceChildren();
     if (total === 0) {
@@ -60,6 +61,7 @@ function adminRenderStatusOverview(container, statuses, counts, total) {
     });
 }
 
+// Validate and total the server's per-status counts before rendering the dashboard.
 function adminStatusCounts(statuses, response) {
     if (!response || typeof response !== 'object' || Array.isArray(response)) {
         throw new Error('The server returned invalid dashboard counts.');
@@ -78,6 +80,7 @@ function adminStatusCounts(statuses, response) {
     return {counts, total};
 }
 
+// Replace stale dashboard values with a visible fallback when loading fails.
 function adminRenderDashboardError(error) {
     const message = document.createElement('p');
     message.className = 'text-danger mb-0';
@@ -96,6 +99,7 @@ function adminRenderDashboardError(error) {
 
 let adminDashboardRefreshInProgress = false;
 
+// Load and validate dashboard counts, preventing overlapping refreshes.
 async function adminRefreshDashboard() {
     if (adminDashboardRefreshInProgress) return;
     adminDashboardRefreshInProgress = true;
