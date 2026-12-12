@@ -547,11 +547,35 @@ function cmsRenderClientOrdersTable(orders) {
         const statusCell = document.createElement('td');
         statusCell.appendChild(cmsCourierOrderBadge(order.status));
         row.appendChild(statusCell);
+        const rtoSummary = cmsClientOrderRtoSummary(order);
         const paymentCell = document.createElement('td');
         paymentCell.appendChild(cmsPaymentStatusBadge(order.paymentStatus));
+        if (rtoSummary) {
+            rtoSummary.incidents.forEach((incident, index) => {
+                const paymentAttempts = incident.paymentAttempts;
+                const latestPayment = paymentAttempts[paymentAttempts.length - 1];
+                const rtoPayment = document.createElement('small');
+                rtoPayment.className = 'd-block mt-1';
+                rtoPayment.textContent = 'RTO ' + (index + 1) + ': ' +
+                    cmsPaymentStatusDisplay(latestPayment && latestPayment.status).label;
+                paymentCell.appendChild(rtoPayment);
+            });
+        }
         row.appendChild(paymentCell);
         const totalCell = document.createElement('td');
-        totalCell.textContent = cmsFormatCurrency(order.totalPrice, 'EUR');
+        if (rtoSummary) {
+            const originalPrice = document.createElement('small');
+            originalPrice.className = 'd-block text-muted';
+            originalPrice.textContent = 'Original: ' +
+                cmsFormatCurrency(rtoSummary.originalPrice, 'EUR');
+            const finalTotal = document.createElement('strong');
+            finalTotal.className = 'd-block text-success';
+            finalTotal.textContent = 'Final: ' +
+                cmsFormatCurrency(rtoSummary.finalTotal, 'EUR');
+            totalCell.append(originalPrice, finalTotal);
+        } else {
+            totalCell.textContent = cmsFormatCurrency(order.totalPrice, 'EUR');
+        }
         row.appendChild(totalCell);
         const attemptsCell = document.createElement('td');
         attemptsCell.textContent = String(order.attempt || 0);
@@ -616,6 +640,51 @@ function cmsClientOrderValue(value, fallback) {
     return !text || ['null', 'undefined'].includes(text.toLowerCase()) ? fallback : text;
 }
 
+// Sum the stored RTO charges and confirmed payments without counting failed or pending attempts.
+function cmsClientOrderRtoSummary(order) {
+    if (!Array.isArray(order.rtoIncidents) || order.rtoIncidents.length === 0) return null;
+
+    const originalPrice = Number(order.totalPrice);
+    let finalTotal = originalPrice;
+    let effectivelyPaid = 0;
+    const originalPaymentAttempts = Array.isArray(order.originalPaymentAttempts)
+        ? order.originalPaymentAttempts
+        : [];
+    originalPaymentAttempts.forEach(payment => {
+        if (payment.status === 'confirmed') {
+            effectivelyPaid += Number(payment.amount) || 0;
+        }
+    });
+    const incidents = order.rtoIncidents.map(incident => {
+        const paidPrice = Number(incident.paidPrice);
+        const recalculatedPrice = Number(incident.recalculatedPrice);
+        const distanceFee = Number(incident.distanceFee);
+        const extraAmount = Number(incident.extraAmount);
+        const weightBasedIncrease = Math.max(0, recalculatedPrice - paidPrice);
+        const paymentAttempts = Array.isArray(incident.paymentAttempts)
+            ? incident.paymentAttempts
+            : [];
+
+        finalTotal += extraAmount;
+        paymentAttempts.forEach(payment => {
+            if (payment.status === 'confirmed') {
+                effectivelyPaid += Number(payment.amount) || 0;
+            }
+        });
+
+        return {
+            id: incident.id,
+            recalculatedPrice,
+            distanceFee,
+            weightBasedIncrease,
+            extraAmount,
+            paymentAttempts
+        };
+    });
+
+    return {originalPrice, finalTotal, effectivelyPaid, incidents, originalPaymentAttempts};
+}
+
 // Build the selected order's metadata, lifecycle timeline, products, and adjacent-order controls.
 function cmsRenderClientOrderDetails(order, sortedOrders) {
     const details = document.getElementById('clientOrderDetails');
@@ -663,11 +732,12 @@ function cmsRenderClientOrderDetails(order, sortedOrders) {
     const createdDate = createdAt && !Number.isNaN(createdAt.getTime())
         ? createdAt.toLocaleDateString('en-GB', {day:'2-digit', month:'short', year:'numeric'})
         : '—';
+    const rtoSummary = cmsClientOrderRtoSummary(order);
     const meta = document.createElement('div');
     meta.className = 'cms-meta-grid mb-4';
     [
         ['Created', createdDate],
-        ['Total', cmsFormatCurrency(order.totalPrice, 'EUR')],
+        ...(!rtoSummary ? [['Total', cmsFormatCurrency(order.totalPrice, 'EUR')]] : []),
         ['Payment status', cmsPaymentStatusDisplay(order.paymentStatus).label],
         ['Pickup location', cmsClientOrderValue(order.pickup, 'Not provided')],
         ['Delivery location', cmsClientOrderValue(order.destination, 'Not provided')],
@@ -686,6 +756,84 @@ function cmsRenderClientOrderDetails(order, sortedOrders) {
         item.append(name, content);
         meta.appendChild(item);
     });
+
+    let priceBreakdown = null;
+    if (rtoSummary) {
+        priceBreakdown = document.createElement('section');
+        priceBreakdown.className = 'mb-4';
+        const priceHeading = document.createElement('h5');
+        priceHeading.className = 'mb-3';
+        priceHeading.textContent = 'Price breakdown after RTO';
+        const priceTable = document.createElement('table');
+        priceTable.className = 'table cms-table';
+        const priceBody = document.createElement('tbody');
+        const appendPriceRow = (label, value, emphasized = false) => {
+            const row = document.createElement('tr');
+            const name = document.createElement('th');
+            name.scope = 'row';
+            name.textContent = label;
+            const amount = document.createElement('td');
+            amount.className = 'text-right';
+            amount.textContent = value;
+            if (emphasized) {
+                name.classList.add('font-weight-bold');
+                amount.classList.add('font-weight-bold');
+            }
+            row.append(name, amount);
+            priceBody.appendChild(row);
+        };
+
+        appendPriceRow('Original price', cmsFormatCurrency(rtoSummary.originalPrice, 'EUR'));
+        if (rtoSummary.originalPaymentAttempts.length) {
+            rtoSummary.originalPaymentAttempts.forEach((payment, index) => {
+                appendPriceRow(
+                    'Original payment attempt ' + (index + 1),
+                    cmsPaymentStatusDisplay(payment.status).label + ' · ' +
+                        cmsFormatCurrency(payment.amount, payment.currency || 'EUR')
+                );
+            });
+        } else {
+            appendPriceRow('Original payment', 'Unpaid');
+        }
+        rtoSummary.incidents.forEach((incident, index) => {
+            appendPriceRow(
+                'RTO ' + (index + 1) + ' — recalculated price',
+                cmsFormatCurrency(incident.recalculatedPrice, 'EUR')
+            );
+            appendPriceRow(
+                'RTO ' + (index + 1) + ' — distance adjustment',
+                cmsFormatCurrency(incident.distanceFee, 'EUR')
+            );
+            appendPriceRow(
+                'RTO ' + (index + 1) + ' — weight-based increase',
+                cmsFormatCurrency(incident.weightBasedIncrease, 'EUR')
+            );
+            appendPriceRow(
+                'RTO ' + (index + 1) + ' — additional fee (includes distance adjustment)',
+                cmsFormatCurrency(incident.extraAmount, 'EUR')
+            );
+
+            if (incident.paymentAttempts.length) {
+                incident.paymentAttempts.forEach((payment, paymentIndex) => {
+                    const status = cmsPaymentStatusDisplay(payment.status).label;
+                    appendPriceRow(
+                        'RTO ' + (index + 1) + ' — payment attempt ' + (paymentIndex + 1),
+                        status + ' · ' + cmsFormatCurrency(payment.amount, payment.currency || 'EUR')
+                    );
+                });
+            } else {
+                appendPriceRow('RTO ' + (index + 1) + ' — payment', 'Not paid');
+            }
+        });
+        appendPriceRow('Final total', cmsFormatCurrency(rtoSummary.finalTotal, 'EUR'), true);
+        appendPriceRow(
+            'Total effectively paid',
+            cmsFormatCurrency(rtoSummary.effectivelyPaid, 'EUR'),
+            true
+        );
+        priceTable.appendChild(priceBody);
+        priceBreakdown.append(priceHeading, priceTable);
+    }
 
     const progressHeading = document.createElement('h5');
     progressHeading.className = 'mb-3';
@@ -744,6 +892,7 @@ function cmsRenderClientOrderDetails(order, sortedOrders) {
     section.append(
         title,
         meta,
+        ...(priceBreakdown ? [priceBreakdown] : []),
         progressHeading,
         progress,
         productsHeading,
@@ -990,6 +1139,21 @@ async function cmsInitClientOrders() {
         cmsToast('Could not load your orders. ' + (error.message || 'Please reload the page.'));
         return;
     }
+
+    // Open a dashboard-selected order after the complete order list has loaded.
+    const requestedOrder = new URLSearchParams(window.location.search).get('order');
+    const requestedOrderId = Number(cmsNormalizeClientOrderNumber(requestedOrder));
+    if (Number.isSafeInteger(requestedOrderId) && requestedOrderId > 0) {
+        const selectedOrder = cmsClientOrders.find(order => order.id === String(requestedOrderId));
+        if (selectedOrder) {
+            cmsClientOrdersSelectedId = selectedOrder.id;
+            cmsRenderClientOrders();
+            document.getElementById('clientOrderDetails')?.scrollIntoView({
+                behavior: 'smooth',
+                block: 'start'
+            });
+        }
+    }
     cmsShowPaymentReturnNotice();
 }
 
@@ -1012,10 +1176,22 @@ function cmsBuildClientDashboardOrderCard(order, isRecent) {
         (order.destination || 'Destination not provided');
     card.append(header, locations);
 
+    const rtoSummary = cmsClientOrderRtoSummary(order);
     const payment = document.createElement('small');
     payment.className = 'd-block mb-1';
     payment.textContent = 'Payment: ' + cmsPaymentStatusDisplay(order.paymentStatus).label;
     card.appendChild(payment);
+    if (rtoSummary) {
+        rtoSummary.incidents.forEach((incident, index) => {
+            const paymentAttempts = incident.paymentAttempts;
+            const latestPayment = paymentAttempts[paymentAttempts.length - 1];
+            const rtoPayment = document.createElement('small');
+            rtoPayment.className = 'd-block mb-1';
+            rtoPayment.textContent = 'RTO ' + (index + 1) + ' payment: ' +
+                cmsPaymentStatusDisplay(latestPayment && latestPayment.status).label;
+            card.appendChild(rtoPayment);
+        });
+    }
     if (order.reassignmentRequired) {
         const reassignmentNotice = document.createElement('p');
         reassignmentNotice.className = 'cms-alert cms-alert-danger mt-2 mb-2';
@@ -1023,10 +1199,30 @@ function cmsBuildClientDashboardOrderCard(order, isRecent) {
             'The vehicle capacity was exceeded. This parcel must stay at the original pickup location and will be assigned to another Courier.';
         card.appendChild(reassignmentNotice);
     }
-    const total = document.createElement('small');
-    total.className = 'd-block mb-2';
-    total.textContent = 'Total: ' + cmsFormatCurrency(order.totalPrice, 'EUR');
-    card.appendChild(total);
+    if (rtoSummary) {
+        const originalPrice = document.createElement('small');
+        originalPrice.className = 'd-block';
+        originalPrice.textContent = 'Original price: ' +
+            cmsFormatCurrency(rtoSummary.originalPrice, 'EUR');
+        const finalTotal = document.createElement('strong');
+        finalTotal.className = 'd-block text-success';
+        finalTotal.textContent = 'Final total: ' +
+            cmsFormatCurrency(rtoSummary.finalTotal, 'EUR');
+        const amountPaid = document.createElement('small');
+        amountPaid.className = 'd-block';
+        amountPaid.textContent = 'Paid: ' +
+            cmsFormatCurrency(rtoSummary.effectivelyPaid, 'EUR');
+        const outstanding = document.createElement('small');
+        outstanding.className = 'd-block mb-2';
+        outstanding.textContent = 'Outstanding: ' +
+            cmsFormatCurrency(Math.max(0, rtoSummary.finalTotal - rtoSummary.effectivelyPaid), 'EUR');
+        card.append(originalPrice, finalTotal, amountPaid, outstanding);
+    } else {
+        const total = document.createElement('small');
+        total.className = 'd-block mb-2';
+        total.textContent = 'Total: ' + cmsFormatCurrency(order.totalPrice, 'EUR');
+        card.appendChild(total);
+    }
 
     if (isRecent) {
         const completedDate = order.completedAt || order.completedOn;
@@ -1064,7 +1260,7 @@ function cmsBuildClientDashboardOrderCard(order, isRecent) {
     }
 
     const detailsLink = document.createElement('a');
-    detailsLink.href = 'client-orders.html#order' + order.id;
+    detailsLink.href = 'client-orders.html?order=' + encodeURIComponent(order.id);
     detailsLink.className = 'btn btn-outline-primary btn-sm mt-2';
     detailsLink.textContent = 'View details';
     card.appendChild(detailsLink);

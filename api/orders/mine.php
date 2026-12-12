@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once dirname(__DIR__) . '/bootstrap.php';
 
-// Return only the authenticated Client's orders and most recent payment details.
+// Return the authenticated Client's orders, payment state, and RTO price history.
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') {
     header('Allow: GET');
     movioRespond(405, ['error' => 'Method not allowed. Use GET.']);
@@ -66,6 +66,8 @@ try {
             'paymentCurrency' => $row['payment_currency'],
             'paymentStatus' => $row['payment_status'],
             'reassignmentRequired' => (bool) $row['reassignment_required'],
+            'originalPaymentAttempts' => [],
+            'rtoIncidents' => [],
             'products' => [],
         ];
     }
@@ -89,6 +91,75 @@ try {
                 'volume_m3' => $product['volume_m3'],
             ];
         }
+    }
+
+    // Load every original payment attempt so confirmed amounts can be separated from retries.
+    $paymentStatement = $pdo->prepare(
+        'SELECT payment.order_id, payment.amount, payment.currency, payment.status
+         FROM payments AS payment
+         INNER JOIN orders AS owned_order ON owned_order.order_id = payment.order_id
+         WHERE owned_order.client_id = :client_id
+           AND payment.rto_incident_id IS NULL
+         ORDER BY payment.order_id, payment.payment_id'
+    );
+    $paymentStatement->execute(['client_id' => $clientId]);
+    while ($payment = $paymentStatement->fetch()) {
+        $orderKey = (string) $payment['order_id'];
+        if (isset($orderIndexes[$orderKey])) {
+            $orders[$orderIndexes[$orderKey]]['originalPaymentAttempts'][] = [
+                'amount' => (float) $payment['amount'],
+                'currency' => $payment['currency'],
+                'status' => $payment['status'],
+            ];
+        }
+    }
+
+    // Load every RTO incident and payment attempt so the Client can see the full price history.
+    $rtoStatement = $pdo->prepare(
+        'SELECT incident.incident_id, incident.order_id, incident.paid_price,
+                incident.recalculated_price, incident.distance_fee, incident.extra_amount,
+                payment.payment_id, payment.amount AS payment_amount,
+                payment.currency AS payment_currency, payment.status AS payment_status
+         FROM rto_incidents AS incident
+         INNER JOIN orders AS owned_order ON owned_order.order_id = incident.order_id
+         LEFT JOIN payments AS payment ON payment.rto_incident_id = incident.incident_id
+         WHERE owned_order.client_id = :client_id
+         ORDER BY incident.incident_id, payment.payment_id'
+    );
+    $rtoStatement->execute(['client_id' => $clientId]);
+    while ($rto = $rtoStatement->fetch()) {
+        $orderKey = (string) $rto['order_id'];
+        if (!isset($orderIndexes[$orderKey])) {
+            continue;
+        }
+
+        $orderIndex = $orderIndexes[$orderKey];
+        $incidents = &$orders[$orderIndex]['rtoIncidents'];
+        $incidentId = (int) $rto['incident_id'];
+        $incidentIndex = count($incidents) - 1;
+        if (
+            $incidentIndex < 0 ||
+            $incidents[$incidentIndex]['id'] !== $incidentId
+        ) {
+            $incidents[] = [
+                'id' => $incidentId,
+                'paidPrice' => (float) $rto['paid_price'],
+                'recalculatedPrice' => (float) $rto['recalculated_price'],
+                'distanceFee' => (float) $rto['distance_fee'],
+                'extraAmount' => (float) $rto['extra_amount'],
+                'paymentAttempts' => [],
+            ];
+            $incidentIndex++;
+        }
+
+        if ($rto['payment_id'] !== null) {
+            $incidents[$incidentIndex]['paymentAttempts'][] = [
+                'amount' => (float) $rto['payment_amount'],
+                'currency' => $rto['payment_currency'],
+                'status' => $rto['payment_status'],
+            ];
+        }
+        unset($incidents);
     }
 
     movioRespond(200, ['orders' => $orders]);
